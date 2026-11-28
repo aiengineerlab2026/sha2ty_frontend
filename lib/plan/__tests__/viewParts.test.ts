@@ -68,33 +68,3 @@ test("part names in Arabic, in Arabic word order; the vendor's own Arabic name f
   for (const soft of ["Mattress", "Bed_blanket_1", "Left pillow", "مرتبة", "مخدة 2", "البطانية"]) assert.ok(isSoft(soft), soft);
   for (const part of ["Headboard", "Bed frame", "Seat cushion", "مقعد"]) assert.ok(!isSoft(part), part);
 });
-
-test("dimension lines sit outside the model, one per axis, never on each other or on the geometry", async () => {
-  const { DimLayout, blocked } = await import("../../designs/viewParts");
-  // The model: a 600 × 900 px block in the middle of a 2400 px picture, drawn as a box seen from the front right.
-  const cell = 8, cols = 300, rows = 300;
-  const data = new Uint8Array(cols * rows);
-  const model = { x: 900, y: 700, width: 640, height: 940 };
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (x * cell >= model.x && x * cell < model.x + model.width && y * cell >= model.y && y * cell < model.y + model.height) data[y * cols + x] = 1;
-  const mask = { cell, cols, rows, data };
-  // Corner i: bit 0 → right (x), bit 1 → top (y), bit 2 → front (z: down-left on the picture).
-  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ x: 940 + (i & 1 ? 560 : 0) - (i & 4 ? 40 : 0), y: 1600 - (i & 2 ? 860 : 0) + (i & 4 ? 30 : 0) }));
-  const layout = new DimLayout({ w: 2400, h: 2400 }, mask);
-  const legend = { x: 30, y: 30, width: 500, height: 200 };
-  layout.block(legend);
-  const dims = ([0, 1, 2] as const).map((axis) => layout.place(corners, axis, `axis ${axis}`, 360, 84, "#172033"));
-  assert.ok(dims.every(Boolean), "every axis placed");
-  for (const d of dims) {
-    assert.ok(!blocked(mask, d!.label), "label off the model");
-    assert.ok(!(d!.label.x < legend.x + legend.width && legend.x < d!.label.x + d!.label.width && d!.label.y < legend.y + legend.height && legend.y < d!.label.y + d!.label.height), "not on the legend");
-    // The dimension line runs parallel to the measured edge.
-    const e = { x: d!.to.x - d!.from.x, y: d!.to.y - d!.from.y }, l = { x: d!.b.x - d!.a.x, y: d!.b.y - d!.a.y };
-    assert.ok(Math.abs(e.x * l.y - e.y * l.x) < 1e-6 * Math.hypot(e.x, e.y) * Math.hypot(l.x, l.y) + 1e-6);
-    for (const o of dims) if (o !== d) assert.ok(d!.label.x + d!.label.width <= o!.label.x || o!.label.x + o!.label.width <= d!.label.x || d!.label.y + d!.label.height <= o!.label.y || o!.label.y + o!.label.height <= d!.label.y, "labels apart");
-  }
-  // The thin depth edge (50 px): arrows outside it.
-  assert.ok(dims[2]!.short && !dims[0]!.short);
-  // No room at all: null, never squeezed in.
-  const full = { cell, cols, rows, data: new Uint8Array(cols * rows).fill(1) };
-  assert.equal(new DimLayout({ w: 2400, h: 2400 }, full).place(corners, 0, "x", 360, 84, "#000"), null);
-});

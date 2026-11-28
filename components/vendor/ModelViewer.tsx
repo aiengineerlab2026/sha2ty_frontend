@@ -26,7 +26,7 @@ import { PartVariants } from "./PartVariants";
 import { PartSizes } from "./PartSizes";
 import { ResizeGizmo } from "@/components/designs/ResizeGizmo";
 import { AnimationPanel } from "./AnimationPanel";
-import { AddComponentsPanel, PickerBridge, PlacementOverlay, ResizeHandles, useComponentEditor } from "./AddComponents";
+import { AddComponentsPanel, GapHighlight, PickerBridge, PlacementOverlay, ResizeHandles, useComponentEditor } from "./AddComponents";
 import { choosePart, offsetAxis, specBox, type Side, type Surroundings } from "@/lib/vendor/parts3d";
 import { authoritativeMovers, blocksPartIcon, freeEdgeAnchor, checkMovers, movedBox, openCavities, paneBacks, rebuildPanel, type Added } from "@/lib/vendor/reconstruct";
 import { animationClips, animationOf, applyAnimations, attachmentsFrom, boxInModel, carried, enabledAnimations, fromClosed, handleOf, meshesOf, openPart, refine, shownOpen, step, targetFor, type AnimationConfig, type Openness } from "@/lib/vendor/animation";
@@ -1690,6 +1690,31 @@ export function ModelViewer({
     }
   };
 
+  /** "Copy material from part": the source part's saved choice (paint, wood, texture, finish) becomes the target's
+   * own entry; a source with no saved choice lends a CLONE of its material (never the same instance: changing the
+   * copy never changes the source). */
+  const copyMaterial = (fromId: string, toId: string) => {
+    const source = slots.find((item) => item.id === fromId), target = slots.find((item) => item.id === toId);
+    if (!source || !target) return;
+    history.current.push(editsRef.current);
+    ahead.current = [];
+    dirty.current = true;
+    const from = editsRef.current[fromId];
+    const next = { ...editsRef.current };
+    if (from) next[toId] = structuredClone(from);
+    else {
+      delete next[toId];
+      const own = slotMaterial(source).clone();
+      const was = target.mesh.material;
+      target.mesh.material = own;
+      for (const m of Array.isArray(was) ? was : [was]) m.dispose();
+    }
+    applyAll(next);
+    setEdits(next);
+    setPast(history.current.length);
+    setFuture(0);
+  };
+
   /** The part's saved colour and pattern on its (new) shape. */
   const reapply = (item: Slot) => {
     const editOf = editsRef.current[item.id];
@@ -1998,6 +2023,13 @@ export function ModelViewer({
           {edit && modelRoot && <PickerBridge onReady={partsEditor.setPicker} root={authored(modelRoot)} meshes={modelMeshes} structure={structureMeshes} idOf={idOfMesh} around={surroundings} restOf={restOfMesh} />}
           {edit && modelRoot && realScale && partsEditor.preview && (
             <PlacementOverlay root={authored(modelRoot)} box={specBox(partsEditor.preview)} space={partsEditor.preview.space} valid={partsEditor.preview.valid} mpu={realScale} unit={guideUnit} ghost axis={offsetAxis(partsEditor.preview.type)} />
+          )}
+          {edit && modelRoot && realScale && partsEditor.gap && (
+            // Fill gap: the parts chosen (amber), and the filler proposed between them (a transparent preview)
+            <>
+              <GapHighlight root={authored(modelRoot)} boxes={partsEditor.gap.boxes} />
+              {partsEditor.gap.fit?.valid && <PlacementOverlay root={authored(modelRoot)} box={specBox(partsEditor.gap.fit)} valid mpu={realScale} unit={guideUnit} ghost />}
+            </>
           )}
           {edit && modelRoot && realScale && !partsEditor.armed && (() => {
             const spec = partsEditor.added.find((a) => a.id === selected);
@@ -2370,8 +2402,8 @@ export function ModelViewer({
           />
         </div>
       )}
-          {/* Adding parts: only the types the vendor offers for this model, folded until asked for. */}
-          {addable.length > 0 && <details className={`group ${fill ? "" : "rounded-2xl border border-slate-200/80 bg-white shadow-sm"}`}>
+          {/* Adding parts: the types the vendor offers for this model (and always a custom piece), folded until asked for. */}
+          <details className={`group ${fill ? "" : "rounded-2xl border border-slate-200/80 bg-white shadow-sm"}`}>
             <summary className={`flex cursor-pointer list-none items-center justify-between gap-2 text-[13px] font-semibold text-brand-navy [&::-webkit-details-marker]:hidden ${fill ? "py-1" : "px-4 py-3"}`}>
               {t("Add parts (shelves, drawers, legs…)")}
               <ChevronDown className="size-4 text-slate-400 transition-transform duration-200 group-open:rotate-180" aria-hidden />
@@ -2389,9 +2421,12 @@ export function ModelViewer({
           openTab("properties");
           document.getElementById("sha2ty-part-controls")?.scrollIntoView({ behavior: "smooth", block: "start" });
         }}
+        parts={slots.map((item) => ({ id: item.id, name: item.name, box: new Box3().setFromObject(item.mesh) }))}
+        movers={(anim?.animations ?? []).filter((a) => a.enabled && !partsEditor.added.some((x) => x.id === a.component && x.type === "custom_piece")).map((a) => ({ id: a.component, label: a.label }))}
+        onCopyMaterial={copyMaterial}
       />
             </div>
-          </details>}
+          </details>
         </>
       ) : (
         <>
@@ -2406,6 +2441,9 @@ export function ModelViewer({
           openTab("properties");
           document.getElementById("sha2ty-part-controls")?.scrollIntoView({ behavior: "smooth", block: "start" });
         }}
+        parts={slots.map((item) => ({ id: item.id, name: item.name, box: new Box3().setFromObject(item.mesh) }))}
+        movers={(anim?.animations ?? []).filter((a) => a.enabled && !partsEditor.added.some((x) => x.id === a.component && x.type === "custom_piece")).map((a) => ({ id: a.component, label: a.label }))}
+        onCopyMaterial={copyMaterial}
       />
       {woodParts.length === 0 && boardParts.length === 0 && woodKept > 0 && (
         <p className="rounded-2xl border border-slate-200/80 bg-white p-3 text-xs text-slate-500 shadow-sm">{t("Wood is not applied: this model's finish is paint, a chosen colour or another material. Change each part's paint or material instead.")}</p>

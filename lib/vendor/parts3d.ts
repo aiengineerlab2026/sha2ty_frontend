@@ -6,7 +6,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
  * metres per model unit along x, y, z (the model is shown at its real size). Sizes are regenerated, never stretched:
  * a resized drawer gets a new box and the same 18 mm boards; a handle keeps its size. */
 
-export type Placement = "in-compartment" | "on-front" | "under";
+export type Placement = "in-compartment" | "on-front" | "under" | "free";
 export type ComponentDef = {
   type: string;
   name: string;
@@ -24,6 +24,8 @@ export type ComponentDef = {
   material: "body" | "metal";
   /** Moves: a hinged door or a sliding drawer (an animation is made for it). */
   moves?: "hinge" | "slide";
+  /** Other words people search for it by (Arabic and English). */
+  aliases?: string;
 };
 
 const T = 0.018; // board thickness, m
@@ -31,18 +33,37 @@ const ANY = ["*"];
 const STORAGE = ["wardrobe", "cabinet", "closet", "cupboard", "bookcase", "shelf", "sideboard", "dresser", "desk", "tv", "furniture", "*"];
 
 export const REGISTRY: ComponentDef[] = [
-  { type: "shelf", name: "Shelf", nameAr: "رف", for: STORAGE, placement: "in-compartment", size: [0.8, T, 0.5], min: [0.1, 0.012, 0.1], max: [3, 0.05, 1.2], resizable: [false, true, false], material: "body" },
-  { type: "divider", name: "Divider", nameAr: "فاصل رأسي", for: STORAGE, placement: "in-compartment", size: [T, 1, 0.5], min: [0.012, 0.1, 0.1], max: [0.05, 3, 1.2], resizable: [true, false, false], material: "body" },
-  { type: "drawer", name: "Drawer", nameAr: "درج", for: STORAGE, placement: "in-compartment", size: [0.6, 0.18, 0.45], min: [0.15, 0.08, 0.15], max: [1.5, 0.6, 1], resizable: [false, true, false], material: "body", moves: "slide" },
-  { type: "door", name: "Door", nameAr: "باب", for: STORAGE, placement: "in-compartment", size: [0.5, 1.2, T], min: [0.15, 0.15, 0.012], max: [1.2, 2.8, 0.04], resizable: [false, false, false], material: "body", moves: "hinge" },
-  { type: "rod", name: "Hanging rail", nameAr: "قضيب تعليق", for: ["wardrobe", "closet", "cabinet", "*"], placement: "in-compartment", size: [0.8, 0.025, 0.025], min: [0.15, 0.015, 0.015], max: [3, 0.04, 0.04], resizable: [false, false, false], material: "metal" },
-  { type: "back", name: "Back panel", nameAr: "لوح خلفي", for: STORAGE, placement: "in-compartment", size: [0.8, 1, 0.008], min: [0.1, 0.1, 0.004], max: [3, 3, 0.02], resizable: [false, false, false], material: "body" },
-  { type: "handle", name: "Handle", nameAr: "مقبض", for: ANY, placement: "on-front", size: [0.12, 0.014, 0.03], min: [0.03, 0.01, 0.015], max: [0.6, 0.04, 0.06], resizable: [true, false, false], material: "metal" },
-  { type: "leg", name: "Leg", nameAr: "رجل", for: ["table", "desk", "sofa", "bed", "chair", "cabinet", "sideboard", "dresser", "tv", "*"], placement: "under", size: [0.04, 0.12, 0.04], min: [0.02, 0.03, 0.02], max: [0.12, 0.8, 0.12], resizable: [true, true, false], material: "body" },
+  { type: "shelf", name: "Shelf", nameAr: "رف", for: STORAGE, placement: "in-compartment", size: [0.8, T, 0.5], min: [0.1, 0.012, 0.1], max: [3, 0.05, 1.2], resizable: [false, true, false], material: "body", aliases: "رفوف ارفف shelves" },
+  // Carcass boards a compartment may need: across its top or bottom, or up one side (each fitted to the space).
+  { type: "top_panel", name: "Top panel", nameAr: "لوح علوي", for: STORAGE, placement: "in-compartment", size: [0.8, T, 0.5], min: [0.1, 0.012, 0.1], max: [3, 0.05, 1.2], resizable: [false, true, false], material: "body", aliases: "سقف غطاء top board roof" },
+  { type: "bottom_panel", name: "Bottom panel", nameAr: "لوح سفلي", for: STORAGE, placement: "in-compartment", size: [0.8, T, 0.5], min: [0.1, 0.012, 0.1], max: [3, 0.05, 1.2], resizable: [false, true, false], material: "body", aliases: "قاعدة أرضية base floor bottom board" },
+  { type: "side_panel", name: "Side panel", nameAr: "لوح جانبي", for: STORAGE, placement: "in-compartment", size: [T, 1, 0.5], min: [0.012, 0.1, 0.1], max: [0.05, 3, 1.2], resizable: [true, false, false], material: "body", aliases: "جنب جانب side board gable" },
+  { type: "divider", name: "Divider", nameAr: "فاصل رأسي", aliases: "قاطع حاجز partition", for: STORAGE, placement: "in-compartment", size: [T, 1, 0.5], min: [0.012, 0.1, 0.1], max: [0.05, 3, 1.2], resizable: [true, false, false], material: "body" },
+  { type: "drawer", name: "Drawer", nameAr: "درج", aliases: "أدراج دُرج drawers", for: STORAGE, placement: "in-compartment", size: [0.6, 0.18, 0.45], min: [0.15, 0.08, 0.15], max: [1.5, 0.6, 1], resizable: [false, true, false], material: "body", moves: "slide" },
+  { type: "door", name: "Door", nameAr: "باب", aliases: "ضلفة ضلف leaf", for: STORAGE, placement: "in-compartment", size: [0.5, 1.2, T], min: [0.15, 0.15, 0.012], max: [1.2, 2.8, 0.04], resizable: [false, false, false], material: "body", moves: "hinge" },
+  { type: "rod", name: "Hanging rail", nameAr: "قضيب تعليق", aliases: "ماسورة شماعة علاقة rod pole hanger", for: ["wardrobe", "closet", "cabinet", "*"], placement: "in-compartment", size: [0.8, 0.025, 0.025], min: [0.15, 0.015, 0.015], max: [3, 0.04, 0.04], resizable: [false, false, false], material: "metal" },
+  { type: "back", name: "Back panel", nameAr: "لوح خلفي", aliases: "ظهر لوح ظهر back board", for: STORAGE, placement: "in-compartment", size: [0.8, 1, 0.008], min: [0.1, 0.1, 0.004], max: [3, 3, 0.02], resizable: [false, false, false], material: "body" },
+  { type: "handle", name: "Handle", nameAr: "مقبض", aliases: "مسكة يد pull knob", for: ANY, placement: "on-front", size: [0.12, 0.014, 0.03], min: [0.03, 0.01, 0.015], max: [0.6, 0.04, 0.06], resizable: [true, false, false], material: "metal" },
+  // A post or bracket that carries a shelf, a top or a long span; and a thin trim strip (edges, joints, decoration).
+  { type: "support", name: "Support", nameAr: "دعامة", for: ANY, placement: "free", size: [0.04, 0.3, 0.04], min: [0.01, 0.02, 0.01], max: [0.2, 2.5, 0.2], resizable: [true, true, true], material: "body", aliases: "قائم ركيزة سند post bracket brace" },
+  { type: "strip", name: "Decorative strip", nameAr: "شريط زخرفي", for: ANY, placement: "free", size: [0.8, 0.03, 0.01], min: [0.02, 0.003, 0.002], max: [3, 0.2, 0.05], resizable: [true, true, true], material: "body", aliases: "حلية كورنيش برواز شريط trim molding moulding edge" },
+  // A piece with no set role (a gap filler, a trim strip, a block, an extension): a plain board-like solid of any
+  // width, height and depth, placed against any surface or between two parts (gapFill). Never blocked: what it may
+  // hit is a warning (interference), the user decides.
+  { type: "custom_piece", name: "Custom Piece", nameAr: "قطعة مخصصة", aliases: "حشوة سد فراغ filler spacer block", for: ANY, placement: "free", size: [0.3, 0.05, T], min: [0.002, 0.002, 0.002], max: [3, 3, 3], resizable: [true, true, true], material: "body" },
+  { type: "leg", name: "Leg", nameAr: "رجل", aliases: "أرجل قائم foot feet", for: ["table", "desk", "sofa", "bed", "chair", "cabinet", "sideboard", "dresser", "tv", "*"], placement: "under", size: [0.04, 0.12, 0.04], min: [0.02, 0.03, 0.02], max: [0.12, 0.8, 0.12], resizable: [true, true, false], material: "body" },
 ];
 export const componentDef = (type: string) => REGISTRY.find((d) => d.type === type);
 
 /** The gallery's order: what suits this object first, then the rest. */
+/** Does a part match a search (its English or Arabic name, its type or its other names; letter forms of Arabic
+ * alif / ya / ta marbuta treated alike, so "رجل" finds "رِجل" and "ظهر" finds "لوح ظهر")? */
+export function matches(def: ComponentDef, query: string): boolean {
+  const norm = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ًٌٍَُِّْ]/g, "");
+  const q = norm(query.trim());
+  return !q || norm(`${def.name} ${def.nameAr} ${def.type.replace(/_/g, " ")} ${def.aliases ?? ""}`).includes(q);
+}
+
 export function suggested(objectType: string | undefined): { fits: ComponentDef[]; more: ComponentDef[] } {
   const kind = (objectType ?? "").toLowerCase();
   const fits = REGISTRY.filter((d) => d.for.some((f) => f !== "*" && kind.includes(f)));
@@ -56,6 +77,12 @@ export type AddedSpec = {
   rotation?: 0 | 90 | 180 | 270;
   /** The compartment it was fitted into (model units, min and max corners): its size never exceeds it. */
   space?: [[number, number, number], [number, number, number]];
+  /** Its own name (a custom piece: "Gap filler", "Top trim"…); else the type's name and number. */
+  name?: string;
+  hidden?: boolean;
+  /** A gap filler: the two parts it was fitted between, the axis across the gap, the clearance kept at each side
+   * (model units) and whether it fits itself again when those parts change (`autofit`). */
+  gap?: { a: string; b: string; axis: 0 | 1 | 2; clearance: number; autofit: boolean };
 };
 
 const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new BoxGeometry(w, h, d).translate(x, y, z);
@@ -175,6 +202,23 @@ export function fit(def: ComponentDef, hit: Hit, probe: Probe, around: Surroundi
     const size: [number, number, number] = own ?? [m(def.size[0], "x"), m(def.size[1], "y"), m(def.size[2], "z")];
     return { valid: true, size, center: [hit.point.x, hit.point.y, hit.point.z + size[2] / 2], parent: hit.partId };
   }
+  if (def.placement === "free") {
+    // Against the surface tapped: its thinnest side along that surface's normal (a strip lies on a door, a block
+    // stands on a shelf), its default size otherwise, in the furniture's own axes.
+    const size: [number, number, number] = own ?? [m(def.size[0], "x"), m(def.size[1], "y"), m(def.size[2], "z")];
+    const axis = [0, 1, 2].reduce((best, k) => (Math.abs(hit.normal.getComponent(k)) > Math.abs(hit.normal.getComponent(best)) ? k : best), 0) as 0 | 1 | 2;
+    let sized = size;
+    if (!own) {
+      const others = [...size];
+      const thin = others.splice(others.indexOf(Math.min(...size)), 1)[0];
+      others.splice(axis, 0, thin);
+      sized = others as [number, number, number];
+    }
+    const sign = Math.sign(hit.normal.getComponent(axis)) || 1;
+    const center = hit.point.toArray() as [number, number, number];
+    center[axis] += sign * sized[axis] / 2;
+    return { valid: true, size: sized, center, parent: null };
+  }
   if (def.placement === "under") {
     if (hit.normal.y > -0.6 || !hit.partId) return none("Drop it on the underside of the object.");
     const size: [number, number, number] = own ?? [m(def.size[0], "x"), m(def.size[1], "y"), m(def.size[2], "z")];
@@ -195,6 +239,21 @@ export function fit(def: ComponentDef, hit: Hit, probe: Probe, around: Surroundi
       const ty = own?.[1] ?? m(T, "y");
       size = [W - 2 * gapX, ty, D - gapZ];
       center = [cx, Math.min(Math.max(origin.y, s.min.y + ty / 2), s.max.y - ty / 2), s.min.z + size[2] / 2];
+      break;
+    }
+    case "top_panel":
+    case "bottom_panel": {
+      // across the compartment's top (or its floor), its full width and depth
+      const ty = own?.[1] ?? m(T, "y");
+      size = [W - 2 * gapX, ty, D - gapZ];
+      center = [cx, def.type === "top_panel" ? s.max.y - ty / 2 : s.min.y + ty / 2, s.min.z + size[2] / 2];
+      break;
+    }
+    case "side_panel": {
+      // up the side of the compartment nearer the drop point, its full height and depth
+      const tx = own?.[0] ?? m(T, "x");
+      size = [tx, H, D - gapZ];
+      center = [origin.x < cx ? s.min.x + tx / 2 : s.max.x - tx / 2, (s.min.y + s.max.y) / 2, s.min.z + size[2] / 2];
       break;
     }
     case "divider": {
@@ -317,7 +376,7 @@ export const SIDES: Record<Side, [0 | 1 | 2, 1 | -1]> = { top: [1, 1], bottom: [
 
 /** The axis a component is measured and moved along in its compartment: across for upright boards (a divider moves
  * left / right), up and down for everything else (a shelf's Top Offset). */
-export const offsetAxis = (type: string): 0 | 1 => (type === "divider" ? 0 : 1);
+export const offsetAxis = (type: string): 0 | 1 => (type === "divider" || type === "side_panel" ? 0 : 1);
 
 /** Distances from each face of the component to the compartment's inside faces (model units). */
 export function offsetsOf(spec: Pick<AddedSpec, "size" | "center">, room: Box3): Record<Side, number> {
@@ -383,4 +442,67 @@ export function choosePart(hits: PointerHit[], tolerance: number): string | null
   if (seen[0].open && addedBehind) return addedBehind.id;
   const near = seen.filter((h) => h.distance - seen[0].distance <= tolerance);
   return (near.find((h) => h.added) ?? seen[0]).id;
+}
+
+
+// ---- custom pieces: filling the gap between two parts, and what a piece may run into (never a block) ----
+
+export type GapFit = { valid: boolean; reason?: string; size: [number, number, number]; center: [number, number, number]; axis: 0 | 1 | 2; gap: number };
+
+/** The space between two parts (their boxes at rest, model units): along the axis where they stand apart, from one
+ * to the other less `clearance` at each side; across, where they overlap (both faces shared). Rectangular and
+ * conservative: parts that do not face each other (no overlap across) or touch have no gap to fill here. */
+export function gapFill(a: Box3, b: Box3, clearance = 0): GapFit {
+  const none = (reason: string): GapFit => ({ valid: false, reason, size: [0, 0, 0], center: [0, 0, 0], axis: 0, gap: 0 });
+  let best: { axis: 0 | 1 | 2; gap: number; lo: number; hi: number } | null = null;
+  for (const axis of [0, 1, 2] as const) {
+    const lo = Math.min(a.max.getComponent(axis), b.max.getComponent(axis));
+    const hi = Math.max(a.min.getComponent(axis), b.min.getComponent(axis));
+    const gap = hi - lo;
+    if (gap <= 0) continue;
+    const across = ([0, 1, 2] as const).filter((k) => k !== axis);
+    const faces = across.every((k) => Math.min(a.max.getComponent(k), b.max.getComponent(k)) - Math.max(a.min.getComponent(k), b.min.getComponent(k)) > 1e-6);
+    if (faces && (!best || gap > best.gap)) best = { axis, gap, lo, hi };
+  }
+  if (!best) return none("These two parts do not face each other across a gap. Choose two facing parts, or add a piece by hand.");
+  const length = best.gap - 2 * clearance;
+  if (length <= 1e-6) return none("The gap is narrower than the clearance.");
+  const size = [0, 0, 0] as [number, number, number];
+  const center = [0, 0, 0] as [number, number, number];
+  for (const k of [0, 1, 2] as const) {
+    if (k === best.axis) {
+      size[k] = length;
+      center[k] = (best.lo + best.hi) / 2;
+    } else {
+      const lo = Math.max(a.min.getComponent(k), b.min.getComponent(k)), hi = Math.min(a.max.getComponent(k), b.max.getComponent(k));
+      size[k] = hi - lo;
+      center[k] = (lo + hi) / 2;
+    }
+  }
+  return { valid: true, size, center, axis: best.axis, gap: best.gap };
+}
+
+/** What a piece may run into, as warnings (never a block: the user decides): structure or parts inside its box
+ * (`probe` without the piece and what rides on it), and a door or drawer moving through it when it opens (`sweeps`,
+ * the piece's own host excluded: it moves with it). */
+export type Interference = { kind: "overlap" | "path"; part: string };
+export function interference(box: Box3, probe: Probe, sweeps: Surroundings["sweeps"], host?: string | null): Interference[] {
+  const out: Interference[] = [];
+  const inner = box.clone().expandByScalar(-Math.max(1e-4, 0.002 * Math.min(...box.getSize(new Vector3()).toArray())));
+  const inside = blocker(box, probe);
+  if (inside) out.push({ kind: "overlap", part: inside });
+  for (const m of sweeps) if (m.component !== host && m.boxes.some((b) => b.intersectsBox(inner))) out.push({ kind: "path", part: m.label });
+  return out;
+}
+
+/** Gap fillers set to fit themselves (`gap.autofit`) made again between their two parts' boxes now (`boxOf`: a part's
+ * box at rest, model units; null when the part is gone — the piece then keeps its size). */
+export function refit(specs: AddedSpec[], boxOf: (id: string) => Box3 | null): AddedSpec[] {
+  return specs.map((s) => {
+    if (s.type !== "custom_piece" || !s.gap?.autofit) return s;
+    const a = boxOf(s.gap.a), b = boxOf(s.gap.b);
+    if (!a || !b) return s;
+    const f = gapFill(a, b, s.gap.clearance);
+    return f.valid ? { ...s, size: f.size, center: f.center } : s;
+  });
 }

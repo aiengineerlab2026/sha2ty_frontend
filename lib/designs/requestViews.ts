@@ -1,24 +1,29 @@
 import { captureViews } from "@/lib/designs/captureViews";
 import type { ItemDesign, SourceModel } from "@/lib/designs/schema";
-import { PARTS_SHEET, VIEWS_VERSION } from "@/lib/designs/viewParts";
+import { WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
 import { apiFetch } from "@/lib/api";
 import type { DesignSpec, RequestViews } from "@/lib/tasks";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 
-/** The request report's pictures of a saved model (closed with its size; opened, and close-ups, with each part's
- * dimensions written beside it) and its parts table: rendered from the model's file and uploaded under `folder`. */
+/** The work order's drawings of a saved model (lib/designs/captureViews.ts): each view clean, with its dimensions
+ * as data, the appearance reference, and the component schedule; the pictures uploaded under `folder`. */
 export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string): Promise<RequestViews> {
-  const views = await captureViews({ glbUrl, item, lang });
+  const wo = await captureViews({ glbUrl, item, lang });
   const up = (blob: Blob, name: string) => uploadPublicFile("", new File([blob], name, { type: blob.type || "image/png" }), folder);
-  const [closed_url, ortho_url, open_url, pictures_url, ...detail_urls] = await Promise.all([up(views.closed, "closed.png"), up(views.ortho, "ortho.png"), up(views.open, "open.png"), up(views.pictures, "parts.jpg"), ...views.details.map((d, i) => up(d, `detail-${i + 1}.png`))]);
-  return { overall: views.overall, detail_groups: views.detailGroups, closed_url, ortho_url, open_url, pictures_url, checks: views.checks, pic_size: PARTS_SHEET.size, pic_cols: PARTS_SHEET.cols, detail_urls, scale_known: views.scaleKnown, opened: views.opened, parts: views.parts, version: views.version };
+  const [appearance_url, ...urls] = await Promise.all([up(wo.appearance, "appearance.png"), ...wo.views.map((v) => up(v.image, `${v.key}.png`))]);
+  const views = wo.views.map((v, i) => ({ key: v.key, width: v.width, height: v.height, camera: v.camera, title: v.title, technical: v.technical, dims: v.dims, blocks: v.blocks, url: urls[i] }));
+  return {
+    version: wo.version, closed_url: urls[0], open_url: urls[1] ?? urls[0], detail_urls: [], overall: wo.overall, scale_known: wo.scaleKnown,
+    opened: wo.opened, parts: wo.parts, checks: wo.checks,
+    work_order: { complexity: wo.complexity, views, appearance_url, schedule: wo.schedule, specs: wo.specs },
+  };
 }
 
-/** Pictures to make again: none, older than this app's, or without the parts' pictures (whatever version they claim:
- * a save to a server that did not know the parts' pictures yet dropped them). */
+/** Drawings to make again: none, or older than the work order (whatever version they claim: a save to a server
+ * that did not know the work order yet dropped it). */
 export const outdatedViews = (spec: DesignSpec | undefined) =>
-  Boolean(spec?.glb_url) && (!spec?.views || (spec.views.version ?? 1) < VIEWS_VERSION || !spec.views.pictures_url);
+  Boolean(spec?.glb_url) && (!spec?.views || (spec.views.version ?? 1) < WORK_ORDER_VERSION || !spec.views.work_order);
 
 /** The model as the request froze it, in the shape the pictures are made from (the editor's saved item). */
 export function itemOfSpec(spec: DesignSpec): ItemDesign {
