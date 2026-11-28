@@ -2,7 +2,7 @@
 
 import { useLocale, useT } from "@/lib/i18n";
 import { outdatedViews, refreshTaskViews } from "@/lib/designs/requestViews";
-import { VIEWS_VERSION } from "@/lib/designs/viewParts";
+import { WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -113,7 +113,7 @@ export function TaskDetail({ id }: { id: string }) {
   const viewsJob = useRef<{ version: number; job: Promise<RequestViews | null> } | null>(null);
   const refreshViews = (): Promise<RequestViews | null> => {
     if (!task?.spec.design || !mine || !outdatedViews(task.spec.design)) return Promise.resolve(null);
-    if (viewsJob.current?.version !== VIEWS_VERSION) {
+    if (viewsJob.current?.version !== WORK_ORDER_VERSION) {
       const job = refreshTaskViews(task.id, task.spec.design, locale === "ar" ? "ar" : "en")
         // The request on this page has the new pictures from now on (no second run, no stale check).
         .then((views) => {
@@ -124,7 +124,7 @@ export function TaskDetail({ id }: { id: string }) {
           viewsJob.current = null;
           throw caught;
         });
-      viewsJob.current = { version: VIEWS_VERSION, job };
+      viewsJob.current = { version: WORK_ORDER_VERSION, job };
     }
     return viewsJob.current.job;
   };

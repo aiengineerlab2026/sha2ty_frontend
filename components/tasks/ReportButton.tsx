@@ -33,7 +33,8 @@ export function ReportButton({ taskId, className = "", spec, before }: { taskId:
         }
       }
       setBusy("report");
-      const path = `/api/tasks/${taskId}/report?lang=${lang}`;
+      // The request's own page (QR on the work order): opening it still needs the reader's own sign-in.
+      const path = `/api/tasks/${taskId}/report?lang=${lang}&page=${encodeURIComponent(`${window.location.origin}/tasks/${taskId}`)}`;
       const res = views
         ? await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views }) })
         : await apiFetch(path);

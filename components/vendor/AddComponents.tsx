@@ -8,7 +8,7 @@ import { Copy, Move, Paintbrush, Plus, Redo2, RotateCw, Search, Trash2, Undo2 } 
 import { useT } from "@/lib/i18n";
 import type { Slot } from "./ModelViewer";
 import { DIRECTIONS, withDirection, withHinge, type AnimationConfig, type PartAnimation } from "@/lib/vendor/animation";
-import { blocker, buildGeometry, carryChildren, compartmentAt, componentDef, fit, moveTo, offsetAxis, offsetsOf, resizeTo, SIDES, specBox, suggested, withOffset, type AddedSpec, type Side, type ComponentDef, type Fit, type Hit, type Probe, type Surroundings } from "@/lib/vendor/parts3d";
+import { blocker, buildGeometry, carryChildren, compartmentAt, componentDef, fit, gapFill, interference, matches, moveTo, offsetAxis, offsetsOf, refit, resizeTo, SIDES, specBox, suggested, withOffset, type AddedSpec, type GapFit, type Interference, type Side, type ComponentDef, type Fit, type Hit, type Probe, type Surroundings } from "@/lib/vendor/parts3d";
 
 /** Adding parts to any model (shelves, drawers, doors, rails, handles, legs…): a picture gallery, drag-and-drop (or
  * tap, then tap the model) with a live green / red preview fitted to the compartment under the pointer and its sizes on
@@ -18,7 +18,9 @@ import { blocker, buildGeometry, carryChildren, compartmentAt, componentDef, fit
 type SlotLike = Slot;
 /** `hitAt` "structure": the stationary body only (rays pass through doors and drawers, open or closed); "all": any
  * part (a handle goes on a door's face). `probe` measures the structure only. `around`: the fronts and sweeps (rest). */
-export type Picker = { hitAt: (clientX: number, clientY: number, scope: "structure" | "all") => Hit | null; probe: Probe; probeWithout: (ids: Set<string>) => Probe; mpu: () => Vector3; around: () => Surroundings };
+export type Picker = { hitAt: (clientX: number, clientY: number, scope: "structure" | "all") => Hit | null; probe: Probe; probeWithout: (ids: Set<string>) => Probe; mpu: () => Vector3; around: () => Surroundings;
+  /** A part's box at rest (an open door: where it is closed), in the model's own coordinates; null: no such part. */
+  boxOf: (id: string) => Box3 | null };
 
 /** Inside the Canvas: turns screen points into hits on the model (its own coordinates) and measures with rays. */
 export function PickerBridge({ onReady, root, meshes, structure, idOf, around, restOf }: { onReady: (picker: Picker | null) => void; root: Object3D | null; meshes: () => Mesh[]; structure: () => Mesh[]; idOf: (mesh: Mesh) => string | null; around: () => Surroundings; restOf: (mesh: Mesh) => Matrix4 | null }) {
@@ -56,6 +58,19 @@ export function PickerBridge({ onReady, root, meshes, structure, idOf, around, r
         return new Vector3().setFromMatrixScale(root.matrixWorld);
       },
       around,
+      boxOf: (id) => {
+        // its own geometry's corners through its world matrix, back to rest, into the model's coordinates (a turned
+        // part keeps its true outline, not the box around its turn)
+        const inv = toModel();
+        const box = new Box3();
+        for (const mesh of meshes().filter((m) => idOf(m) === id)) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          const b = mesh.geometry.boundingBox!;
+          const rest = restOf(mesh) ?? new Matrix4();
+          for (let i = 0; i < 8; i++) box.expandByPoint(new Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(mesh.matrixWorld).applyMatrix4(rest).applyMatrix4(inv));
+        }
+        return box.isEmpty() ? null : box;
+      },
     });
     return () => onReady(null);
   }, [onReady, root, meshes, structure, idOf, around, restOf, camera, gl]);
@@ -132,6 +147,25 @@ export function PlacementOverlay({ root, box, space, valid, mpu, unit, ghost, on
   );
 }
 
+/** The parts chosen for Fill gap, outlined in amber on the model. */
+export function GapHighlight({ root, boxes }: { root: Object3D; boxes: Box3[] }) {
+  const matrix = useMemo(() => new Matrix4().copy(root.matrixWorld), [root, boxes]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <group matrix={matrix} matrixAutoUpdate={false}>
+      {boxes.map((b, i) => (
+        <mesh key={i} position={b.getCenter(new Vector3())} raycast={() => undefined}>
+          <boxGeometry args={b.getSize(new Vector3()).toArray()} />
+          <meshBasicMaterial color="#f2a33a" transparent opacity={0.18} depthWrite={false} />
+          <Edges color="#f2a33a" />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Placed anywhere and sized freely (a custom piece, a support, a strip): never blocked, only warned. */
+const isFree = (type: string) => componentDef(type)?.placement === "free";
+
 /** The gallery's pictures: simple drawings of each component. */
 function Thumb({ type }: { type: string }) {
   const s = "stroke-slate-500 fill-white";
@@ -144,6 +178,12 @@ function Thumb({ type }: { type: string }) {
     back: <><path d="M14 10 L50 16 V54 L14 48 Z" className="fill-slate-100 stroke-slate-500" /></>,
     handle: <><path d="M14 36 V30 H50 V36" className="fill-none stroke-slate-500" strokeWidth="3" strokeLinejoin="round" /></>,
     leg: <><path d="M26 10 h12 l-2 44 h-8 Z" className={s} /></>,
+    top_panel: <><path d="M8 22 L34 14 L58 20 L32 28 Z" className={s} /><path d="M8 22 v4 L32 32 v-4 M32 32 L58 24 v-4" className={s} /><path d="M10 30 v22 M56 28 v22" className="stroke-slate-300" /></>,
+    bottom_panel: <><path d="M10 12 v22 M56 10 v22" className="stroke-slate-300" /><path d="M8 40 L34 32 L58 38 L32 46 Z" className={s} /><path d="M8 40 v4 L32 50 v-4 M32 50 L58 42 v-4" className={s} /></>,
+    side_panel: <><path d="M20 8 L30 12 V56 L20 52 Z" className={s} /><path d="M30 12 L52 8 M30 56 L52 52" className="stroke-slate-300" /></>,
+    support: <><path d="M28 10 h8 v44 h-8 Z" className={s} /><path d="M16 10 h32" className="stroke-slate-300" /></>,
+    strip: <><path d="M8 34 L52 22 L56 24 L12 36 Z" className="fill-slate-200 stroke-slate-500" /></>,
+    custom_piece: <><path d="M10 34 L40 24 L54 28 L24 38 Z" className={s} /><path d="M10 34 v5 L24 43 v-5 M24 43 L54 33 v-5" className={s} /><path d="M46 12 l4 4 m-4 0 l4 -4" className="stroke-brand-amber" /></>,
   };
   return <svg viewBox="0 0 64 64" className="size-12" strokeWidth="1.5" aria-hidden>{shapes[type] ?? <rect x="16" y="16" width="32" height="32" className={s} />}</svg>;
 }
@@ -237,14 +277,23 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
       if (!slot) {
         const mesh = new Mesh(geometry, def.material === "metal" ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 }) : bodyMaterial());
         const n = list.filter((s) => s.id.startsWith(`added_${spec.type}`)).length + 1;
-        mesh.name = `${def.name} ${n}`;
+        mesh.name = spec.name || `${def.name} ${n}`;
         root.add(mesh);
-        slot = { id: spec.id, name: `${def.name} ${n}`, nameAr: `${def.nameAr} ${n}`, naming: "vendor", mesh, materialIndex: 0 };
+        slot = { id: spec.id, name: spec.name || `${def.name} ${n}`, nameAr: spec.name || `${def.nameAr} ${n}`, naming: "vendor", mesh, materialIndex: 0 };
         list = [...list, slot];
       } else {
-        slot.mesh.geometry.dispose();
-        slot.mesh.geometry = geometry;
+        if (JSON.stringify(prior?.size) !== JSON.stringify(spec.size) || prior?.rotation !== spec.rotation || prior?.hinge !== spec.hinge) {
+          slot.mesh.geometry.dispose();
+          slot.mesh.geometry = geometry;
+        } else geometry.dispose();
+        if (spec.name && spec.name !== slot.name) {
+          slot = { ...slot, name: spec.name, nameAr: spec.name };
+          slot.mesh.name = spec.name;
+          const id = spec.id;
+          list = list.map((s) => (s.id === id ? slot! : s));
+        }
       }
+      slot.mesh.visible = !spec.hidden;
       slot.mesh.position.set(...spec.center);
       slot.mesh.quaternion.identity();
       slot.mesh.scale.set(1, 1, 1);
@@ -252,8 +301,10 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
       onBuilt(slot.mesh, spec.id);
     }
     setSlots(list);
-    // Doors swing and drawers slide; parts put on a moving part move with it.
-    const keep = (anim?.animations ?? []).filter((a) => !gone.includes(a.component)).map((a) => ({ ...a, follow: a.follow.filter((f) => !gone.includes(f)) }));
+    // Doors swing and drawers slide; parts put on a moving part move with it — with exactly one (an added part's
+    // link is made again from its `parent` each time, so a part moved to another door leaves the first).
+    const ours = new Set(specs.map((s) => s.id));
+    const keep = (anim?.animations ?? []).filter((a) => !gone.includes(a.component)).map((a) => ({ ...a, follow: a.follow.filter((f) => !gone.includes(f) && !ours.has(f)) }));
     for (const spec of specs) {
       const def = componentDef(spec.type)!;
       const box = specBox(spec);
@@ -273,12 +324,30 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
     setVersion((n) => n + 1);
   };
 
-  const commit = (next: AddedSpec[]) => {
+  const commit = (raw: AddedSpec[]) => {
+    // gap fillers set to fit themselves follow the parts they were fitted between (added parts can move)
+    const next = picker.current ? refit(raw, (id) => {
+      const spec = raw.find((x) => x.id === id);
+      return spec ? specBox(spec) : picker.current!.boxOf(id);
+    }) : raw;
     past.current.push(added);
     future.current = [];
     apply(next, added);
     setAdded(next);
     counted();
+    warn(next);
+  };
+  // What a custom piece may run into (structure, parts, a door or drawer's path): told, never blocked.
+  const [warnings, setWarnings] = useState<Record<string, Interference[]>>({});
+  const warn = (specs: AddedSpec[]) => {
+    const p = picker.current;
+    if (!p) return;
+    const out: Record<string, Interference[]> = {};
+    for (const s of specs.filter((x) => isFree(x.type) && !x.hidden)) {
+      const list = interference(specBox(s), p.probeWithout(new Set([s.id])), p.around().sweeps, s.parent);
+      if (list.length) out[s.id] = list;
+    }
+    setWarnings(out);
   };
   const undo = () => {
     const prev = past.current.pop();
@@ -314,7 +383,8 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
     if (!f?.valid) return false;
     const space = f.space ? ([f.space.min.toArray(), f.space.max.toArray()] as AddedSpec["space"]) : undefined;
     if (armed?.moving) commit(added.map((a) => (a.id === armed.moving ? { ...a, size: f.size, center: f.center, parent: f.parent, space } : a)));
-    else commit([...added, { id: `added_${type}_${Date.now().toString(36)}`, type, size: f.size, center: f.center, parent: f.parent, hinge: "left", space }]);
+    else commit([...added, { id: `added_${type}_${Date.now().toString(36)}`, type, size: f.size, center: f.center, parent: f.parent, hinge: "left", space,
+      ...(isFree(type) ? { name: `${componentDef(type)!.name} ${added.filter((a) => a.type === type).length + 1}` } : {}) }]);
     setArmed(null);
     return true;
   };
@@ -347,6 +417,7 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
     const probe = p.probeWithout(own);
     const sweeps = p.around().sweeps.filter((m) => !own.has(m.component ?? ""));
     const check = (b: Box3) => {
+      if (isFree(spec.type)) return null; // a free piece goes where it is put: interference is a warning
       const inner = b.clone().expandByScalar(-Math.max(1e-4, 0.002 * Math.min(...b.getSize(new Vector3()).toArray())));
       return (spec.type !== "door" && blocker(b, probe) ? "Something is in the way." : null) ?? (sweeps.find((m) => m.boxes.some((x) => x.intersectsBox(inner)))?.label ?? null);
     };
@@ -381,10 +452,65 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
     session.current = null;
     setBlocked(null);
     counted();
+    warn(added);
+  };
+
+  // ---- Fill gap: the first part, then the one facing it; a preview between them, then Confirm or Cancel ----
+  const [gap, setGap] = useState<{ first: string | null; second: string | null; clearance: number; autofit: boolean; fit: GapFit | null; boxes: Box3[] } | null>(null);
+  const gapPreview = (first: string, second: string, clearance: number) => {
+    const p = picker.current;
+    const a = p?.boxOf(first), b = p?.boxOf(second);
+    return a && b ? gapFill(a, b, clearance) : null;
+  };
+  const pickForGap = (x: number, y: number) => {
+    const p = picker.current;
+    const hit = p?.hitAt(x, y, "all");
+    if (!gap || !hit?.partId) return;
+    const box = p?.boxOf(hit.partId);
+    if (!gap.first || gap.second) setGap({ ...gap, first: hit.partId, second: null, fit: null, boxes: box ? [box] : [] });
+    else if (hit.partId !== gap.first) setGap({ ...gap, second: hit.partId, fit: gapPreview(gap.first, hit.partId, gap.clearance), boxes: [...gap.boxes.slice(0, 1), ...(box ? [box] : [])] });
   };
 
   return {
-    blocked, beginResize, resizeDrag, moveDrag, endResize,
+    blocked, beginResize, resizeDrag, moveDrag, endResize, warnings,
+    /** Fill gap (see above): start, pick, set the clearance / auto-fit, confirm or cancel. */
+    gap,
+    startGap: () => {
+      setArmed(null);
+      setPreview(null);
+      setGap({ first: null, second: null, clearance: 0, autofit: true, fit: null, boxes: [] });
+    },
+    cancelGap: () => setGap(null),
+    gapOptions: (patch: { clearance?: number; autofit?: boolean }) => {
+      if (!gap) return;
+      const next = { ...gap, ...patch };
+      setGap({ ...next, fit: next.first && next.second ? gapPreview(next.first, next.second, next.clearance) : null });
+    },
+    confirmGap: () => {
+      if (!gap?.fit?.valid || !gap.first || !gap.second) return;
+      const n = added.filter((a) => a.type === "custom_piece").length + 1;
+      commit([...added, {
+        id: `added_custom_piece_${Date.now().toString(36)}`, type: "custom_piece", size: gap.fit.size, center: gap.fit.center, parent: null,
+        name: `${componentDef("custom_piece")!.name} ${n}`, gap: { a: gap.first, b: gap.second, axis: gap.fit.axis, clearance: gap.clearance, autofit: gap.autofit },
+      }]);
+      setGap(null);
+    },
+    /** A custom piece's exact place (its centre along one axis, model units) and its own name, visibility and host. */
+    place: (id: string, axis: 0 | 1 | 2, center: number) => commit(added.map((a) => (a.id === id ? { ...a, center: a.center.map((v, k) => (k === axis ? center : v)) as AddedSpec["center"] } : a))),
+    rename: (id: string, name: string) => commit(added.map((a) => (a.id === id ? { ...a, name: name.trim() || undefined } : a))),
+    toggleHidden: (id: string) => commit(added.map((a) => (a.id === id ? { ...a, hidden: !a.hidden } : a))),
+    attach: (id: string, parent: string | null) => commit(added.map((a) => (a.id === id ? { ...a, parent } : a))),
+    /** A custom piece's own size (any of width, height, depth, independently; within its limits, never blocked). */
+    sizeTo: (id: string, axis: 0 | 1 | 2, length: number) => {
+      const spec = added.find((a) => a.id === id);
+      const p = picker.current;
+      if (!spec || !p) return;
+      const def = componentDef(spec.type)!;
+      const k = ["x", "y", "z"][axis] as "x" | "y" | "z";
+      const mpu = p.mpu();
+      const v = Math.min(Math.max(length, def.min[axis] / mpu[k]), def.max[axis] / mpu[k]);
+      commit(added.map((a) => (a.id === id ? { ...a, size: a.size.map((s, i) => (i === axis ? v : s)) as AddedSpec["size"], gap: a.gap ? { ...a.gap, autofit: false } : a.gap } : a)));
+    },
     /** An exact offset from one inside face of its compartment ("Top Offset 50 cm"). */
     setOffset: (id: string, side: Side, value: number) => {
       beginResize(id);
@@ -424,6 +550,11 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
       onDragLeave: () => setPreview(null),
       onPointerMove: (e: { clientX: number; clientY: number }) => armed && hover(armed.type, e.clientX, e.clientY),
       onClickCapture: (e: { clientX: number; clientY: number; stopPropagation: () => void }) => {
+        if (gap) {
+          e.stopPropagation(); // choosing the gap's parts: the click is not a selection
+          pickForGap(e.clientX, e.clientY);
+          return;
+        }
         if (!armed) return;
         e.stopPropagation(); // placing: the click is not a part selection
         drop(armed.type, e.clientX, e.clientY);
@@ -445,14 +576,18 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
 export type ComponentEditor = ReturnType<typeof useComponentEditor>;
 
 /** The gallery (drag a picture onto the model, or tap it and then the model) and the selected added part's toolbar. */
-export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint, allowed }: { editor: ComponentEditor; selected: string | null; mpu: Vector3 | null; unit: "m" | "cm"; focus: 0 | 1 | 2 | Side | null; onPaint: () => void;
+export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint, allowed, parts = [], movers = [], onCopyMaterial }: { editor: ComponentEditor; selected: string | null; mpu: Vector3 | null; unit: "m" | "cm"; focus: 0 | 1 | 2 | Side | null; onPaint: () => void;
   /** Customers: only these part types (the vendor's choice for this model), each with its price difference. */
-  allowed?: import("@/lib/vendor/parts").AddablePart[] }) {
+  allowed?: import("@/lib/vendor/parts").AddablePart[];
+  /** Every part (for "copy material from part", nearest first) and the moving ones (doors, drawers) a piece may ride on. */
+  parts?: { id: string; name: string; box: Box3 }[];
+  movers?: { id: string; label: string }[];
+  onCopyMaterial?: (fromId: string, toId: string) => void }) {
   const t = useT();
   const ar = t("Part") === "جزء";
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(true);
-  const match = (d: ComponentDef) => !query.trim() || `${d.name} ${d.nameAr} ${d.type}`.toLowerCase().includes(query.trim().toLowerCase());
+  const match = (d: ComponentDef) => matches(d, query);
   const spec = editor.added.find((a) => a.id === selected);
   const def = spec && componentDef(spec.type);
   const inputs = useRef<Partial<Record<string, HTMLInputElement | null>>>({});
@@ -482,13 +617,15 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
       {allowed && <span className="text-[10px] font-normal tabular-nums text-slate-500">{priceOf(d.type)}</span>}
     </button>
   );
-  const offer = allowed ? new Map(allowed.map((a) => [a.type, a.price_delta ?? null])) : null;
+  // A custom piece is always offered (priced by the vendor with the order, like any change).
+  const offer = allowed ? new Map<string, number | null>([...allowed.map((a) => [a.type, a.price_delta ?? null] as [string, number | null]), ["custom_piece", null]]) : null;
   const priceOf = (type: string) => {
     const delta = offer?.get(type);
     return delta ? `${delta > 0 ? "+" : "−"}${Math.abs(delta).toLocaleString()} ${t("EGP")}` : t("Priced by vendor");
   };
-  const shown = editor.gallery.fits.filter((d) => match(d) && (!offer || offer.has(d.type)));
-  const more = editor.gallery.more.filter((d) => match(d) && (!offer || offer.has(d.type)));
+  // Customers see the whole library: what the vendor priced shows its price, the rest "priced by vendor" (with the order).
+  const shown = editor.gallery.fits.filter(match);
+  const more = editor.gallery.more.filter(match);
   const real = (v: number, axis: 0 | 1 | 2) => (mpu ? v * mpu.getComponent(axis) : v);
   return (
     <section className="space-y-2 rounded-2xl border border-slate-200/80 bg-white p-3 text-sm shadow-sm">
@@ -514,12 +651,54 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
             </details>
           )}
           {editor.preview && !editor.preview.valid && <p className="text-[11px] text-red-700">{t(editor.preview.reason ?? "")}</p>}
+          {(!offer || offer.has("custom_piece")) && !editor.gap && (
+            <button type="button" onClick={editor.startGap} className="w-full rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-brand-navy ring-1 ring-slate-200 hover:bg-slate-50">
+              {t("Fill gap")}
+            </button>
+          )}
+          {editor.gap && (
+            // Fill gap: two facing parts, a transparent preview between them, then Confirm or Cancel.
+            <div className="space-y-2 rounded-xl border border-brand-amber/60 bg-brand-amber-soft/30 p-2 text-xs">
+              <p className="font-semibold text-brand-navy">
+                {!editor.gap.first ? t("Choose the first surface") : !editor.gap.second ? t("Choose the facing surface") : t("Adjust the piece's sizes")}
+              </p>
+              {editor.gap.fit && !editor.gap.fit.valid && <p className="text-[11px] text-amber-800">{t(editor.gap.fit.reason ?? "")}</p>}
+              {editor.gap.fit?.valid && (
+                <p className="tabular-nums text-slate-600">
+                  {(["W", "H", "D"] as const).map((k, axis) => `${k} ${display(editor.gap!.fit!.size[axis], axis as 0 | 1 | 2)}`).join(" × ")} {unit}
+                </p>
+              )}
+              <div className="grid grid-cols-2 items-end gap-1.5">
+                <label className="space-y-0.5 text-[10px] text-slate-500">
+                  {t("Clearance each side")} ({unit})
+                  <input type="number" min={0} step={unit === "cm" ? 0.1 : 0.001} value={display(editor.gap.clearance, editor.gap.fit?.axis ?? 0)}
+                    onChange={(e) => {
+                      const metres = Math.max(0, Number(e.target.value) || 0) / (unit === "cm" ? 100 : 1);
+                      editor.gapOptions({ clearance: mpu ? metres / mpu.getComponent(editor.gap!.fit?.axis ?? 0) : metres });
+                    }}
+                    className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs" />
+                </label>
+                <label className="flex items-center gap-1.5 pb-1 text-[11px] text-slate-600">
+                  <input type="checkbox" className="size-3 accent-[#f2a33a]" checked={editor.gap.autofit} onChange={(e) => editor.gapOptions({ autofit: e.target.checked })} />
+                  {t("Refit when those parts change")}
+                </label>
+              </div>
+              <div className="flex gap-1.5">
+                <button type="button" disabled={!editor.gap.fit?.valid} onClick={editor.confirmGap} className="flex-1 rounded-lg bg-brand-navy px-2 py-1 font-semibold text-white disabled:opacity-40">{t("Confirm")}</button>
+                <button type="button" onClick={editor.cancelGap} className="flex-1 rounded-lg bg-white px-2 py-1 font-medium ring-1 ring-slate-200">{t("Cancel")}</button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {spec && def && (
         // The selected added part's toolbar: exact sizes (what the space allows), duplicate, move, delete.
         <div className="space-y-2 rounded-xl bg-slate-50 p-2">
-          <p className="text-xs font-semibold text-brand-navy">{ar ? def.nameAr : t(def.name)}</p>
+          {isFree(spec.type) ? (
+            <input aria-label={t("Name")} defaultValue={spec.name ?? ""} key={spec.id} placeholder={ar ? def.nameAr : t(def.name)}
+              onBlur={(e) => e.target.value !== (spec.name ?? "") && editor.rename(spec.id, e.target.value)}
+              className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold text-brand-navy" />
+          ) : <p className="text-xs font-semibold text-brand-navy">{ar ? def.nameAr : t(def.name)}</p>}
           <div className="grid grid-cols-3 gap-1.5">
             {([0, 1, 2] as const).map((axis) => (
               <label key={axis} className="space-y-0.5 text-[10px] text-slate-500">
@@ -531,8 +710,10 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
                   value={Math.round(real(spec.size[axis], axis) * (unit === "cm" ? 1000 : 1000)) / (unit === "cm" ? 10 : 1000)}
                   onChange={(e) => {
                     const metres = (Number(e.target.value) || 0) / (unit === "cm" ? 100 : 1);
-                    // The same limits as dragging: its own sizes, the compartment, what is in the way.
-                    editor.resizeTo(spec.id, axis, mpu ? metres / mpu.getComponent(axis) : metres);
+                    const units = mpu ? metres / mpu.getComponent(axis) : metres;
+                    // A custom piece takes any size (within its limits); others: the same limits as dragging.
+                    if (isFree(spec.type)) editor.sizeTo(spec.id, axis, units);
+                    else editor.resizeTo(spec.id, axis, units);
                   }}
                   className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800 disabled:bg-slate-100 disabled:text-slate-400"
                 />
@@ -569,6 +750,49 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
                 );
               })}
             </div>
+          )}
+          {isFree(spec.type) && (
+            // Its exact place (centre, from the model's origin), what it rides on, its look and visibility.
+            <>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([0, 1, 2] as const).map((axis) => (
+                  <label key={axis} className="space-y-0.5 text-[10px] text-slate-500">
+                    {["X", "Y", "Z"][axis]} ({unit})
+                    <input type="number" step={unit === "cm" ? 0.5 : 0.005} value={display(spec.center[axis], axis)}
+                      onChange={(e) => {
+                        const metres = (Number(e.target.value) || 0) / (unit === "cm" ? 100 : 1);
+                        editor.place(spec.id, axis, mpu ? metres / mpu.getComponent(axis) : metres);
+                      }}
+                      className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800" />
+                  </label>
+                ))}
+              </div>
+              <label className="block space-y-0.5 text-[10px] text-slate-500">
+                {t("Attached to")}
+                <select value={spec.parent ?? ""} onChange={(e) => editor.attach(spec.id, e.target.value || null)} className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800">
+                  <option value="">{t("The fixed body")}</option>
+                  {movers.map((m) => <option key={m.id} value={m.id}>{m.label} ({t("moves with it")})</option>)}
+                </select>
+              </label>
+              {onCopyMaterial && parts.length > 1 && (
+                <label className="block space-y-0.5 text-[10px] text-slate-500">
+                  {t("Copy material from part")}
+                  <select value="" onChange={(e) => e.target.value && onCopyMaterial(e.target.value, spec.id)} className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800">
+                    <option value="">—</option>
+                    {[...parts].filter((p) => p.id !== spec.id).sort((a, b) => { const here = parts.find((p) => p.id === spec.id)?.box.getCenter(new Vector3()) ?? new Vector3(); return a.box.distanceToPoint(here) - b.box.distanceToPoint(here); })
+                      .map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                <input type="checkbox" className="size-3 accent-[#f2a33a]" checked={!spec.hidden} onChange={() => editor.toggleHidden(spec.id)} />
+                {t("Shown")}
+              </label>
+              {(editor.warnings[spec.id] ?? []).map((w) => {
+                const name = parts.find((p) => p.id === w.part)?.name ?? w.part;
+                return <p key={`${w.kind}:${w.part}`} className="text-[11px] text-amber-800">{t(w.kind === "overlap" ? "It overlaps {part}." : "It may be in the way of {part} when it opens.", { part: name })}</p>;
+              })}
+            </>
           )}
           {editor.blocked && <p className="text-[11px] text-red-700">{t(editor.blocked)}</p>}
           <p className="text-[11px] text-slate-500">{t("Drag the part to move it (Shift: sideways, Alt: in depth); drag the dots to resize it.")}</p>
