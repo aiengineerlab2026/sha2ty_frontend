@@ -141,28 +141,86 @@ export type Probe = (origin: Vector3, direction: Vector3) => { distance: number;
 export type Hit = { point: Vector3; normal: Vector3; partId: string | null };
 export type Fit = { valid: boolean; reason?: string; size: [number, number, number]; center: [number, number, number]; space?: Box3; parent?: string | null };
 
-/** What placement needs to know about the model besides rays (all in model units, at rest: doors closed):
- * `front`: where the opening at x0..x1, y0..y1 ends (the back of the closed door / drawer front over it, else the
- * structure's own front; null: unknown, nothing is placed); `sweeps`: every moving part's space from closed to fully
- * open (a new part must stay out of it). */
+/** What placement needs to know about the model besides rays (all in model units). `front` is the depth of the
+ * opening at x0..x1, y0..y1: the back of the closed doors over it, whether they are drawn open or shut (null: unknown).
+ * `bounds`: the stationary body, used when a wall is missing. `sweeps`: where each moving part travels (a new part
+ * must stay out of the wood, not out of the empty box around a swing). */
 export type Surroundings = {
   front: (x0: number, x1: number, y0: number, y1: number, from: number) => { z: number; part: string | null } | null;
+  bounds?: Box3;
   sweeps: { label: string; boxes: Box3[]; component?: string }[];
 };
 
+const span = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+
+/** Where an opening's depth ends. A tall bay is often closed by several leaves (two half-height doors): each one
+ * covers only part of the bay, and together they still close it. The boxes are the fronts at rest, shut, so an open
+ * door gives the same depth as a closed one. No front: the neighbouring panels' front edge, else the body bounds. */
+export function openingFront(
+  opening: { x0: number; x1: number; y0: number; y1: number; from: number },
+  fronts: { id: string; box: Box3 }[],
+  structure: Box3[],
+  bounds?: Box3 | null,
+): { z: number; part: string | null } | null {
+  const { x0, x1, y0, y1, from } = opening;
+  const area = Math.max((x1 - x0) * (y1 - y0), 1e-9);
+  const overlap = (b: Box3) => span(b.min.x, b.max.x, x0, x1) * span(b.min.y, b.max.y, y0, y1);
+  const own = (b: Box3) => Math.max((b.max.x - b.min.x) * (b.max.y - b.min.y), 1e-9);
+  const doors = fronts.filter((f) => {
+    const o = overlap(f.box);
+    return o / own(f.box) >= 0.4 && o / area >= 0.02 && f.box.max.z > from - 0.05;
+  });
+  if (doors.length) {
+    const nearest = doors.reduce((a, b) => (a.box.min.z <= b.box.min.z ? a : b));
+    return { z: Math.min(...doors.map((d) => d.box.min.z)), part: nearest.id };
+  }
+  const deep = structure.filter((b) => {
+    const oz = b.max.z - b.min.z, ox = b.max.x - b.min.x, oy = b.max.y - b.min.y;
+    return oz > 0.05 && oz > Math.min(ox, oy) * 0.2 && overlap(b) > 1e-4 && b.max.z > from - 0.02;
+  });
+  if (deep.length) return { z: Math.max(...deep.map((b) => b.max.z)), part: null };
+  if (bounds && !bounds.isEmpty() && bounds.max.z > from) return { z: bounds.max.z, part: null };
+  return null;
+}
+
 const DIRS = { left: new Vector3(-1, 0, 0), right: new Vector3(1, 0, 0), down: new Vector3(0, -1, 0), up: new Vector3(0, 1, 0), back: new Vector3(0, 0, -1), front: new Vector3(0, 0, 1) };
 
-/** The empty space around a point, bounded by the real STRUCTURE the rays meet (walls, shelves, floor, back: `probe`
- * sees no door or drawer, open or closed). The front ends at the closed fronts' back face, or the structure's front
- * when the compartment is open (`around.front`). Null when it is not enclosed or its front is unknown. */
-export function compartmentAt(origin: Vector3, probe: Probe, around: Pick<Surroundings, "front">): { space: Box3; front: string | null } | null {
-  const reach = (dir: Vector3) => probe(origin, dir);
-  const l = reach(DIRS.left), r = reach(DIRS.right), dn = reach(DIRS.down), up = reach(DIRS.up), bk = reach(DIRS.back), fr = reach(DIRS.front);
+/** The empty space around a point, bounded by the real structure the rays meet (walls, shelves, floor, back: `probe`
+ * sees no door or drawer, open or closed). A wall the ray misses — no roof yet, a divider that stops short of the
+ * doors — falls back to a sample further inside, then to the furniture bounds. The front ends at the closed fronts'
+ * back face (`around.front`). Null when it is not enclosed and nothing bounds it. */
+export function compartmentAt(origin: Vector3, probe: Probe, around: Pick<Surroundings, "front" | "bounds">): { space: Box3; front: string | null } | null {
+  const bounds = around.bounds && !around.bounds.isEmpty() ? around.bounds : null;
+  const backHit = probe(origin, DIRS.back);
+  const reach = (dir: Vector3, axis: 0 | 1 | 2, sign: 1 | -1) => {
+    let hit = probe(origin, dir);
+    // A partition that does not reach the door plane: measure it from just inside the back, where it stands.
+    if (backHit && backHit.distance > 0.04 && axis !== 2) {
+      const inner = origin.clone();
+      inner.z = origin.z - backHit.distance + Math.min(0.04, backHit.distance * 0.25);
+      const again = probe(inner, dir);
+      if (again && again.distance > 1e-4) {
+        const wall = inner.getComponent(axis) + sign * again.distance;
+        const far = hit && hit.distance > 1e-4 ? origin.getComponent(axis) + sign * hit.distance : sign * 1e9;
+        if (sign * (wall - origin.getComponent(axis)) > 1e-4 && sign * (far - wall) > 1e-3) hit = { distance: sign * (wall - origin.getComponent(axis)), partId: again.partId };
+        else if (!hit) hit = { distance: Math.abs(wall - origin.getComponent(axis)), partId: again.partId };
+      }
+    }
+    if ((!hit || hit.distance <= 1e-4) && bounds) {
+      const wall = sign > 0 ? bounds.max.getComponent(axis) : bounds.min.getComponent(axis);
+      const distance = sign * (wall - origin.getComponent(axis));
+      if (distance > 1e-4) hit = { distance, partId: null };
+    }
+    return hit && hit.distance > 1e-4 ? hit : null;
+  };
+  const l = reach(DIRS.left, 0, -1), r = reach(DIRS.right, 0, 1), dn = reach(DIRS.down, 1, -1), up = reach(DIRS.up, 1, 1), bk = reach(DIRS.back, 2, -1);
+  const fr = probe(origin, DIRS.front);
   if (!l || !r || !dn || !up || !bk) return null;
   const x0 = origin.x - l.distance, x1 = origin.x + r.distance, y0 = origin.y - dn.distance, y1 = origin.y + up.distance;
   const limit = around.front(x0, x1, y0, y1, origin.z);
   const rayFront = fr ? origin.z + fr.distance : Infinity;
-  const front = Math.min(rayFront, limit?.z ?? Infinity);
+  let front = Math.min(rayFront, limit?.z ?? Infinity);
+  if (!Number.isFinite(front) && bounds && bounds.max.z > origin.z) front = bounds.max.z;
   if (!Number.isFinite(front)) return null;
   // What closes it at the front: a door / drawer over the opening, or structure the ray met (null: open).
   const closedBy = limit && limit.part && limit.z <= rayFront ? limit.part : rayFront < (limit?.z ?? Infinity) ? fr!.partId : null;

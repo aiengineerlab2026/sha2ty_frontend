@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from "three";
-import { buildGeometry, componentDef, fit, suggested, type Probe, type Surroundings } from "../../vendor/parts3d";
-import { movedBox } from "../../vendor/reconstruct";
+import { buildGeometry, componentDef, fit, openingFront, suggested, type Probe, type Surroundings } from "../../vendor/parts3d";
+import { movedBox, travelBoxes } from "../../vendor/reconstruct";
 import { withDirection, withHinge, type PartAnimation } from "../../vendor/animation";
 
 /** No doors: the compartment is open at the structure's front. */
@@ -126,6 +126,86 @@ test("existing parts bound the space or block it; a drawer's slide path and an u
   const unknown = fit(componentDef("shelf")!, onBack(1.5), probe, { front: () => null, sweeps: [] }, mpu);
   assert.equal(unknown.valid, false);
   assert.match(unknown.reason!, /could not be measured/);
+});
+
+/** A tall bay with no intermediate shelf, closed by two half-height doors (neither covers 30% of the bay alone)
+ * and a divider that stops short of the doors. The same shape as a two-bay wardrobe, not one model. */
+function bayCabinet() {
+  const model = new Group();
+  const board = (id: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const mesh = new Mesh(new BoxGeometry(w, h, d).translate(x, y, z), new MeshStandardMaterial());
+    mesh.name = id;
+    model.add(mesh);
+  };
+  board("left", 0.02, 2, 0.6, -0.49, 1, 0);
+  board("right", 0.02, 2, 0.6, 0.49, 1, 0);
+  board("bottom", 0.96, 0.02, 0.6, 0, 0.01, 0);
+  board("top", 0.96, 0.02, 0.6, 0, 1.99, 0);
+  board("back", 0.96, 1.96, 0.01, 0, 1, -0.295);
+  board("divider", 0.018, 1.96, 0.5, 0, 1, -0.04); // stops 6 cm short of the door plane
+  model.updateMatrixWorld(true);
+  const ray = new Raycaster();
+  const probe: Probe = (origin, direction) => {
+    model.updateMatrixWorld(true);
+    const from = origin.clone().applyMatrix4(model.matrixWorld);
+    ray.set(from, origin.clone().add(direction).applyMatrix4(model.matrixWorld).sub(from).normalize());
+    const hit = ray.intersectObjects(model.children, false)[0];
+    return hit ? { distance: hit.distance, partId: hit.object.name } : null;
+  };
+  const whole = new Box3().setFromObject(model);
+  const upper = new Box3(new Vector3(-0.47, 1.02, 0.3), new Vector3(-0.02, 1.97, 0.318));
+  const lower = new Box3(new Vector3(-0.47, 0.04, 0.3), new Vector3(-0.02, 0.98, 0.318));
+  const around = (sweeps: Surroundings["sweeps"] = []): Surroundings => ({
+    bounds: whole,
+    sweeps,
+    front: (x0, x1, y0, y1, from) => openingFront({ x0, x1, y0, y1, from }, [{ id: "upper", box: upper }, { id: "lower", box: lower }], [], whole),
+  });
+  return { probe, whole, around };
+}
+
+test("a top panel dropped in a tall bay fits that bay, on the ceiling, doors open or shut", () => {
+  const { probe, around } = bayCabinet();
+  const hit = { point: new Vector3(-0.25, 1.5, -0.29), normal: new Vector3(0, 0, 1), partId: "back" };
+  const top = fit(componentDef("top_panel")!, hit, probe, around(), mpu);
+  assert.ok(top.valid, top.reason);
+  assert.ok(top.size[0] < 0.55 && top.center[0] < 0, `left bay, not the whole cabinet: ${JSON.stringify(top)}`);
+  assert.ok(close(top.size[1], 0.018));
+  assert.ok(close(top.center[1] + top.size[1] / 2, 1.98, 0.02));
+  assert.ok(close(top.center[2] + top.size[2] / 2, 0.29, 0.01));
+  const bottom = fit(componentDef("bottom_panel")!, hit, probe, around(), mpu);
+  assert.ok(bottom.valid && close(bottom.center[1] - bottom.size[1] / 2, 0.02, 0.02), JSON.stringify(bottom));
+  const side = fit(componentDef("side_panel")!, { ...hit, point: new Vector3(-0.4, 1.5, -0.29) }, probe, around(), mpu);
+  assert.ok(side.valid && side.center[0] < -0.4, JSON.stringify(side));
+  const ahead = fit(componentDef("shelf")!, { point: new Vector3(-0.25, 1.5, 0.26), normal: new Vector3(0, 0, -1), partId: "left" }, probe, around(), mpu);
+  assert.ok(ahead.valid && ahead.size[0] < 0.55 && ahead.center[0] < 0, `divider still splits the bay in front of it: ${JSON.stringify(ahead)}`);
+  const right = fit(componentDef("top_panel")!, { ...hit, point: new Vector3(0.25, 1.5, -0.29) }, probe, around(), mpu);
+  assert.ok(right.valid && right.center[0] > 0 && right.size[0] < 0.55, JSON.stringify(right));
+});
+
+test("a missing roof uses the furniture bounds; an outward door swing does not block the panel behind it", () => {
+  const { model, probe, whole } = cabinet();
+  const skip = (origin: Vector3, direction: Vector3) => {
+    model.updateMatrixWorld(true);
+    const from = origin.clone().applyMatrix4(model.matrixWorld);
+    const ray = new Raycaster(from, origin.clone().add(direction).applyMatrix4(model.matrixWorld).sub(from).normalize());
+    const hit = ray.intersectObjects(model.children.filter((m) => m.name !== "top"), false)[0];
+    return hit ? { distance: hit.distance, partId: hit.object.name } : null;
+  };
+  const top = fit(componentDef("top_panel")!, onBack(1.5), skip, { ...open(whole), bounds: whole }, mpu);
+  assert.ok(top.valid, top.reason);
+  assert.ok(close(top.size[1], 0.018) && close(top.center[1] + top.size[1] / 2, whole.max.y, 0.01), JSON.stringify(top));
+  const doorRest = new Box3(new Vector3(-0.48, 1.01, 0.3), new Vector3(0.48, 1.98, 0.318));
+  const door = withHinge({ id: "a", component: "door", follow: [], label: "Door", type: "rotation", axis: "y", unit: "degrees", duration: 0.8, enabled: true, source: "vision", issues: [], to: -95 }, "left", doorRest);
+  const behind = new Box3(new Vector3(-0.2, 1.2, 0.05), new Vector3(0.2, 1.22, 0.25));
+  assert.equal(travelBoxes(door, doorRest).some((b) => b.intersectsBox(behind)), false, "a panel behind the shut door is clear of the swing");
+  // Inside the box around the half-open door, off the leaf itself.
+  const beside = new Box3(new Vector3(0.02, 1.4, 0.36), new Vector3(0.14, 1.5, 0.46));
+  const fat = [0.5].some((t) => movedBox({ ...door, to: door.to! * t }, doorRest).intersectsBox(beside));
+  const wood = travelBoxes(door, doorRest).some((b) => b.intersectsBox(beside));
+  assert.equal(fat, true, "the loose swing box covers empty space beside the leaf");
+  assert.equal(wood, false, "the leaf's own slices do not");
+  const onLeaf = movedBox(door, doorRest, 1);
+  assert.equal(travelBoxes(door, doorRest).some((b) => b.intersectsBox(onLeaf)), true, "the open leaf itself is still protected");
 });
 
 import { blocker, carryChildren, resizeTo, specBox, type AddedSpec } from "../../vendor/parts3d";
