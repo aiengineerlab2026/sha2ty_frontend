@@ -101,7 +101,7 @@ function wardrobe(): PartInput[] {
 }
 const axesOf = () => [0, 1, 2] as [number, number, number];
 
-test("closed view: overall sizes outside, each door's own width and height on the door itself", () => {
+test("closed view: overall sizes outside, a component number on the doors instead of their cutting size", () => {
   const parts = wardrobe();
   const rows = schedule(parts);
   const whole = box([-0.6, 0, -0.25], [0.6, 2, 0.25]);
@@ -110,14 +110,13 @@ test("closed view: overall sizes outside, each door's own width and height on th
   assert.equal(width.value, 120);
   assert.equal(width.chain, "x:bottom");
   assert.ok(width.rank > Math.max(...dims.filter((d) => d.chain === "x:bottom" && d !== width).map((d) => d.rank), -1), "overall outermost");
-  const doorWidths = dims.filter((d) => d.label === "width" && d.id.startsWith("door"));
-  assert.ok(doorWidths.every((d) => d.placement === "inside" && d.chain === "inside"), "on the door");
-  assert.equal(doorWidths.length, 1, "two identical doors (one schedule row): one representative annotated");
+  assert.equal(dims.filter((d) => d.label === "width" && d.id.startsWith("door")).length, 0, "a door's cutting size is not on the assembly");
   const doors = rows.find((r) => r.group === "doors")!;
   assert.equal(doors.quantity, 2);
+  assert.ok(dims.some((d) => d.marker && d.ref === doors.ref), "one number for the two identical doors");
 });
 
-test("opened view: compartment clear sizes from the boards, shelf width on the shelf, the board thickness once", () => {
+test("opened view: compartment clear sizes from the boards, cutting sizes left off the assembly", () => {
   const parts = wardrobe();
   const rows = schedule(parts);
   const whole = box([-0.6, 0, -0.25], [0.6, 2, 0.25]);
@@ -126,11 +125,10 @@ test("opened view: compartment clear sizes from the boards, shelf width on the s
   assert.deepEqual(widths, [57.3, 57.3]); // side inner face to divider face, each bay
   const heights = dims.filter((d) => d.label === "compartment_height").map((d) => d.value);
   assert.deepEqual(heights, [80, 48.2, 56.4, 188.2]); // left bay between base, shelves and top; right bay full
-  assert.ok(dims.some((d) => d.label === "width" && d.placement === "inside" && d.value === 57.3), "shelf width on the shelf");
-  assert.ok(dims.some((d) => (d.id.startsWith("top") || d.id.startsWith("base")) && d.label === "width" && d.placement === "inside" && d.value === 116.4), "the roof and bottom panel share one width, drawn on the board");
-  assert.equal(dims.filter((d) => d.label === "thickness").length, 1);
-  assert.equal(dims.find((d) => d.label === "thickness")!.unit, "mm");
+  assert.equal(dims.filter((d) => !d.marker && d.label === "width").length, 0, "a shelf's cutting width is on its own drawing");
+  assert.equal(dims.filter((d) => d.label === "thickness").length, 0);
   assert.ok(dims.some((d) => d.id === "overall:2" && d.value === 50));
+  assert.ok(dims.some((d) => d.marker && d.ref === rows.find((r) => r.group === "shelves")!.ref));
 });
 
 test("chair main and side views: overall sizes, seat height from the floor, backrest, seat on the seat", () => {

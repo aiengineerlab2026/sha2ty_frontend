@@ -32,7 +32,7 @@ const WORDS: Record<string, string> = {
   pillow: "مخدة", table: "طاولة", tabletop: "سطح طاولة", desk: "مكتب", chair: "كرسي", sofa: "كنبة", bed: "سرير", lid: "غطاء",
   flap: "غطاء", roof: "سقف", crown: "تاج", cornice: "كورنيش", trim: "حلية", moulding: "حلية", molding: "حلية", decor: "زخرفة",
   decoration: "زخرفة", ornament: "زخرفة", handle: "مقبض", knob: "مقبض", pull: "مقبض", lock: "قفل", key: "مفتاح", hinge: "مفصلة",
-  box: "صندوق", tray: "صينية", compartment: "قسم", niche: "تجويف", light: "إضاءة", lighting: "إضاءة", led: "إضاءة", strip: "شريط",
+  box: "صندوق", tray: "صينية", compartment: "قسم", bay: "قسم", section: "قسم", niche: "تجويف", light: "إضاءة", lighting: "إضاءة", led: "إضاءة", strip: "شريط",
   part: "جزء", component: "مكون", main: "رئيسي", unit: "وحدة", storage: "تخزين", open: "مفتوح", small: "صغير", large: "كبير",
   upholstery: "تنجيد", upholstered: "منجد", fabric: "قماش", support: "دعامة", beam: "عارضة", slat: "شريحة", slats: "شرائح",
   apron: "إطار سفلي", stretcher: "عارضة", sliding: "منزلق", hinged: "مفصلي", single: "مفرد", double: "مزدوج", glazed: "زجاجي",
