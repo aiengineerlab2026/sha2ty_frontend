@@ -1958,6 +1958,7 @@ export const AR: Record<string, string> = {
   "Delete “{title}” permanently? Its offers, messages, proposed changes and review are deleted with it, for the customer and every vendor. This cannot be undone.": "حذف «{title}» نهائيًا؟ ستُحذف معه العروض والرسائل والتعديلات المقترحة والتقييم، عند العميل وكل البائعين. لا يمكن التراجع.",
   "Deleting…": "جارٍ الحذف…",
   "Delete this request permanently? {name} was chosen to make it: their job, the offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.": "حذف هذا الطلب نهائيًا؟ تم اختيار {name} لتنفيذه: سيُحذف عمله والعروض والرسائل والتعديلات المقترحة أيضًا، عندك وعند كل البائعين. لا يمكن التراجع.",
+  "Delete this request permanently? A vendor was chosen to make it: their job, the offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.": "حذف هذا الطلب نهائيًا؟ تم اختيار بائع لتنفيذه: سيُحذف عمله والعروض والرسائل والتعديلات المقترحة أيضًا، عندك وعند كل البائعين. لا يمكن التراجع.",
   "Delete this request permanently? Its offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.": "حذف هذا الطلب نهائيًا؟ ستُحذف العروض والرسائل والتعديلات المقترحة أيضًا، عندك وعند كل البائعين. لا يمكن التراجع.",
   "Delete request": "حذف الطلب",
   "Pictures only (JPG, PNG or WebP), up to 10 MB each.": "صور فقط (JPG أو PNG أو WebP)، حتى 10 ميجابايت للصورة.",

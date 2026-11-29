@@ -3,14 +3,14 @@
 import { useT } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Gavel, MapPin, Package, Plus, Ruler, Wallet } from "lucide-react";
+import { ArrowRight, CalendarDays, Gavel, Loader2, MapPin, Package, Plus, Ruler, Trash2, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/shatably/Header";
 import { authSession } from "@/lib/auth/client";
 import { formatPrice } from "@/lib/plan/pricing";
 import { supabase } from "@/lib/supabase/client";
 import { inServiceArea } from "@/lib/serviceArea";
-import { type BidRow, type TaskRow } from "@/lib/tasks";
+import { cancelTask, type BidRow, type TaskRow } from "@/lib/tasks";
 import type { VendorProfile } from "@/lib/vendor/types";
 
 const STATUS: Record<TaskRow["status"], string> = {
@@ -56,6 +56,7 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<TaskRow["status"] | "all">("all");
   const [nearOnly, setNearOnly] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
   const areas = (vendor as (VendorProfile & { service_areas?: string[] }) | null)?.service_areas ?? [];
 
   useEffect(() => {
@@ -81,6 +82,24 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
       setBids((visibleBids.data ?? []) as BidRow[]);
     });
   }, [as, router]);
+
+  // Deletes the request from the database in any state (bids, chat, proposals and review with it), as on its page.
+  const remove = async (task: TaskRow) => {
+    const message = task.awarded_bid_id
+      ? t("Delete this request permanently? A vendor was chosen to make it: their job, the offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.")
+      : t("Delete this request permanently? Its offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.");
+    if (!window.confirm(message)) return;
+    setRemoving(task.id);
+    setError(null);
+    try {
+      await cancelTask(task.id);
+      setRows((current) => current?.filter((x) => x.id !== task.id) ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRemoving(null);
+    }
+  };
 
   return (
     <div className="min-h-full bg-slate-50">
@@ -136,7 +155,19 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
               { icon: MapPin, label: "Location", value: task.location || "—" },
             ];
             return (
-              <li key={task.id}>
+              <li key={task.id} className="relative">
+                {as === "customer" && (
+                  <button
+                    type="button"
+                    onClick={() => void remove(task)}
+                    disabled={removing === task.id}
+                    aria-label={t("Delete request")}
+                    title={t("Delete request")}
+                    className="absolute start-3 top-3 z-10 flex size-9 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm ring-1 ring-slate-200 backdrop-blur transition hover:bg-red-50 hover:text-red-600 hover:ring-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:opacity-60"
+                  >
+                    {removing === task.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
+                  </button>
+                )}
                 <Link
                   href={`/tasks/${task.id}`}
                   className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-200 hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber"
