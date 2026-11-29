@@ -126,13 +126,36 @@ function orientedBox(mesh: Mesh, modelRoot: Object3D, frame: Matrix4): Box3 {
 }
 const inFrame = (b: Box3, m: Matrix4) => new Box3().setFromPoints(corners(b).map((p) => p.applyMatrix4(m)));
 
-/** The part's box at the end of its movement (model coordinates). */
+/** The part's box at `t` of its movement (model coordinates). One box around a swinging door also covers the empty
+ * triangle beside the leaf: `travelBoxes` follows the wood instead. */
 export function movedBox(anim: PartAnimation, box: Box3, t = 1): Box3 {
   if (anim.type === "translation") {
     const d = new Vector3(anim.axis === "x" ? 1 : 0, anim.axis === "y" ? 1 : 0, anim.axis === "z" ? 1 : 0).multiplyScalar((anim.distance ?? 0) * t);
     return box.clone().translate(d);
   }
   return new Box3().setFromPoints(corners(box).map((p) => p.applyMatrix4(turnAt(anim, t))));
+}
+
+/** Where the part actually travels: the whole box when it slides, slices of the leaf when it turns, so the empty
+ * space beside a swing is not treated as a collision. */
+export function travelBoxes(anim: PartAnimation, box: Box3): Box3[] {
+  const marks = [0, 0.25, 0.5, 0.75, 1];
+  if (anim.type !== "rotation") return marks.map((t) => movedBox(anim, box, t));
+  const size = box.getSize(new Vector3());
+  const hinge = anim.axis === "x" ? 0 : anim.axis === "y" ? 1 : 2;
+  const thin = ([0, 1, 2] as const).reduce((a, k) => (size.getComponent(k) < size.getComponent(a) ? k : a), 0 as 0 | 1 | 2);
+  const across = ([0, 1, 2] as const).find((k) => k !== hinge && k !== thin) ?? 0;
+  const n = 4;
+  const out: Box3[] = [];
+  for (let i = 0; i < n; i++) {
+    const slice = box.clone();
+    const lo = box.min.getComponent(across) + (size.getComponent(across) * i) / n;
+    const hi = box.min.getComponent(across) + (size.getComponent(across) * (i + 1)) / n;
+    slice.min.setComponent(across, lo);
+    slice.max.setComponent(across, hi);
+    for (const t of marks) out.push(movedBox(anim, slice, t));
+  }
+  return out;
 }
 
 /** The rigid turn (model coordinates) from the file's pose to `anim` at `t`, as poseAt plays it. */

@@ -27,9 +27,9 @@ import { PartSizes } from "./PartSizes";
 import { ResizeGizmo } from "@/components/designs/ResizeGizmo";
 import { AnimationPanel } from "./AnimationPanel";
 import { AddComponentsPanel, GapHighlight, PickerBridge, PlacementOverlay, ResizeHandles, useComponentEditor } from "./AddComponents";
-import { choosePart, offsetAxis, specBox, type Side, type Surroundings } from "@/lib/vendor/parts3d";
-import { authoritativeMovers, blocksPartIcon, freeEdgeAnchor, checkMovers, movedBox, openCavities, paneBacks, rebuildPanel, type Added } from "@/lib/vendor/reconstruct";
-import { animationClips, animationOf, applyAnimations, attachmentsFrom, boxInModel, carried, enabledAnimations, fromClosed, handleOf, meshesOf, openPart, refine, shownOpen, step, targetFor, type AnimationConfig, type Openness } from "@/lib/vendor/animation";
+import { choosePart, offsetAxis, openingFront, specBox, type Side, type Surroundings } from "@/lib/vendor/parts3d";
+import { authoritativeMovers, blocksPartIcon, freeEdgeAnchor, checkMovers, movedBox, openCavities, paneBacks, rebuildPanel, travelBoxes, type Added } from "@/lib/vendor/reconstruct";
+import { animationClips, animationOf, applyAnimations, attachmentsFrom, boxInModel, carried, enabledAnimations, fromClosed, handleOf, meshesOf, openPart, refine, shownOpen, step, targetFor, type AnimationConfig, type Openness, type PartAnimation } from "@/lib/vendor/animation";
 import { MIN_SIZE, resized, sizeCm } from "@/lib/designs/resize";
 import { restoreMaterial } from "@/lib/designs/materialRestore";
 import { TurnIcon } from "./TurnIcon";
@@ -1329,23 +1329,24 @@ export function ModelViewer({
       return mesh.geometry.boundingBox!.clone().applyMatrix4(inv.clone().multiply(mesh.parent?.matrixWorld ?? new Matrix4()).multiply(local));
     };
     const meshOf = (id: string) => slots.find((s) => s.id === id)?.mesh;
-    const fronts = (anim?.animations ?? []).map((a) => ({ id: a.component, box: meshOf(a.component) ? rest(meshOf(a.component)!) : null })).filter((f): f is { id: string; box: Box3 } => Boolean(f.box));
+    const closedOf = (a: PartAnimation) => {
+      const mesh = meshOf(a.component);
+      if (!mesh) return null;
+      const file = rest(mesh);
+      // A door drawn open in the file is shut by its closing turn. Either way the box is the shut leaf.
+      return a.rest === "open" ? movedBox(a, file, 1) : file;
+    };
+    const fronts = (anim?.animations ?? []).map((a) => ({ id: a.component, box: closedOf(a) })).filter((f): f is { id: string; box: Box3 } => Boolean(f.box));
     const structure = structureMeshes().map((m) => new Box3().setFromObject(m, true).applyMatrix4(inv));
-    const span = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+    const bounds = structure.reduce((all, b) => all.union(b), new Box3());
     return {
-      front: (x0, x1, y0, y1, from) => {
-        const area = Math.max((x1 - x0) * (y1 - y0), 1e-9);
-        const over = (b: Box3) => (span(b.min.x, b.max.x, x0, x1) * span(b.min.y, b.max.y, y0, y1)) / area;
-        const door = fronts.filter((f) => over(f.box) > 0.3 && f.box.min.z >= from).sort((a, b) => a.box.min.z - b.box.min.z)[0];
-        if (door) return { z: door.box.min.z, part: door.id };
-        const shell = structure.filter((b) => over(b) > 0.3 && b.max.z > from);
-        return shell.length ? { z: Math.max(...shell.map((b) => b.max.z)), part: null } : null;
-      },
+      bounds,
+      front: (x0, x1, y0, y1, from) => openingFront({ x0, x1, y0, y1, from }, fronts, structure, bounds),
       sweeps: enabledAnimations(anim).flatMap((a) => {
         const meshes = [a.component, ...a.follow].map(meshOf).filter((m): m is Mesh => Boolean(m));
         if (!meshes.length) return [];
         const box = meshes.map(rest).reduce((all, b) => all.union(b), new Box3());
-        return [{ label: a.label, component: a.component, boxes: [0, 0.25, 0.5, 0.75, 1].map((t) => movedBox(a, box, t)) }];
+        return [{ label: a.label, component: a.component, boxes: travelBoxes(a, box) }];
       }),
     };
   }, [modelRoot, slots, anim, structureMeshes]);
