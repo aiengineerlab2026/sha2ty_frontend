@@ -1,6 +1,6 @@
 import { captureViews } from "@/lib/designs/captureViews";
 import type { ItemDesign, SourceModel } from "@/lib/designs/schema";
-import { WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
+import { missingComponents, WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
 import { apiFetch } from "@/lib/api";
 import type { DesignSpec, RequestViews } from "@/lib/tasks";
 import { uploadPublicFile } from "@/lib/vendor/storage";
@@ -9,9 +9,20 @@ import type { MaterialEdit } from "@/lib/vendor/parts";
 /** The work order's drawings of a saved model (lib/designs/captureViews.ts): each view clean, with its dimensions
  * as data, the appearance reference, and the component schedule; the pictures uploaded under `folder`. */
 export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string): Promise<RequestViews> {
-  const wo = await captureViews({ glbUrl, item, lang });
-  const up = (blob: Blob, name: string) => uploadPublicFile("", new File([blob], name, { type: blob.type || "image/png" }), folder);
-  const pieces = wo.components ?? [];
+  // Every cut component needs its picture in place on the model; a capture that missed one is made once more.
+  let wo = await captureViews({ glbUrl, item, lang });
+  if (missingComponents(wo.schedule, wo.components).length) wo = await captureViews({ glbUrl, item, lang });
+  const missing = missingComponents(wo.schedule, wo.components);
+  if (missing.length) throw new Error(`The component drawings could not be made (${missing.join(", ")}).`);
+  const up = async (blob: Blob, name: string) => {
+    const file = new File([blob], name, { type: blob.type || "image/png" });
+    try {
+      return await uploadPublicFile("", file, folder);
+    } catch {
+      return uploadPublicFile("", file, folder);
+    }
+  };
+  const pieces = wo.components;
   const [appearance_url, ...urls] = await Promise.all([
     up(wo.appearance, "appearance.png"),
     ...wo.views.map((v) => up(v.image, `${v.key}.png`)),
@@ -26,10 +37,14 @@ export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "
   };
 }
 
-/** Drawings to make again: none, or older than the work order (whatever version they claim: a save to a server
- * that did not know the work order yet dropped it). */
-export const outdatedViews = (spec: DesignSpec | undefined) =>
-  Boolean(spec?.glb_url) && (!spec?.views || (spec.views.version ?? 1) < WORK_ORDER_VERSION || !spec.views.work_order);
+/** Drawings to make again: none, older than the work order, or without every component drawn in place (whatever
+ * version they claim: a save to a server that did not know a field yet dropped it). */
+export const outdatedViews = (spec: DesignSpec | undefined) => {
+  if (!spec?.glb_url) return false;
+  const wo = spec.views?.work_order;
+  if (!spec.views || (spec.views.version ?? 1) < WORK_ORDER_VERSION || !wo) return true;
+  return missingComponents(wo.schedule ?? [], wo.components).length > 0;
+};
 
 /** The model as the request froze it, in the shape the pictures are made from (the editor's saved item). */
 export function itemOfSpec(spec: DesignSpec): ItemDesign {

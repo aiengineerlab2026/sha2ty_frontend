@@ -23,21 +23,25 @@ export function ReportButton({ taskId, className = "", spec, before }: { taskId:
     setError(null);
     try {
       const lang = locale === "ar" ? "ar" : "en";
-      let views: RequestViews | null = null;
-      if (spec?.glb_url && outdatedViews(spec)) {
+      const make = async (): Promise<RequestViews | null> => {
+        if (!spec?.glb_url) return null;
         setBusy("pictures");
         try {
-          views = before ? await before() : await makeRequestViews(spec.glb_url, itemOfSpec(spec), lang, `tasks/${taskId}/report`);
+          return (before ? await before() : null) ?? (await makeRequestViews(spec.glb_url, itemOfSpec(spec), lang, `tasks/${taskId}/report`));
         } catch (caught) {
           throw new Error(t("Could not make the pictures of the model for the report: {error}", { error: caught instanceof Error ? caught.message : String(caught) }));
         }
-      }
-      setBusy("report");
+      };
       // The request's own page (QR on the work order): opening it still needs the reader's own sign-in.
       const path = `/api/tasks/${taskId}/report?lang=${lang}&page=${encodeURIComponent(`${window.location.origin}/tasks/${taskId}`)}`;
-      const res = views
-        ? await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views }) })
-        : await apiFetch(path);
+      const send = (views: RequestViews | null) => {
+        setBusy("report");
+        return views ? apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views }) }) : apiFetch(path);
+      };
+      const fresh = spec?.glb_url && outdatedViews(spec) ? await make() : null;
+      let res = await send(fresh);
+      // The stored drawings lack some component pictures: made again from the request's saved model, once.
+      if (res.status === 409 && !fresh && spec?.glb_url) res = await send(await make());
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(typeof body.detail === "string" ? body.detail : t("Could not download the report."));
