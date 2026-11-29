@@ -18,7 +18,7 @@ import { draftName, hasUnsavedChanges } from "@/lib/designs/unsaved";
 import type { Design, DesignData, DesignVersion, Dimensions, ItemDesign, ItemEdits, SourceModel } from "@/lib/designs/schema";
 import { fetchCatalogModel } from "@/lib/plan/api";
 import { formatPrice } from "@/lib/plan/pricing";
-import type { PartDocument } from "@/lib/vendor/parts";
+import type { MaterialEdit, PartDocument } from "@/lib/vendor/parts";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { Section } from "@/components/vendor/PartEditor";
 import { MatchButton } from "@/components/match/MatchWizard";
@@ -199,20 +199,21 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   };
 
   /** What the item looks like now, as a save sends it (sizes in metres, the edits keyed by part). */
-  const itemEdits = (): ItemEdits => {
+  const itemEdits = (snap?: { document: PartDocument; edits: Record<string, MaterialEdit>; removed: string[] }): ItemEdits => {
     const api = editor.current;
     const item = shown?.data.item;
     if (!api || !item) throw new Error(t("The model is still loading."));
-    const doc = api.document();
+    const doc = snap?.document ?? api.document();
     const original = sourceSize(item.source);
     const resizedFromSource = Boolean(dims && original && stable(dims) !== stable(original));
+    const removed = snap?.removed ?? api.removedParts?.() ?? [];
     return {
       dimensions: dims ?? undefined,
       components: doc.components.length ? doc : base ? undefined : item.components,
-      material_edits: api.edits(),
+      material_edits: snap?.edits ?? api.edits(),
       ...(base ?? item.base_glb_url ? { base_glb_url: base ?? item.base_glb_url } : {}),
       ...(item.part_poses && !base ? { part_poses: item.part_poses } : {}),
-      ...(api.removedParts?.().length ? { removed_parts: api.removedParts() } : {}),
+      ...(removed.length ? { removed_parts: removed } : {}),
       ...(api.partVariants && Object.keys(api.partVariants()).length ? { part_variants: api.partVariants() } : {}),
       ...(resizedFromSource ? { resize_mode: proportional && dims && original && stretch(dims, original) < 1.001 ? "proportional" : "independent" } : {}),
     };
@@ -230,15 +231,15 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     }
   };
 
-  /** The customised GLB (when the look changed) and a fresh thumbnail, uploaded under `folder`. */
-  const files = async (folder: string) => {
+  /** The customised GLB (when the look changed) and a fresh thumbnail, uploaded under `folder`. `blob` is the file
+   * taken with the part list; an older file is never kept once a new one was required. */
+  const files = async (folder: string, blob: Blob | null, required: boolean) => {
     const api = editor.current!;
     let glbUrl = shown?.glb_url ?? null;
-    if (base || api.dirty() || !glbUrl) {
-      setStage(t("Preparing the 3D model…"));
-      const blob = await api.exportGlb();
-      if (blob) setStage(t("Uploading the 3D model ({size} MB)…", { size: (blob.size / 1e6).toFixed(1) }));
-      if (blob) glbUrl = await uploadPublicFile(userId!, new File([blob], "design.glb", { type: "model/gltf-binary" }), `${folder}/model`);
+    if (required) {
+      if (!blob) throw new Error(t("The 3D model could not be exported, so the previous file was not reused."));
+      setStage(t("Uploading the 3D model ({size} MB)…", { size: (blob.size / 1e6).toFixed(1) }));
+      glbUrl = await uploadPublicFile(userId!, new File([blob], "design.glb", { type: "model/gltf-binary" }), `${folder}/model`);
     }
     let thumbnailUrl: string | null = null;
     try {
@@ -268,11 +269,17 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
         await refresh(design.id);
         return t("Saved.");
       }
-      const item = itemEdits();
+      const api = editor.current;
+      if (!api?.snapshot) throw new Error(t("The model is still loading."));
       const prev = shown?.data.item;
-      const same = prev && stable({ ...item, components: undefined }) === stable({ ...prev, source: undefined, scale: undefined, components: undefined });
-      if (same && !editor.current?.dirty()) return t("No changes to save.");
-      const { glbUrl, thumbnailUrl } = await files(`designs/${design.id}`);
+      const probe = itemEdits();
+      const same = prev && stable({ ...probe, components: undefined }) === stable({ ...prev, source: undefined, scale: undefined, components: undefined });
+      if (same && !api.dirty()) return t("No changes to save.");
+      const required = Boolean(base || api.dirty() || !shown?.glb_url);
+      setStage(required ? t("Preparing the 3D model…") : null);
+      const snap = await api.snapshot(required);
+      const item = itemEdits(snap);
+      const { glbUrl, thumbnailUrl } = await files(`designs/${design.id}`, snap.glb, required);
       const v = await saveItemVersion(design.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current });
       token.current = crypto.randomUUID();
       if ((v as { unchanged?: boolean }).unchanged) return t("No changes to save.");
@@ -299,8 +306,13 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     run(async () => {
       const source = shown?.data.item?.source;
       if (!source) return;
-      const item = itemEdits();
-      const { glbUrl, thumbnailUrl } = await files(`designs/new-${token.current}`);
+      const api = editor.current;
+      if (!api?.snapshot) throw new Error(t("The model is still loading."));
+      const required = Boolean(base || api.dirty() || !shown?.glb_url);
+      setStage(t("Preparing the 3D model…"));
+      const snap = await api.snapshot(required);
+      const item = itemEdits(snap);
+      const { glbUrl, thumbnailUrl } = await files(`designs/new-${token.current}`, snap.glb, required);
       // The customer's own model: a new design of it, then this save as its first version.
       const made = source.source_type === "user"
         ? await designFromUserModel(source.model_id, name).then(async (d) => (await saveItemVersion(d.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current }), d))

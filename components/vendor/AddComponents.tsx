@@ -8,7 +8,7 @@ import { Copy, Move, Paintbrush, Plus, Redo2, RotateCw, Search, Trash2, Undo2 } 
 import { useT } from "@/lib/i18n";
 import type { Slot } from "./ModelViewer";
 import { DIRECTIONS, withDirection, withHinge, type AnimationConfig, type PartAnimation } from "@/lib/vendor/animation";
-import { blocker, buildGeometry, carryChildren, compartmentAt, componentDef, fit, gapFill, interference, matches, moveTo, offsetAxis, offsetsOf, refit, resizeTo, SIDES, specBox, suggested, withOffset, type AddedSpec, type GapFit, type Interference, type Side, type ComponentDef, type Fit, type Hit, type Probe, type Surroundings } from "@/lib/vendor/parts3d";
+import { blocker, buildGeometry, carryChildren, compartmentAt, componentDef, fit, gapFill, interference, markAdded, matches, moveTo, offsetAxis, offsetsOf, placeAddedMesh, refit, resizeTo, restoreAdded, SIDES, specBox, suggested, withOffset, type AddedSpec, type GapFit, type Interference, type Side, type ComponentDef, type Fit, type Hit, type Probe, type Surroundings } from "@/lib/vendor/parts3d";
 
 /** Adding parts to any model (shelves, drawers, doors, rails, handles, legs…): a picture gallery, drag-and-drop (or
  * tap, then tap the model) with a live green / red preview fitted to the compartment under the pointer and its sizes on
@@ -242,19 +242,18 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
     if (!missing.length) return;
     root.updateMatrixWorld(true);
     const mpu = new Vector3().setFromMatrixScale(root.matrixWorld);
-    const built = missing.flatMap((spec) => {
-      const def = componentDef(spec.type);
-      if (!def) return [];
-      const mesh = new Mesh(buildGeometry(spec, mpu), def.material === "metal" ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 }) : bodyMaterial());
+    const built = restoreAdded(root, missing, mpu, (spec) => {
+      const def = componentDef(spec.type)!;
+      return def.material === "metal" ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 }) : bodyMaterial();
+    }).map((mesh) => {
+      const spec = missing.find((item) => item.id === mesh.userData.partId)!;
+      const def = componentDef(spec.type)!;
       const n = added.filter((a) => a.type === spec.type).indexOf(spec) + 1;
-      mesh.name = `${def.name} ${n}`;
-      mesh.position.set(...spec.center);
-      mesh.userData.added = spec.type;
-      root.add(mesh);
+      if (!spec.name) mesh.name = `${def.name} ${n}`;
       onBuilt(mesh, spec.id);
-      return [{ id: spec.id, name: mesh.name, nameAr: `${def.nameAr} ${n}`, naming: "vendor" as const, mesh, materialIndex: 0 }];
+      return { id: spec.id, name: mesh.name, nameAr: spec.name || `${def.nameAr} ${n}`, naming: "vendor" as const, mesh, materialIndex: 0 };
     });
-    setSlots([...slots, ...built]);
+    if (built.length) setSlots([...slots, ...built]);
   }, [root, slots]); // eslint-disable-line react-hooks/exhaustive-deps -- once per loaded model
   /** The scene and the animations made to match `specs` (new parts built, changed ones rebuilt, removed ones taken out). */
   const apply = (specs: AddedSpec[], before: AddedSpec[]) => {
@@ -275,11 +274,13 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
       if (slot && prior && JSON.stringify(prior) === JSON.stringify(spec)) continue;
       const geometry = buildGeometry(spec, mpu);
       if (!slot) {
-        const mesh = new Mesh(geometry, def.material === "metal" ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 }) : bodyMaterial());
+        const mesh = placeAddedMesh(spec, mpu, def.material === "metal" ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 }) : bodyMaterial());
+        if (!mesh) { geometry.dispose(); continue; }
+        geometry.dispose();
         const n = list.filter((s) => s.id.startsWith(`added_${spec.type}`)).length + 1;
-        mesh.name = spec.name || `${def.name} ${n}`;
+        if (!spec.name) mesh.name = `${def.name} ${n}`;
         root.add(mesh);
-        slot = { id: spec.id, name: spec.name || `${def.name} ${n}`, nameAr: spec.name || `${def.nameAr} ${n}`, naming: "vendor", mesh, materialIndex: 0 };
+        slot = { id: spec.id, name: mesh.name, nameAr: spec.name || `${def.nameAr} ${n}`, naming: "vendor", mesh, materialIndex: 0 };
         list = [...list, slot];
       } else {
         if (JSON.stringify(prior?.size) !== JSON.stringify(spec.size) || prior?.rotation !== spec.rotation || prior?.hinge !== spec.hinge) {
@@ -293,11 +294,10 @@ export function useComponentEditor({ slots, setSlots, root, anim, setAnim, saved
           list = list.map((s) => (s.id === id ? slot! : s));
         }
       }
-      slot.mesh.visible = !spec.hidden;
       slot.mesh.position.set(...spec.center);
       slot.mesh.quaternion.identity();
       slot.mesh.scale.set(1, 1, 1);
-      slot.mesh.userData.added = spec.type;
+      markAdded(slot.mesh, spec);
       onBuilt(slot.mesh, spec.id);
     }
     setSlots(list);
