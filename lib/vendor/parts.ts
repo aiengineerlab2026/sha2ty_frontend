@@ -112,6 +112,10 @@ export type MaterialEdit = {
 
 export type PartEditorApi = {
   exportGlb: () => Promise<Blob | null>;
+  /** Finishes texture and material loads. Does nothing when none are in flight. */
+  settle?: () => Promise<void>;
+  /** The part list and, when the model changed or `forceFile` is set, the GLB of that same moment. */
+  snapshot?: (forceFile: boolean) => Promise<{ document: PartDocument; edits: Record<string, MaterialEdit>; removed: string[]; glb: Blob | null }>;
   document: () => PartDocument;
   edits: () => Record<string, MaterialEdit>;
   dirty: () => boolean;
@@ -158,10 +162,9 @@ export async function customizedModelFields(
   if (doc.components.length) fields.components = doc;
   if (api.dirty()) {
     const blob = await api.exportGlb();
-    if (blob) {
-      fields.glb_url = await uploadPublicFile(vendorId, new File([blob], "edited.glb", { type: "model/gltf-binary" }), `${modelId}/model`);
-      fields.source_glb_url = sourceGlbUrl || glbUrl;
-    }
+    if (!blob) throw new Error("The 3D model could not be exported, so the previous file was not reused.");
+    fields.glb_url = await uploadPublicFile(vendorId, new File([blob], "edited.glb", { type: "model/gltf-binary" }), `${modelId}/model`);
+    fields.source_glb_url = sourceGlbUrl || glbUrl;
   }
   let thumbnailError: string | null = null;
   if (!thumbnail) return { fields, thumbnailError };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from "three";
-import { buildGeometry, componentDef, fit, openingFront, suggested, type Probe, type Surroundings } from "../../vendor/parts3d";
+import { buildGeometry, componentDef, fit, missingPartIds, openingFront, partIdsOf, placeAddedMesh, restoreAdded, suggested, type AddedSpec, type Probe, type Surroundings } from "../../vendor/parts3d";
 import { movedBox, travelBoxes } from "../../vendor/reconstruct";
 import { withDirection, withHinge, type PartAnimation } from "../../vendor/animation";
 
@@ -208,7 +208,7 @@ test("a missing roof uses the furniture bounds; an outward door swing does not b
   assert.equal(travelBoxes(door, doorRest).some((b) => b.intersectsBox(onLeaf)), true, "the open leaf itself is still protected");
 });
 
-import { blocker, carryChildren, resizeTo, specBox, type AddedSpec } from "../../vendor/parts3d";
+import { blocker, carryChildren, resizeTo, specBox } from "../../vendor/parts3d";
 
 test("dragging a shelf's right edge widens it from its left edge and stops at the inside wall", () => {
   const { probe } = cabinet();
@@ -290,4 +290,36 @@ test("a click selects the right part: a shelf behind an open door, an added part
   // Hidden parts never take the click.
   assert.equal(choosePart([h("ghost", 0.5, { visible: false, added: true }), h("side", 1.2)], 0.002), "side");
   assert.equal(choosePart([], 0.002), null);
+});
+
+test("an added divider keeps its id from creation, and a file that lacks it is rebuilt once", () => {
+  const spec: AddedSpec = { id: "added_divider_mx25ehqp", type: "divider", size: [0.018, 1.2, 0.5], center: [-0.2, 1.1, 0], parent: "side_left", rotation: 0 };
+  const mesh = placeAddedMesh(spec, new Vector3(1, 1, 1), new MeshStandardMaterial({ color: "#8a6a4a" }))!;
+  assert.equal(mesh.userData.partId, spec.id);
+  assert.equal(mesh.userData.parent, "side_left");
+  mesh.geometry.computeBoundingBox();
+  const size = mesh.geometry.boundingBox!.getSize(new Vector3());
+  assert.ok(Math.abs(size.x - 0.018) < 1e-6 && Math.abs(size.y - 1.2) < 1e-6 && Math.abs(size.z - 0.5) < 1e-6);
+  assert.deepEqual(mesh.position.toArray(), [-0.2, 1.1, 0]);
+
+  const root = new Group();
+  const body = new Mesh(new BoxGeometry(1, 2, 0.6), new MeshStandardMaterial());
+  body.userData.partId = "side_left";
+  body.userData.partIds = ["side_left", "edge"];
+  root.add(body);
+  const wood = new MeshStandardMaterial({ color: "#c4a574" });
+  const first = restoreAdded(root, [spec], new Vector3(1, 1, 1), () => wood);
+  const second = restoreAdded(root, [spec], new Vector3(1, 1, 1), () => wood);
+  assert.equal(first.length, 1);
+  assert.equal(second.length, 0);
+  assert.equal(first[0].userData.partId, spec.id);
+  let copies = 0;
+  root.traverse((o) => { if (o.userData.partId === spec.id) copies += 1; });
+  assert.equal(copies, 1);
+
+  const found = new Set(["side_left", "edge", spec.id]);
+  assert.deepEqual(partIdsOf(body), ["side_left", "edge"]);
+  assert.deepEqual(missingPartIds(found, [spec.id], ["side_left", "edge", "removed_shelf"], ["removed_shelf"], true), []);
+  assert.deepEqual(missingPartIds(new Set(["side_left", "edge"]), [spec.id], ["side_left", "edge"], [], true), [spec.id]);
+  assert.deepEqual(missingPartIds(new Set(["side_left"]), [spec.id], ["side_left", "edge"], ["added_divider_mx25ehqp"], true), ["edge"]);
 });

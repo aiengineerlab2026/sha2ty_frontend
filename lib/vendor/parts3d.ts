@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, BufferGeometry, CylinderGeometry, Vector3 } from "three";
+import { Box3, BoxGeometry, BufferGeometry, CylinderGeometry, Mesh, Object3D, Vector3, type Material } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 /** Components a user adds to any model (the editor's gallery): a registry, the geometry made from a size, and where
@@ -84,6 +84,72 @@ export type AddedSpec = {
    * (model units) and whether it fits itself again when those parts change (`autofit`). */
   gap?: { a: string; b: string; axis: 0 | 1 | 2; clearance: number; autofit: boolean };
 };
+
+/** Every part id a mesh carries. One mesh with several materials lists each of them, not only the first. */
+export function partIdsOf(mesh: { name?: string; userData: { partId?: unknown; partIds?: unknown } }): string[] {
+  const ids: string[] = [];
+  const one = mesh.userData.partId;
+  if (typeof one === "string" && one) ids.push(one);
+  const many = mesh.userData.partIds;
+  if (Array.isArray(many)) for (const id of many) if (typeof id === "string" && id && !ids.includes(id)) ids.push(id);
+  return ids;
+}
+
+/** The id is on the mesh from the moment it exists, so a later save cannot list a part the file does not name. */
+export function markAdded(mesh: Mesh, spec: Pick<AddedSpec, "id" | "type" | "parent" | "hidden">) {
+  mesh.userData.added = spec.type;
+  mesh.userData.partId = spec.id;
+  if (spec.parent) mesh.userData.parent = spec.parent;
+  else delete mesh.userData.parent;
+  mesh.visible = spec.hidden !== true;
+}
+
+/** The mesh of a saved added part: its size, place, turn and id, the same however it is rebuilt. Null when the type
+ * is unknown or the size is not a real measurement. The centre is in model units, so the mesh stays on the model
+ * root; `parent` is recorded for what moves with it. */
+export function placeAddedMesh(spec: AddedSpec, mpu: Vector3, material: Material): Mesh | null {
+  if (!componentDef(spec.type) || spec.size.some((v) => !(v > 0)) || spec.center.some((v) => !Number.isFinite(v))) return null;
+  const mesh = new Mesh(buildGeometry(spec, mpu), material);
+  mesh.name = spec.name || componentDef(spec.type)!.name;
+  mesh.position.set(spec.center[0], spec.center[1], spec.center[2]);
+  mesh.quaternion.identity();
+  mesh.scale.set(1, 1, 1);
+  markAdded(mesh, spec);
+  return mesh;
+}
+
+/** Adds one mesh for each saved part the scene does not already have. A part found by its id, by any id on a
+ * multi-material mesh, or by an older file that stored the id as the mesh name, is left untouched: never a second copy. */
+export function restoreAdded(root: Object3D, specs: AddedSpec[], mpu: Vector3, materialFor: (spec: AddedSpec) => Material): Mesh[] {
+  const have = new Set<string>();
+  root.traverse((node) => {
+    const mesh = node as Mesh;
+    if (!mesh.isMesh) return;
+    for (const id of partIdsOf(mesh)) have.add(id);
+    if (mesh.name) have.add(mesh.name);
+  });
+  const built: Mesh[] = [];
+  for (const spec of specs) {
+    if (have.has(spec.id)) continue;
+    const mesh = placeAddedMesh(spec, mpu, materialFor(spec));
+    if (!mesh) continue;
+    root.add(mesh);
+    have.add(spec.id);
+    built.push(mesh);
+  }
+  return built;
+}
+
+/** Part ids a saved file must contain. A removed part is gone. An added part always counts. The original parts count
+ * once the file names them. */
+export function missingPartIds(found: Iterable<string>, addedIds: string[], componentIds: string[], removedIds: Iterable<string>, named: boolean): string[] {
+  const gone = new Set(removedIds);
+  const have = new Set(found);
+  const need = new Set<string>();
+  for (const id of addedIds) if (!gone.has(id)) need.add(id);
+  if (named) for (const id of componentIds) if (!gone.has(id)) need.add(id);
+  return [...need].filter((id) => !have.has(id));
+}
 
 const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new BoxGeometry(w, h, d).translate(x, y, z);
 

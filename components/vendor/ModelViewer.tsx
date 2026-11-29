@@ -1025,11 +1025,19 @@ function setRemoved3d(slots: Slot[], removed: Set<string>) {
   for (const slot of slots) if (materials(slot.mesh).length === 1) slot.mesh.visible = !removed.has(slot.id);
 }
 
-/** Every part visible for an export or render; returns the function that puts the view back. */
-function showAll(slots: Slot[]): () => void {
-  const was = slots.map((slot) => slotMaterial(slot).visible);
-  for (const slot of slots) slotMaterial(slot).visible = true;
-  return () => slots.forEach((slot, i) => (slotMaterial(slot).visible = was[i]));
+/** Every part that is still in the design, visible for an export or a picture, including one only hidden in the view.
+ * A part removed from the design stays out (a shared mesh stays when any of its parts remains). Returns the function
+ * that puts the view back. */
+function showAll(slots: Slot[], removed: Set<string>): () => void {
+  const meshes = [...new Set(slots.map((slot) => slot.mesh))];
+  const meshWas = meshes.map((mesh) => mesh.visible);
+  const matWas = slots.map((slot) => slotMaterial(slot).visible);
+  for (const mesh of meshes) mesh.visible = slots.some((slot) => slot.mesh === mesh && !removed.has(slot.id));
+  for (const slot of slots) slotMaterial(slot).visible = !removed.has(slot.id);
+  return () => {
+    meshes.forEach((mesh, i) => (mesh.visible = meshWas[i]));
+    slots.forEach((slot, i) => (slotMaterial(slot).visible = matWas[i]));
+  };
 }
 
 export function authored(root: Object3D): Object3D {
@@ -1278,7 +1286,7 @@ export function ModelViewer({
     root: modelRoot ? authored(modelRoot) : null,
     anim,
     setAnim,
-    saved: server?.added,
+    saved: server?.added?.filter((part) => !(removedParts ?? []).includes(part.id)),
     objectType: server?.analysis?.objectType ?? server?.modelType,
     onBuilt: (mesh, id) => {
       if (!originals.has(mesh)) originals.set(mesh, materials(mesh).map((mat) => mat.clone())); // reset goes to its first look
@@ -1527,6 +1535,14 @@ export function ModelViewer({
     return Boolean(item && materials(item.mesh).length === 1); // one part of a shared mesh cannot leave the file alone
   };
   const removePart = (id: string) => {
+    // An added part is deleted from the saved list and the scene. Hiding it would keep its id in the metadata
+    // while the file, which skips an invisible mesh, no longer contains it.
+    if (partsEditor.added.some((part) => part.id === id)) {
+      partsEditor.remove(id);
+      setSelected((current) => (current === id ? null : current));
+      setAlso((current) => (current.has(id) ? new Set([...current].filter((x) => x !== id)) : current));
+      return;
+    }
     dirty.current = true;
     setRemoved((current) => new Set(current).add(id));
     setSelected((current) => (current === id ? null : current));
@@ -1855,10 +1871,17 @@ export function ModelViewer({
     say(t("Original colours and materials back. Undo brings your changes back."));
   };
 
-  // The edited model as a GLB (every part, the edits baked in, in the file's own units): saved by the page, or downloaded.
-  const exportGlb = () => new Promise<Blob | null>((resolve, reject) => {
-    if (!root.current) return resolve(null);
-    const restoreView = showAll(slots); // the file has every part, whatever is hidden on screen
+  // Textures and other loads still in flight. Empty: returns immediately, so a save can read the document and start
+  // the export in the same turn.
+  const settle = () => (loading.current.size ? Promise.all([...loading.current]).then(() => undefined) : Promise.resolve());
+  // The edited model as a GLB (every part still in the design, hidden ones included, in the file's own units).
+  const writeGlb = () => new Promise<Blob>((resolve, reject) => {
+    if (!root.current) {
+      reject(new Error("The model is not ready to export."));
+      return;
+    }
+    const gone = removedRef.current;
+    const restoreView = showAll(slots, gone);
     // Saved shut, with the movable parts as glTF animation clips from shut; the next frame poses them again. A door the
     // file showed open is saved shut on its hinge (checkMovers finds every door shut in the new file).
     applyPoses(slots, undefined);
@@ -1870,10 +1893,18 @@ export function ModelViewer({
       if (door && a.type === "rotation" && a.pivot && (a.hinge === "left" || a.hinge === "right")) door.userData.hingeLine = a.pivot;
     }
     // Names go into the file: one mesh, one material → the mesh carries the part's name.
-    for (const item of slots) if (materials(item.mesh).length === 1) item.mesh.name = item.name;
+    for (const item of slots) if (!gone.has(item.id) && materials(item.mesh).length === 1) item.mesh.name = item.name;
+    authored(root.current).updateMatrixWorld(true);
     // Each mesh carries its part id(s) in the file (glTF extras): reopening finds every part, added ones included, by
-    // id, never by position in the file.
+    // id, never by position in the file. A removed part's id is cleared so the file does not keep a deleted one.
     for (const item of slots) {
+      item.mesh.geometry.computeBoundingBox();
+      if (gone.has(item.id)) {
+        if (item.mesh.userData.partId === item.id) delete item.mesh.userData.partId;
+        const many = item.mesh.userData.partIds as string[] | undefined;
+        if (many) many[item.materialIndex] = "";
+        continue;
+      }
       if (materials(item.mesh).length === 1) item.mesh.userData.partId = item.id;
       else (item.mesh.userData.partIds ??= [])[item.materialIndex] = item.id;
     }
@@ -1895,14 +1926,16 @@ export function ModelViewer({
         restoreView();
         reject(error);
       },
-      { binary: true, maxTextureSize: 2048, animations: clips },
+      { binary: true, onlyVisible: true, maxTextureSize: 2048, animations: clips },
     );
   });
+  const exportGlb = () => settle().then(writeGlb);
 
   useEffect(() => {
     if (!edit || !onApi) return;
-    onApi({
+    const api: PartEditorApi = {
       exportGlb,
+      settle,
       document: () => ({
         // Everything the server keeps with a rebuilt model (its reading's details, sizes, verdict, per-part kind, box,
         // material, hardware) stays: a later repair rebuilds from it without a new photo reading.
@@ -1912,7 +1945,8 @@ export function ModelViewer({
         components: slots.filter((item) => !removedRef.current.has(item.id)).map((item) => ({ ...(server?.components.find((c) => c.id === item.id) ?? {}), id: item.id, name: item.name, editable: true, ...(item.naming ? { naming: item.naming } : {}), ...(item.nameAr ? { nameAr: item.nameAr } : {}), ...(item.analysisId ? { analysisId: item.analysisId } : {}), ...(item.variants?.length ? { variants: item.variants } : {}) })),
         limits: slots.length > 1 ? null : WHOLE,
         ...(anim ? { animation: { ...anim, state: Object.fromEntries(Object.entries(openTarget).filter(([, v]) => v > 0)) } } : {}),
-        ...(partsEditor.added.length ? { added: partsEditor.added } : {}),
+        // Always the current list, including none: a deleted added part must not stay from the previous save.
+        added: partsEditor.added.filter((part) => !removedRef.current.has(part.id)),
         ...(addable.length ? { addable } : {}),
         // The photo's vision analysis stays with the model (later editing and regeneration).
         ...(server?.analysis ? { analysis: server.analysis, modularity: server.modularity, conditioning: server.conditioning } : {}),
@@ -1969,7 +2003,7 @@ export function ModelViewer({
         if (!root.current) return null;
         while (loading.current.size) await Promise.all(loading.current);
         // The model as shown (oriented, at the customer's size); handles, guides and outline are not part of it.
-        const restoreView = showAll(slots);
+        const restoreView = showAll(slots, removedRef.current);
         applyPoses(slots, undefined); // the product's picture is closed; the player opens it again on the next frame
         try {
           return await renderThumbnail(root.current, sizer.current?.scale);
@@ -1977,7 +2011,17 @@ export function ModelViewer({
           restoreView();
         }
       },
-    });
+    };
+    // The document and the file are taken together, after pending loads. Nothing is read again between them.
+    api.snapshot = (forceFile) => {
+      const run = async () => {
+        const pack = { document: api.document(), edits: api.edits(), removed: api.removedParts?.() ?? [] };
+        if (!forceFile && !api.dirty()) return { ...pack, glb: null as Blob | null };
+        return { ...pack, glb: await writeGlb() };
+      };
+      return loading.current.size ? Promise.all([...loading.current]).then(() => run()) : run();
+    };
+    onApi(api);
     // exportGlb reads only `slots` and refs: rebuilt with them, so it is not a dependency of its own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edit, onApi, server?.modelType, slots, anim, partsEditor.added, partsEditor.version, openTarget]); // the saved document follows every change

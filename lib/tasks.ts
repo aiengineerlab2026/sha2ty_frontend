@@ -199,7 +199,7 @@ export const requestImplementation = (designId: string, body: { description: str
  * "3D Model Views & Dimensions" (lib/designs/captureViews.ts). */
 export type RequestViews = { detail_groups?: string[]; overall?: { width: number; height: number; depth: number }; pictures_url?: string; pic_size?: number; pic_cols?: number; closed_url: string; open_url: string; ortho_url?: string; detail_urls: string[]; checks?: import("@/lib/designs/measure").Check[]; scale_known: boolean; opened: number; parts: import("@/lib/designs/viewParts").ViewPart[]; version: number;
   /** The one-page work order (version 11+): its views (clean pictures, dimensions as data), appearance, schedule. */
-  work_order?: { complexity: import("@/lib/designs/workOrder").Complexity; views: (Omit<import("@/lib/designs/captureViews").CapturedView, "image"> & { url: string })[]; appearance_url: string; schedule: import("@/lib/designs/workOrder").ScheduleRow[]; specs: import("@/lib/designs/workOrder").Spec[] } };
+  work_order?: { complexity: import("@/lib/designs/workOrder").Complexity; views: (Omit<import("@/lib/designs/captureViews").CapturedView, "image"> & { url: string })[]; appearance_url: string; schedule: import("@/lib/designs/workOrder").ScheduleRow[]; specs: import("@/lib/designs/workOrder").Spec[]; components?: (Omit<import("@/lib/designs/captureViews").CapturedComponent, "image"> & { url: string })[] } };
 
 /** New pictures for the design's open requests after a save moved them to its newest version. */
 export const updateRequestViews = (designId: string, views: RequestViews) =>

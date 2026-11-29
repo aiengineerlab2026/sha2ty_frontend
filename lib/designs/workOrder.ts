@@ -81,12 +81,14 @@ export type Dim3 = {
   chain: "x:bottom" | "x:top" | "y:left" | "y:right" | "z:side" | "inside";
   rank: number;
   placement: "outside" | "inside";
+  /** A component number on the assembly (P3), not a cutting size. The size is on that component's own drawing. */
+  marker?: boolean;
 };
 
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 13; // 13: larger on-part drawings; interior camera shows the carcass; drawer boxes stay visible
+export const WORK_ORDER_VERSION = 15; // 15: each component is drawn in place on the model, highlighted, with only its own sizes
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -249,6 +251,19 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   return rows;
 }
 
+/** Pieces a workshop cuts. Not hardware, upholstery, or an envelope of parts fused into one mesh. */
+export function cutRows(rows: ScheduleRow[]): ScheduleRow[] {
+  return rows.filter((r) => {
+    if (r.envelope || r.kind === "hardware" || r.kind === "decorative" || r.kind === "upholstery" || r.group === "fittings") return false;
+    if (r.kind !== "board" && r.kind !== "glass" && r.kind !== "leg" && r.kind !== "assembly") return false;
+    const d = r.dims;
+    if (r.kind === "board") return Boolean(d.length && d.width);
+    if (r.kind === "glass") return Boolean(d.width && d.height);
+    if (r.kind === "leg") return Boolean(d.length);
+    return Boolean(d.width && d.height);
+  });
+}
+
 // ---- complexity and the capture plan ----
 
 export function complexity(parts: PartInput[], movers: number): Complexity {
@@ -332,26 +347,24 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
   const made = parts.filter((p) => !p.soft && !p.decorative && !p.fitting);
   const fronts = made.filter((p) => p.moving && !p.carried);
   const w = (p: PartInput) => words(p);
-  // The customer's custom pieces (fillers, strips, blocks): their own sizes on them, on every view that shows them.
-  for (const p of made.filter((x) => x.addedType === "custom_piece")) {
-    along(p, 0, "width", "inside", 0, "inside", 2);
-    along(p, 1, "height", "inside", 0, "inside", 2);
-  }
+  // One number per manufacturing component, on the view that shows it. The cutting size is not drawn here.
+  const mark = (list: PartInput[]) => {
+    for (const p of list) {
+      const row = refOf.get(p.id);
+      if (!row || row.envelope || row.kind === "hardware" || row.kind === "decorative" || row.kind === "upholstery" || row.group === "fittings") continue;
+      if (seen.has(`mark:${row.ref}`)) continue;
+      seen.add(`mark:${row.ref}`);
+      const b = p.box;
+      const c: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+      out.push({ id: `marker:${row.ref}`, ref: row.ref, label: "width", value: 0, unit: "cm", marker: true, edges: [[c, [c[0] + 0.15, c[1], c[2]]]], priority: 3, chain: "inside", rank: 0, placement: "inside" });
+    }
+  };
 
   if (state === "closed") {
     overall(0, "x:bottom");
     overall(1, "y:right");
-    // each door and drawer front's own size on itself (its width across its top, its height along its side):
-    // nothing to match up from a lane outside the drawing
-    for (const p of fronts) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 1, "height", "inside", 0, "inside", 2);
-    }
-    for (const p of made.filter((x) => kindOf(x) === "glass")) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 1, "height", "inside", 0, "inside", 2);
-    }
     for (const p of made.filter((x) => PLINTH.test(w(x)) && size(x.box)[1] < 0.25 * S[1] && !x.moving)) along(p, 1, "height", "y:right", 0, "outside", 2);
+    mark([...fronts, ...made.filter((x) => kindOf(x) === "glass" || x.addedType === "custom_piece" || (PLINTH.test(w(x)) && !x.moving))]);
     return out;
   }
   if (state === "open" || state === "interior") {
@@ -377,41 +390,12 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
         out.push({ id: `compartment:${n}:h${k}`, ref: null, label: "compartment_height", value: cm(y1 - y0), unit: "cm", edges: [[[mid, y0, front], [mid, y1, front]]], priority: 1, chain: "inside", rank: 0, placement: "inside" });
       }
     }
-    const inside = boards.filter((p) => SHELF.test(w(p)) || DIVIDER.test(w(p)) || p.addedType === "shelf" || p.addedType === "divider" || (p.size[1] <= 0.06 && !(p.box.max[1] >= whole.max[1] - 0.03 || p.box.min[1] <= whole.min[1] + 0.15)));
-    for (const p of inside) {
-      if (p.size[1] <= 0.06) {
-        along(p, 0, "width", "inside", 0, "inside", p.added ? 1 : 2);
-        along(p, 2, "depth", "inside", 0, "inside", 3);
-      } else {
-        along(p, 1, "height", "inside", 0, "inside", 2);
-      }
-    }
-    const side = vertical[0];
-    if (side) along(side, 0, "thickness", "x:bottom", 0, "outside", 2);
-    // The roof, the bottom and the back are the carcass. Their cutting sizes sit on the boards themselves.
-    const named = (re: RegExp) => boards.filter((p) => re.test(w(p)));
-    for (const p of named(/\b(top|roof)\b|لوح علوي|سقف/i)) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 2, "depth", "inside", 0, "inside", 3);
-    }
-    for (const p of named(/\b(bottom|base)\b|لوح سفلي|قاعدة/i)) along(p, 0, "width", "inside", 0, "inside", 2);
-    for (const p of named(/\bback\b|لوح خلفي/i)) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 1, "height", "inside", 0, "inside", 2);
-    }
-    for (const p of made.filter((x) => x.moving === "translation" && DRAWER.test(w(x)) && !isBoard(x.size))) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 2, "depth", "inside", 0, "inside", 2);
-    }
-    for (const p of made.filter((x) => /box|صندوق/i.test(w(x)) && DRAWER.test(w(x)) && !x.moving)) {
-      along(p, 0, "width", "inside", 0, "inside", 2);
-      along(p, 2, "depth", "inside", 0, "inside", 2);
-    }
     for (const p of made.filter((x) => ROD.test(w(x)) || x.addedType === "rod")) {
       const floor = whole.min[1];
       const c: V3 = [(p.box.min[0] + p.box.max[0]) / 2, (p.box.min[1] + p.box.max[1]) / 2, (p.box.min[2] + p.box.max[2]) / 2];
       out.push({ id: `${p.id}:rod`, ref: refOf.get(p.id)?.ref ?? null, label: "height", value: cm(c[1] - floor), unit: "cm", edges: [[[c[0], floor, c[2]], c]], priority: 3, chain: "inside", rank: 0, placement: "inside" });
     }
+    mark(made.filter((x) => !x.moving && !x.carried && (kindOf(x) === "board" || kindOf(x) === "glass" || x.addedType === "custom_piece" || /box|صندوق/i.test(w(x)))));
     return out;
   }
   // Simple and medium furniture: the overall sizes on the main view, the parts that define it on the supporting ones.

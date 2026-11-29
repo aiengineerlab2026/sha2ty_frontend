@@ -184,7 +184,8 @@ export function ModelDetail({ id }: { id: string }) {
       const structural = reviewing && carpenter && vendor && model.components && structuralEditor.current?.dirty()
         ? await (async () => {
             const blob = await structuralEditor.current!.exportGlb();
-            const url = blob ? await uploadPublicFile(vendor.id, new File([blob], "structural.glb", { type: "model/gltf-binary" }), `${model.id}/structural`) : carpenter.url;
+            if (!blob) throw new Error(t("The 3D model could not be exported, so the previous file was not reused."));
+            const url = await uploadPublicFile(vendor.id, new File([blob], "structural.glb", { type: "model/gltf-binary" }), `${model.id}/structural`);
             return { components: { ...model.components!, carpenter: { ...carpenter, url, material_edits: structuralEditor.current!.edits() } } };
           })()
         : null;

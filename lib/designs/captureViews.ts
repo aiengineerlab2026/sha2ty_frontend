@@ -1,4 +1,4 @@
-import { Box3, DirectionalLight, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Object3D } from "three";
+import { Box3, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Material, type Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { fitScale, normalizeModel } from "@/lib/plan/modelNormalization";
@@ -7,7 +7,8 @@ import type { ItemDesign } from "@/lib/designs/schema";
 import { checkMeasurements, orientedSize, partSize, type Check, type RestBox } from "@/lib/designs/measure";
 import { isFitting, isSoft } from "@/lib/designs/partNames";
 import { partsTable, type ViewPart } from "@/lib/designs/viewParts";
-import { capturePlan, complexity, connectedPieces, constructionSpecs, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
+import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
+import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec } from "@/lib/vendor/parts3d";
 
 /** The carpenter work order's drawings of a saved customised model (backend services/work_order.py): each state the
  * capture plan asks for (closed and opened for complex furniture; a main view and supporting orthographic ones for
@@ -20,10 +21,21 @@ import { capturePlan, complexity, connectedPieces, constructionSpecs, schedule, 
 export type DrawnDim = Omit<Dim3, "edges"> & { a: [number, number]; b: [number, number]; n: [number, number]; visible: boolean };
 /** `blocks`: where hardware shows on the picture (px boxes): no label may cover a handle or a lock. */
 export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][] };
+/** One manufacturing component, drawn in its real place: the whole model, this piece highlighted. */
+export type CapturedComponent = {
+  ref: string;
+  image: Blob;
+  width: number;
+  height: number;
+  dims: DrawnDim[];
+  /** A thickness the chosen view shows end-on, so it is named beside the drawing instead of as a line. */
+  detail: { label: "thickness"; value: number; unit: "mm" } | null;
+};
 export type CapturedWorkOrder = {
   version: number;
   complexity: Complexity;
   views: CapturedView[];
+  components: CapturedComponent[];
   appearance: Blob;
   schedule: ScheduleRow[];
   /** What the design states about its construction (door types, hinge sides, clearances…). */
@@ -35,6 +47,17 @@ export type CapturedWorkOrder = {
   checks: Check[];
   opened: number;
 };
+
+/** The saved part's material: the body's, or metal, then the colour the customer picked. */
+function lookOf(spec: AddedSpec, body: Material, edit?: { color?: string; roughness?: number; metalness?: number }): Material {
+  const mat = (componentDef(spec.type)?.material === "metal"
+    ? new MeshStandardMaterial({ color: "#c9ccd1", metalness: 0.9, roughness: 0.3 })
+    : body.clone()) as MeshStandardMaterial;
+  if (edit?.color && mat.color) mat.color.set(edit.color);
+  if (edit?.roughness != null) mat.roughness = edit.roughness;
+  if (edit?.metalness != null) mat.metalness = edit.metalness;
+  return mat;
+}
 
 const LONG = 1800; // px on the long side of a view: ~300 dpi on its 15 cm region
 const FILL = 0.74; // the model's share of the picture: the rest is the dimension lanes' margin
@@ -57,32 +80,57 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const meshes: Mesh[] = [];
   model.traverse((o) => (o as Mesh).isMesh && meshes.push(o as Mesh));
   const byId = new Map(comps.map((c) => [c.id, c]));
-  const slots = meshes.map((mesh, i) => {
-    const saved = (mesh.userData.partId as string | undefined) ?? (mesh.userData.partIds as string[] | undefined)?.[0];
-    const id = saved ?? (byId.has(mesh.name) ? mesh.name : comps.find((c) => c.name === mesh.name)?.id) ?? comps[i]?.id ?? mesh.name;
+  const slotOf = (mesh: Mesh, id: string, fallbackName: string) => {
     const info = byId.get(id);
-    return { id, mesh, name: info?.name ?? mesh.name, nameAr: info?.nameAr ?? null };
+    return { id, mesh, name: info?.name ?? fallbackName, nameAr: info?.nameAr ?? null };
+  };
+  // Every id on a mesh. A multi-material mesh names each of its parts, not only the first.
+  const slots = meshes.flatMap((mesh, i) => {
+    const ids = partIdsOf(mesh);
+    const fallback = (byId.has(mesh.name) ? mesh.name : comps.find((c) => c.name === mesh.name)?.id) ?? comps[i]?.id ?? mesh.name;
+    return (ids.length ? ids : [fallback]).map((id) => slotOf(mesh, id, mesh.name));
   });
   const found = new Set(slots.map((s) => s.id));
-  const added = doc?.added ?? [];
-  const missing = [...added.map((a) => a.id), ...(meshes.some((m) => m.userData.partId) ? comps.map((c) => c.id).filter((id) => !removed.has(id)) : [])].filter((id) => !found.has(id));
+  const added = (doc?.added ?? []).filter((a) => !removed.has(a.id));
+  // A file saved before a part carried its id, or one that skipped a hidden mesh, is rebuilt from the saved size,
+  // place, turn, material and parent. One the file already has is not built again.
+  const mpu = new Vector3().setFromMatrixScale(model.matrixWorld);
+  const donor = [...meshes].sort((a, b) => {
+    const vol = (m: Mesh) => { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const s = m.geometry.boundingBox!.getSize(new Vector3()); return s.x * s.y * s.z; };
+    return vol(b) - vol(a);
+  })[0];
+  const body = donor ? ((Array.isArray(donor.material) ? donor.material[0] : donor.material) as Material) : new MeshStandardMaterial({ color: "#e8e0d0", roughness: 0.7 });
+  const restored = restoreAdded(model, added.filter((spec) => !found.has(spec.id)), mpu, (spec) => lookOf(spec, body, item.material_edits?.[spec.id]));
+  for (const mesh of restored) {
+    meshes.push(mesh);
+    const spec = added.find((a) => a.id === mesh.userData.partId);
+    if (!spec) continue;
+    slots.push(slotOf(mesh, spec.id, spec.name || mesh.name));
+    found.add(spec.id);
+  }
+  for (const mesh of [...meshes]) {
+    const ids = partIdsOf(mesh);
+    if (ids.length > 0 && ids.every((id) => removed.has(id))) mesh.removeFromParent();
+  }
+  const named = meshes.some((m) => partIdsOf(m).length > 0);
+  const missing = missingPartIds(found, added.map((a) => a.id), comps.map((c) => c.id), removed, named);
   if (missing.length) throw new Error(`The saved model file is missing ${missing.length} part(s) (${missing.slice(0, 3).join(", ")}). Save the design again, then send the request.`);
+  const live = slots.filter((s) => !removed.has(s.id));
 
   const scaleKnown = Boolean(original);
-  const mpu = new Vector3().setFromMatrixScale(model.matrixWorld);
   const whole = new Box3().setFromObject(sized);
-  const config = doc?.animation?.authoritative ? doc.animation : refine(doc?.animation, slots, model, attachmentsFrom(doc));
+  const config = doc?.animation?.authoritative ? doc.animation : refine(doc?.animation, live, model, attachmentsFrom(doc));
   const movers = enabledAnimations(config);
   const carried = new Set(movers.flatMap((a) => a.follow));
   const moving = new Map(movers.map((a) => [a.component, a.type] as const));
   const decorative = new Set(comps.filter((c) => c.class === "decorative").map((c) => c.id));
-  const names = new Map(slots.map((s) => [s.id, s.name]));
-  const namesAr = new Map(slots.map((s) => [s.id, s.nameAr]));
-  const parts = partsTable({ moving, bounds: whole, slots, names, namesAr, added, mpu, edits: item.material_edits ?? {}, accessories: carried, whole: whole.getSize(new Vector3()), decorative });
+  const names = new Map(live.map((s) => [s.id, s.name]));
+  const namesAr = new Map(live.map((s) => [s.id, s.nameAr]));
+  const parts = partsTable({ moving, bounds: whole, slots: live, names, namesAr, added, mpu, edits: item.material_edits ?? {}, accessories: carried, whole: whole.getSize(new Vector3()), decorative });
 
   // ---- the measurement model: each part at rest, its own axes, and the pieces a fused mesh is made of ----
   const meshesOf = new Map<string, Mesh[]>();
-  for (const s of slots) meshesOf.set(s.id, [...(meshesOf.get(s.id) ?? []), s.mesh]);
+  for (const s of live) meshesOf.set(s.id, [...(meshesOf.get(s.id) ?? []), s.mesh]);
   const addedType = new Map(added.map((a) => [a.id, a.type]));
   const toBox = (b: Box3): Box => ({ min: b.min.toArray() as V3, max: b.max.toArray() as V3 });
   const inputs: PartInput[] = [...meshesOf].map(([id, ms]) => {
@@ -143,7 +191,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     const rim = new DirectionalLight(0xffffff, 0.4);
     rim.position.set(0, 5, -7);
     scene.add(key, fill, rim, sized);
-    const all = slots.map((sl) => sl.mesh);
+    const all = live.map((sl) => sl.mesh);
 
     // The expected final appearance: the closed model, shaded, no lines (a reference, never measured from).
     const appearance = await shot(renderer, scene, perspective(whole, [0.9, 0.5, 1.6], 1.25, 0.82), 1000, 800);
@@ -163,7 +211,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     };
     const envelopeDepth = (open: Record<string, number>) => {
       if (!Object.keys(open).length) return null;
-      applyAnimations(slots, model, config, open);
+      applyAnimations(live, model, config, open);
       sized.updateMatrixWorld(true);
       const depth = new Box3().setFromObject(sized).getSize(new Vector3()).z;
       atRest();
@@ -176,7 +224,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
       // interior with sliding doors taken off (labelled a technical representation by the plan).
       const open = state.key === "open";
       const hidden = new Set<Mesh>();
-      if (open) applyAnimations(slots, model, config, Object.fromEntries(movers.map((a) => [a.id, a.type === "rotation" ? 1 : 0.5])));
+      if (open) applyAnimations(live, model, config, Object.fromEntries(movers.map((a) => [a.id, a.type === "rotation" ? 1 : 0.5])));
       if (state.key === "interior") for (const id of frontSet) for (const m of meshesOf.get(id) ?? []) hidden.add(m);
       sized.updateMatrixWorld(true);
       const frame = new Box3();
@@ -211,7 +259,8 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     const restBoxes = new Map<string, RestBox>(inputs.map((p) => [p.id, { min: p.box.min.map((v) => v * 100) as RestBox["min"], max: p.box.max.map((v) => v * 100) as RestBox["max"] }]));
     const checks = checkMeasurements({ parts, model: overall, requested, scaleKnown, boxes: restBoxes });
     const specs = constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments);
-    return { version: WORK_ORDER_VERSION, complexity: kind, views, appearance, schedule: rows, specs, overall, scaleKnown, parts, checks, opened: movers.length };
+    const components = await componentShots(renderer, scene, all, rows, meshesOf, frontSet);
+    return { version: WORK_ORDER_VERSION, complexity: kind, views, components, appearance, schedule: rows, specs, overall, scaleKnown, parts, checks, opened: movers.length };
   } finally {
     environment.dispose();
     pmrem.dispose();
@@ -301,6 +350,206 @@ function outline(scene: Scene, all: Mesh[], hidden: Set<Mesh>): () => void {
   }
   return () => {
     all.forEach((m, i) => (m.visible = was[i]));
+    for (const e of lines) {
+      scene.remove(e);
+      e.geometry.dispose();
+      (e.material as LineBasicMaterial).dispose();
+    }
+  };
+}
+
+const COMP_W = 1200;
+const COMP_H = 640;
+/** Front and back three-quarter views. The front of the furniture stays the wide face, so a side panel reads as the side of the wardrobe. */
+const COMP_DIRS: V3[] = [[0.62, 0.2, 1], [-0.62, 0.2, 1], [0.62, 0.2, -1], [-0.62, 0.2, -1], [0.4, 0.72, 1]];
+
+/** One shot per piece that is cut: the whole model stays in place, that piece (and its identical copies) in orange,
+ * everything else at low opacity. Doors come off only when they hide the piece. Sizes are the piece's own edges. */
+async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[], rows: ScheduleRow[], meshesOf: Map<string, Mesh[]>, frontSet: Set<string>): Promise<CapturedComponent[]> {
+  const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.42, metalness: 0.04, side: DoubleSide });
+  const ghost = new MeshStandardMaterial({ color: "#6E6860", transparent: true, opacity: 0.15, roughness: 0.85, depthWrite: false, side: DoubleSide });
+  const out: CapturedComponent[] = [];
+  try {
+    for (const row of cutRows(rows)) {
+      const ids = row.ids.filter((id) => (meshesOf.get(id) ?? []).length);
+      const highlight = ids.flatMap((id) => meshesOf.get(id) ?? []);
+      if (!highlight.length) continue;
+      const own = new Set(highlight);
+      const doors = new Set<Mesh>();
+      for (const id of frontSet) for (const m of meshesOf.get(id) ?? []) if (!own.has(m)) doors.add(m);
+      const rank = (hidden: Set<Mesh>) => {
+        let best: { score: number; camera: OrthographicCamera; hidden: Set<Mesh> } | null = null;
+        const frame = new Box3();
+        for (const m of all) if (!hidden.has(m)) frame.union(new Box3().setFromObject(m));
+        if (frame.isEmpty()) return null;
+        const piece = unionBox(meshesOf.get(ids[0]) ?? highlight);
+        for (const dir of COMP_DIRS) {
+          const camera = orthographic(frame, dir, COMP_W / COMP_H, 0.84);
+          const seen = visibleShare(highlight, camera, all, hidden);
+          const readable = Math.min(Math.sqrt(projectedArea(piece, camera)) / 0.45, 1);
+          const face = longAxesShown(piece, camera) >= 2 ? 1 : 0.82;
+          const score = seen * (0.6 + 0.4 * readable) * face;
+          if (!best || score > best.score) best = { score, camera, hidden };
+        }
+        return best;
+      };
+      let best = rank(new Set());
+      if (!best || visibleShare(highlight, best.camera, all, best.hidden) < 0.55) best = rank(doors) ?? best;
+      if (best && visibleShare(highlight, best.camera, all, best.hidden) < 0.55) {
+        const blocked = occluders(highlight, best.camera, all, best.hidden);
+        if (blocked.size) best = rank(new Set([...best.hidden, ...blocked])) ?? best;
+      }
+      if (!best) continue;
+      const rep = unionBox(meshesOf.get(ids[0]) ?? highlight);
+      const dims3 = pieceDims(ids[0], row.ref, rep);
+      const restore = showPiece(scene, all, own, best.hidden, orange, ghost);
+      try {
+        const image = await shot(renderer, scene, best.camera, COMP_W, COMP_H);
+        const drawn = dims3
+          .map((d) => project(d, best!.camera, COMP_W, COMP_H, all, best!.hidden, own))
+          .filter((d): d is DrawnDim => d !== null)
+          .map((d) => ({ ...d, visible: true }));
+        const thin = dims3.find((d) => d.label === "thickness");
+        const detail = thin && !drawn.some((d) => d.label === "thickness") ? { label: "thickness" as const, value: thin.value, unit: "mm" as const } : null;
+        out.push({ ref: row.ref, image, width: COMP_W, height: COMP_H, dims: drawn, detail });
+      } finally {
+        restore();
+      }
+    }
+  } finally {
+    orange.dispose();
+    ghost.dispose();
+  }
+  return out;
+}
+
+const unionBox = (meshes: Mesh[]) => meshes.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
+
+/** How much of the piece the camera actually reaches. Each copy is sampled on its own box, so two side panels are not judged by the empty space between them. */
+function visibleShare(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): number {
+  const own = new Set(highlight);
+  const open = all.filter((m) => !hidden.has(m));
+  let hits = 0;
+  let total = 0;
+  for (const mesh of highlight) {
+    const box = new Box3().setFromObject(mesh);
+    if (box.isEmpty()) continue;
+    const c = box.getCenter(new Vector3());
+    const s = box.getSize(new Vector3());
+    const pts = [c.clone()];
+    for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
+      const p = c.clone();
+      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.3);
+      pts.push(p);
+    }
+    for (const p of pts) {
+      const dir = p.clone().sub(camera.position);
+      if (dir.lengthSq() < 1e-8) continue;
+      total++;
+      const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(open, false)[0];
+      if (hit && own.has(hit.object as Mesh)) hits++;
+    }
+  }
+  return total ? hits / total : 0;
+}
+
+function axisSpan(box: Box3, camera: OrthographicCamera, axis: number): number {
+  const c = box.getCenter(new Vector3());
+  const s = box.getSize(new Vector3());
+  const a = c.clone();
+  const b = c.clone();
+  a.setComponent(axis, c.getComponent(axis) - s.getComponent(axis) / 2);
+  b.setComponent(axis, c.getComponent(axis) + s.getComponent(axis) / 2);
+  const pa = a.project(camera);
+  const pb = b.project(camera);
+  return Math.hypot(pa.x - pb.x, pa.y - pb.y);
+}
+
+/** How many of the box's axes read on screen (a flat elevation shows two; a three-quarter view shows three). */
+function axesShown(box: Box3, camera: OrthographicCamera): number {
+  if (box.isEmpty()) return 0;
+  return [0, 1, 2].filter((axis) => axisSpan(box, camera, axis) > 0.05).length;
+}
+
+/** The two long edges of one piece (not its thickness) that a carpenter has to read. */
+function longAxesShown(box: Box3, camera: OrthographicCamera): number {
+  if (box.isEmpty()) return 0;
+  const s = box.getSize(new Vector3());
+  const axes = [0, 1, 2].sort((a, b) => s.getComponent(b) - s.getComponent(a));
+  return [axes[0], axes[1]].filter((axis) => axisSpan(box, camera, axis) > 0.045).length;
+}
+
+/** Meshes that stop the camera reaching the piece, so they can be lifted for this one drawing. */
+function occluders(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): Set<Mesh> {
+  const box = unionBox(highlight);
+  const own = new Set(highlight);
+  const c = box.getCenter(new Vector3());
+  const s = box.getSize(new Vector3());
+  const pts = [c.clone()];
+  for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
+    const p = c.clone();
+    p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.28);
+    pts.push(p);
+  }
+  const blocked = new Set<Mesh>();
+  for (const p of pts) {
+    const dir = p.clone().sub(camera.position);
+    if (dir.lengthSq() < 1e-8) continue;
+    const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(all.filter((m) => !hidden.has(m)), false)[0];
+    if (hit && !own.has(hit.object as Mesh)) blocked.add(hit.object as Mesh);
+  }
+  return blocked;
+}
+
+function projectedArea(box: Box3, camera: OrthographicCamera): number {
+  if (box.isEmpty()) return 0;
+  const pts = cornersOfBox(box).map((p) => p.project(camera));
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return Math.max(0, Math.max(...xs) - Math.min(...xs)) * Math.max(0, Math.max(...ys) - Math.min(...ys));
+}
+
+/** The piece's own three edges, from its saved box. The thin one is a thickness. */
+function pieceDims(id: string, ref: string, box: Box3): Dim3[] {
+  if (box.isEmpty()) return [];
+  const size = box.getSize(new Vector3());
+  const corners: V3[] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z]);
+  const thin = ([0, 1, 2] as const).reduce((a, b) => (size.getComponent(a) <= size.getComponent(b) ? a : b));
+  return ([0, 1, 2] as const).flatMap((axis) => {
+    const metres = size.getComponent(axis);
+    if (metres < 1e-4) return [];
+    const isThin = axis === thin && metres <= 0.06;
+    const label = isThin ? "thickness" : (["width", "height", "depth"] as const)[axis];
+    return [{ id: `${id}:${label}:${axis}`, ref, label, value: isThin ? Math.round(metres * 1000) : Math.round(metres * 1000) / 10, unit: isThin ? "mm" as const : "cm" as const, edges: edgesAlong(corners, axis), priority: isThin ? 2 as const : 1 as const, chain: "inside" as const, rank: 0, placement: "inside" as const }];
+  });
+}
+
+/** Orange on the piece, the rest of the model at 15% with its edges drawn so the assembly still reads. Puts the scene back afterwards. */
+function showPiece(scene: Scene, all: Mesh[], highlight: Set<Mesh>, hidden: Set<Mesh>, orange: MeshStandardMaterial, ghost: MeshStandardMaterial): () => void {
+  const saved = all.map((m) => ({ m, visible: m.visible, material: m.material, order: m.renderOrder }));
+  const lines: LineSegments[] = [];
+  for (const m of all) {
+    const on = highlight.has(m);
+    m.visible = on || !hidden.has(m);
+    if (!m.visible) continue;
+    m.material = on ? orange : ghost;
+    m.renderOrder = on ? 2 : 0;
+    const edges = new LineSegments(
+      new EdgesGeometry(m.geometry, 28),
+      new LineBasicMaterial(on ? { color: "#7A2E0E" } : { color: "#3A342E", transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    m.updateWorldMatrix(true, false);
+    edges.matrixAutoUpdate = false;
+    edges.matrix.copy(m.matrixWorld);
+    edges.renderOrder = on ? 3 : 4;
+    scene.add(edges);
+    lines.push(edges);
+  }
+  return () => {
+    for (const s of saved) {
+      s.m.visible = s.visible;
+      s.m.material = s.material;
+      s.m.renderOrder = s.order;
+    }
     for (const e of lines) {
       scene.remove(e);
       e.geometry.dispose();

@@ -135,7 +135,9 @@ test("in the report: a filler panel is a board, a strip or block is its own W ×
   const whole = { min: [-0.9, 0, 0] as V3, max: [0.9, 2.5, 0.3] as V3 };
   const corners = (x: Box): V3[] => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? x.max[0] : x.min[0], i & 2 ? x.max[1] : x.min[1], i & 4 ? x.max[2] : x.min[2]]);
   const dims = stateDims("closed", [filler, block], rows, whole, (id) => corners([filler, block].find((p) => p.id === id)!.box), () => [0, 1, 2]);
-  assert.ok(dims.some((d) => d.id.startsWith(filler.id) && d.label === "width" && d.value === 42), "drawn on the closed view");
+  assert.equal(f.dims.length, 42);
+  assert.ok(dims.some((d) => d.marker && d.ref === f.ref), "numbered on the closed view; its cutting size is on its own drawing");
+  assert.ok(!dims.some((d) => d.id.startsWith(filler.id) && d.label === "width"));
 });
 
 // ---- the whole library ----
