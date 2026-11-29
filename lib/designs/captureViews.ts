@@ -104,15 +104,26 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const s = whole.getSize(new Vector3());
   const storage = inputs.some((p) => p.moving) || /wardrobe|cabinet|closet|dresser|خزانة|دولاب|كومود|نيش/i.test(source.title ?? "");
   const plan = capturePlan(kind, { sliding, category: `${source.title ?? ""} ${[...names.values()].join(" ")}`, tall: s.y > 1.4 * Math.max(s.x, s.z), storage });
-  // Everything riding on a door or drawer front (its mirror, frame, handle, lock), and hardware lying on one even
-  // when the file does not say it rides: hidden with it in the interior view.
+  // Doors and drawer fronts (and the glass, mirror, frame and handle on that face) are hidden for the interior
+  // view only. A drawer box that reaches behind the front stays, so the carpenter sees the box. The saved model
+  // is not written.
   const riders = (ids: string[]) => {
     const boxes = ids.map((id) => inputs.find((p) => p.id === id)?.box).filter((b): b is Box => Boolean(b));
     const inside = (b: Box) => boxes.some((m) => [0, 1, 2].every((k) => (b.min[k] + b.max[k]) / 2 >= m.min[k] - 0.03 && (b.min[k] + b.max[k]) / 2 <= m.max[k] + 0.03));
     return inputs.filter((p) => p.fitting && inside(p.box)).map((p) => p.id);
   };
-  const fronts = movers.flatMap((a) => [a.component, ...a.follow]);
-  const frontSet = new Set([...fronts, ...riders(movers.map((a) => a.component))]);
+  const inputById = new Map(inputs.map((p) => [p.id, p]));
+  const faceIds: string[] = [];
+  for (const a of movers) {
+    faceIds.push(a.component);
+    const host = inputById.get(a.component);
+    for (const id of a.follow) {
+      const part = inputById.get(id);
+      const behind = host && part ? host.box.min[2] - part.box.min[2] : 0;
+      if (!part || part.fitting || behind < 0.06) faceIds.push(id);
+    }
+  }
+  const frontSet = new Set([...faceIds, ...riders(movers.map((a) => a.component))]);
 
   const renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   const pmrem = new PMREMGenerator(renderer);

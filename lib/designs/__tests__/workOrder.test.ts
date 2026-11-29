@@ -81,6 +81,8 @@ test("complexity follows the structure, not the category: chair simple, bed medi
   const slide = capturePlan("complex", { sliding: true, tall: true });
   assert.equal(slide.states[1].key, "interior");
   assert.deepEqual(capturePlan("simple", { sliding: false, category: "dining chair", tall: false }).states.map((s) => s.key), ["main", "side"]);
+  assert.deepEqual(capturePlan("medium", { sliding: false, tall: false, storage: false }).states.map((s) => s.key), ["main", "front"], "no extra view when nothing is hidden");
+  assert.deepEqual(capturePlan("medium", { sliding: false, tall: true, storage: true }).states.map((s) => s.key), ["main", "side", "interior"], "a compact interior only when the inside is hidden");
 });
 
 // A two-bay wardrobe: sides, a divider, base, top, two shelves in the left bay, two doors.
@@ -125,6 +127,7 @@ test("opened view: compartment clear sizes from the boards, shelf width on the s
   const heights = dims.filter((d) => d.label === "compartment_height").map((d) => d.value);
   assert.deepEqual(heights, [80, 48.2, 56.4, 188.2]); // left bay between base, shelves and top; right bay full
   assert.ok(dims.some((d) => d.label === "width" && d.placement === "inside" && d.value === 57.3), "shelf width on the shelf");
+  assert.ok(dims.some((d) => (d.id.startsWith("top") || d.id.startsWith("base")) && d.label === "width" && d.placement === "inside" && d.value === 116.4), "the roof and bottom panel share one width, drawn on the board");
   assert.equal(dims.filter((d) => d.label === "thickness").length, 1);
   assert.equal(dims.find((d) => d.label === "thickness")!.unit, "mm");
   assert.ok(dims.some((d) => d.id === "overall:2" && d.value === 50));

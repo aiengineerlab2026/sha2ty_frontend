@@ -86,7 +86,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 12; // 12: interior view, on-part door sizes, construction facts, grouped names
+export const WORK_ORDER_VERSION = 13; // 13: larger on-part drawings; interior camera shows the carcass; drawer boxes stay visible
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -273,26 +273,26 @@ const T = {
   top: { ar: "منظر علوي", en: "Top view" },
 };
 
-/** Which states the page draws and how (the drawing regions' aspect ratios: backend work_order.REGIONS). A sliding
- * door cannot open to show everything at once: its interior is drawn with the doors taken off, labelled as such. */
+/** Which states the page draws and how. A sliding door cannot open to show everything at once: its interior is
+ * drawn with the doors taken off, labelled as such. A third view is added only when an inside stays hidden. */
 export function capturePlan(kind: Complexity, opts: { sliding: boolean; category?: string; tall: boolean; storage?: boolean }): CapturePlan {
+  const technical = { ar: "تمثيل فني: الضلف وواجهات الأدراج مخفية، وليست حالة تشغيل", en: "Technical representation: doors and drawer fronts hidden, not an operating state" };
+  // From the front-right and above, so the roof, a side, the shelves, the dividers, the back and the drawer boxes
+  // all read. The closed view stays straight on: its lengths are true.
+  const interior: StatePlan = { key: "interior", camera: "perspective", dir: [0.78, 0.92, 1.05], aspect: 0.92, title: T.interior, technical };
   if (kind === "complex") {
-    // Storage furniture: the exterior straight on (true lengths), then its inside with every door and drawer front
-    // (and what rides on them) hidden — opened doors hide the very shelves and bays the carpenter needs. Nearly
-    // frontal, a little from above and the side so depths read too. Never presented as an operating state.
-    const technical = { ar: "تمثيل فني: الضلف وواجهات الأدراج مخفية، وليست حالة تشغيل", en: "Technical representation: doors and drawer fronts hidden, not an operating state" };
     const inner: StatePlan = opts.storage === false && !opts.sliding
-      ? { key: "open", camera: "perspective", dir: [0.55, 0.35, 1.6], aspect: 0.95, title: T.open }
-      : { key: "interior", camera: "perspective", dir: [0.28, 0.2, 1.6], aspect: 0.92, title: T.interior, technical };
+      ? { key: "open", camera: "perspective", dir: [0.78, 0.72, 1.2], aspect: 0.95, title: T.open }
+      : interior;
     return { complexity: kind, states: [{ key: "closed", camera: "ortho", dir: [0, 0, 1], aspect: 0.8, title: T.closed }, inner] };
   }
   const support: StatePlan = /chair|seat|sofa|كرسي|كنبة/i.test(opts.category ?? "") || opts.tall
     ? { key: "side", camera: "ortho", dir: [1, 0, 0], aspect: 0.75, title: T.side }
     : { key: "front", camera: "ortho", dir: [0, 0, 1], aspect: 1.3, title: T.front };
-  const main: StatePlan = { key: "main", camera: "perspective", dir: [0.9, 0.55, 1.5], aspect: 1.1, title: T.main };
-  if (kind === "simple") return { complexity: kind, states: [main, support] };
-  const third: StatePlan = support.key === "side" ? { key: "front", camera: "ortho", dir: [0, 0, 1], aspect: 1.2, title: T.front } : { key: "top", camera: "ortho", dir: [0, 1, 0], aspect: 1.4, title: T.top };
-  return { complexity: kind, states: [main, support, third] };
+  const main: StatePlan = { key: "main", camera: "perspective", dir: [0.82, 0.78, 1.2], aspect: 1.05, title: T.main };
+  // Two large views. A compact interior only when this piece has an inside the exterior views cannot show.
+  if (kind === "medium" && opts.storage) return { complexity: kind, states: [main, support, { ...interior, aspect: 0.72 }] };
+  return { complexity: kind, states: [main, support] };
 }
 
 // ---- dimensions per state ----
@@ -388,7 +388,22 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
     }
     const side = vertical[0];
     if (side) along(side, 0, "thickness", "x:bottom", 0, "outside", 2);
+    // The roof, the bottom and the back are the carcass. Their cutting sizes sit on the boards themselves.
+    const named = (re: RegExp) => boards.filter((p) => re.test(w(p)));
+    for (const p of named(/\b(top|roof)\b|لوح علوي|سقف/i)) {
+      along(p, 0, "width", "inside", 0, "inside", 2);
+      along(p, 2, "depth", "inside", 0, "inside", 3);
+    }
+    for (const p of named(/\b(bottom|base)\b|لوح سفلي|قاعدة/i)) along(p, 0, "width", "inside", 0, "inside", 2);
+    for (const p of named(/\bback\b|لوح خلفي/i)) {
+      along(p, 0, "width", "inside", 0, "inside", 2);
+      along(p, 1, "height", "inside", 0, "inside", 2);
+    }
     for (const p of made.filter((x) => x.moving === "translation" && DRAWER.test(w(x)) && !isBoard(x.size))) {
+      along(p, 0, "width", "inside", 0, "inside", 2);
+      along(p, 2, "depth", "inside", 0, "inside", 2);
+    }
+    for (const p of made.filter((x) => /box|صندوق/i.test(w(x)) && DRAWER.test(w(x)) && !x.moving)) {
       along(p, 0, "width", "inside", 0, "inside", 2);
       along(p, 2, "depth", "inside", 0, "inside", 2);
     }
