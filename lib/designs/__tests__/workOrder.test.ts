@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capturePlan, complexity, connectedPieces, kindOf, schedule, stateDims, type Box, type PartInput, type V3 } from "../workOrder";
+import { capturePlan, complexity, connectedPieces, cutRows, kindOf, missingComponents, schedule, stateDims, type Box, type PartInput, type V3 } from "../workOrder";
 
 const box = (min: V3, max: V3): Box => ({ min, max });
 const sz = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -169,4 +169,18 @@ test("a grouped row keeps every part's own name", () => {
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].names, ["Left side panel", "Right side panel"]);
   assert.equal(rows[0].quantity, 2);
+});
+
+test("drawings stored without every cut component's picture in place are made again, whatever their version", () => {
+  const rows = schedule([
+    part("side_left", "Left side panel", box([-0.6, 0, -0.25], [-0.582, 2, 0.25])),
+    part("side_right", "Right side panel", box([0.582, 0, -0.25], [0.6, 2, 0.25])),
+    part("shelf", "Shelf", box([-0.58, 1, -0.24], [0.58, 1.018, 0.24])),
+  ]);
+  const refs = cutRows(rows).map((r) => r.ref);
+  assert.equal(refs.length, 2, "both side panels share one drawing");
+  assert.deepEqual(missingComponents(rows, undefined), refs, "a server that dropped the field lost them all");
+  assert.deepEqual(missingComponents(rows, [{ ref: refs[0], url: "https://files/P1.png" }]), [refs[1]]);
+  assert.deepEqual(missingComponents(rows, [{ ref: refs[0], url: "" }, { ref: refs[1], url: "https://files/P2.png" }]), [refs[0]], "an upload that never finished");
+  assert.deepEqual(missingComponents(rows, refs.map((ref) => ({ ref, url: `https://files/${ref}.png` }))), []);
 });

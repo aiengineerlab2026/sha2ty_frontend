@@ -252,6 +252,12 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
 }
 
 /** Pieces a workshop cuts. Not hardware, upholstery, or an envelope of parts fused into one mesh. */
+/** Refs of the cut components that have no picture drawn in place on the model (captured or uploaded). */
+export function missingComponents(schedule: ScheduleRow[], components: { ref: string; url?: string; image?: unknown }[] | undefined): string[] {
+  const drawn = new Set((components ?? []).filter((c) => c.url || c.image).map((c) => c.ref));
+  return cutRows(schedule).map((r) => r.ref).filter((ref) => !drawn.has(ref));
+}
+
 export function cutRows(rows: ScheduleRow[]): ScheduleRow[] {
   return rows.filter((r) => {
     if (r.envelope || r.kind === "hardware" || r.kind === "decorative" || r.kind === "upholstery" || r.group === "fittings") return false;
