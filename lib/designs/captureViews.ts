@@ -2,7 +2,7 @@ import { Box3, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMate
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { replayEdits, type Slot } from "@/components/vendor/ModelViewer";
-import { fitScale, normalizeModel } from "@/lib/plan/modelNormalization";
+import { fitScale, normalizeModel, reconcileCatalogSize } from "@/lib/plan/modelNormalization";
 import { applyAnimations, attachmentsFrom, enabledAnimations, refine } from "@/lib/vendor/animation";
 import type { ItemDesign } from "@/lib/designs/schema";
 import { checkMeasurements, orientedSize, partSize, type Check, type RestBox } from "@/lib/designs/measure";
@@ -79,7 +79,10 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const source = item.source;
   const original = source.width_m && source.height_m && source.depth_m ? { width: source.width_m, height: source.height_m, depth: source.depth_m } : null;
   const { object, report } = normalizeModel(gltf.scene, original);
-  const dims = item.dimensions ?? original;
+  // The catalogue size is reconciled inside normalizeModel. The request's own size is reconciled the same way,
+  // against the model's authored size, and applied once (metres in, centimetres only when the picture is measured).
+  const stated = item.dimensions ?? original;
+  const dims = stated ? reconcileCatalogSize(stated, report.orientedSize) : null;
   if (dims) object.scale.set(...fitScale(dims, report.finalSize, item.resize_mode === "independent"));
   const sized = new Group().add(object);
   sized.updateMatrixWorld(true);
@@ -154,7 +157,9 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
       pieces: ms.length === 1 ? piecesOf(ms[0]) : null,
       moving: moving.get(id) ?? null, added: addedType.has(id), addedType: addedType.get(id), decorative: decorative.has(id),
       soft: isSoft(name) || isSoft(row?.name_ar ?? ""), fitting: isFitting(name) || isFitting(row?.name_ar ?? ""),
-      material: item.material_edits?.[id]?.material?.kind ?? null, carried: carried.has(id),
+      material: item.material_edits?.[id]?.material?.kind ?? null,
+      finish: [item.material_edits?.[id]?.material?.kind ?? "", item.material_edits?.[id]?.color ?? "", item.material_edits?.[id]?.mapUrl ? "map" : ""].join("|"),
+      carried: carried.has(id),
     };
   });
   const rows = schedule(inputs);
@@ -277,7 +282,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
 
     const size = s.clone().multiplyScalar(100);
     const overall = { width: Math.round(size.x * 10) / 10, height: Math.round(size.y * 10) / 10, depth: Math.round(size.z * 10) / 10 };
-    const requested = item.dimensions ? { width: item.dimensions.width * 100, height: item.dimensions.height * 100, depth: item.dimensions.depth * 100 } : null;
+    const requested = dims ? { width: dims.width * 100, height: dims.height * 100, depth: (dims.depth ?? 0) * 100 } : null;
     const restBoxes = new Map<string, RestBox>(inputs.map((p) => [p.id, { min: p.box.min.map((v) => v * 100) as RestBox["min"], max: p.box.max.map((v) => v * 100) as RestBox["max"] }]));
     const checks = checkMeasurements({ parts, model: overall, requested, scaleKnown, boxes: restBoxes });
     const specs = constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments);

@@ -40,6 +40,8 @@ export type PartInput = {
   fitting: boolean;
   /** The customer's material kind (wood, paint, fabric, glass, metal…) when chosen. */
   material: string | null;
+  /** Colour and picture, so two parts of one size with different finishes are not one component. */
+  finish?: string;
   /** Rides on a movable part (a mirror on its door, a handle): moves with it. */
   carried: boolean;
 };
@@ -88,7 +90,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 17; // 17: redraw so a picture saved on a part is on the mesh (16 stored drawings from before that draw)
+export const WORK_ORDER_VERSION = 18; // 18: every physical component is drawn, at its real size (17: a saved picture on the mesh)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -184,7 +186,7 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   const keys: string[] = [];
   // Only truly identical parts share a row: the same name (without its number), kind, material, origin and sizes.
   const put = (p: PartInput, kind: Kind, dims: ScheduleRow["dims"], quantity: number, verify: boolean, envelope: boolean) => {
-    const key = JSON.stringify([mainName(p.name), kind, p.material, p.added, dims]);
+    const key = JSON.stringify([mainName(p.name), kind, p.material, p.finish ?? "", p.added, dims]);
     const at = keys.indexOf(key);
     if (at >= 0) {
       rows[at].quantity += quantity;
@@ -199,7 +201,12 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   const hardware = new Map<string, { family: [string, string, RegExp]; owners: Map<string, number>; ids: string[] }>();
   for (const p of parts) {
     const kind = kindOf(p);
-    if (kind === "decorative") continue; // bedding and props: shown on the model, never made
+    if (p.soft) continue; // bedding: shown on the model, never made
+    if (kind === "decorative") {
+      const [w, h, d] = p.size;
+      put(p, "decorative", { width: cm(w), height: cm(h), depth: cm(d) }, p.quantity, true, true);
+      continue;
+    }
     const family = kind === "hardware" ? FAMILIES.find(([, , re]) => re.test(words(p))) : undefined;
     if (family) {
       const f = hardware.get(family[0]) ?? { family, owners: new Map<string, number>(), ids: [] };
@@ -251,8 +258,9 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   return rows;
 }
 
-/** Pieces a workshop cuts. Not hardware, upholstery, or an envelope of parts fused into one mesh. */
-/** Refs of the cut components that have no picture drawn in place on the model (captured or uploaded). */
+/** Every physical component the report draws. Not hardware, upholstery or bedding. An assembly or a fused
+ * piece is included with its envelope, which is not a cutting size. The backend `manufacturing_rows` matches this. */
+/** Refs of the reportable components that have no picture drawn in place on the model (captured or uploaded). */
 export function missingComponents(schedule: ScheduleRow[], components: { ref: string; url?: string; image?: unknown }[] | undefined): string[] {
   const drawn = new Set((components ?? []).filter((c) => c.url || c.image).map((c) => c.ref));
   return cutRows(schedule).map((r) => r.ref).filter((ref) => !drawn.has(ref));
@@ -260,13 +268,8 @@ export function missingComponents(schedule: ScheduleRow[], components: { ref: st
 
 export function cutRows(rows: ScheduleRow[]): ScheduleRow[] {
   return rows.filter((r) => {
-    if (r.envelope || r.kind === "hardware" || r.kind === "decorative" || r.kind === "upholstery" || r.group === "fittings") return false;
-    if (r.kind !== "board" && r.kind !== "glass" && r.kind !== "leg" && r.kind !== "assembly") return false;
-    const d = r.dims;
-    if (r.kind === "board") return Boolean(d.length && d.width);
-    if (r.kind === "glass") return Boolean(d.width && d.height);
-    if (r.kind === "leg") return Boolean(d.length);
-    return Boolean(d.width && d.height);
+    if (r.kind === "hardware" || r.kind === "upholstery" || r.group === "fittings") return false;
+    return r.kind === "board" || r.kind === "glass" || r.kind === "leg" || r.kind === "assembly" || r.kind === "decorative";
   });
 }
 

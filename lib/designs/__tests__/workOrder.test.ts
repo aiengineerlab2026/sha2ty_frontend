@@ -171,6 +171,15 @@ test("a grouped row keeps every part's own name", () => {
   assert.equal(rows[0].quantity, 2);
 });
 
+test("different sizes and different finishes stay separate rows, and an assembly is still drawn", () => {
+  const leg = (id: string, length: number, finish?: string) => part(id, "Leg", box([0, 0, 0], [0.04, length, 0.04]), finish ? { finish } : {});
+  const rows = schedule([leg("a", 0.7), leg("b", 0.7), leg("c", 0.55, "wood|#ffffff|")]);
+  assert.equal(rows.filter((r) => r.kind === "leg").length, 2, "the two alike legs share a row; the shorter one does not");
+  const brace = part("brace", "Support", box([0, 0, 0], [0.4, 0.4, 0.4]));
+  assert.equal(schedule([brace])[0].kind, "assembly");
+  assert.equal(cutRows(schedule([brace])).length, 1, "a solid piece that is not a flat board is still drawn");
+});
+
 test("drawings stored without every cut component's picture in place are made again, whatever their version", () => {
   const rows = schedule([
     part("side_left", "Left side panel", box([-0.6, 0, -0.25], [-0.582, 2, 0.25])),
