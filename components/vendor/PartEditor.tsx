@@ -1,9 +1,9 @@
 "use client";
 
 import { useT, type T } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
-import { ChevronDown, Eye, EyeOff, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { ChevronDown, ClipboardPaste, Eye, EyeOff, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { MaterialEdit, PartInfo } from "@/lib/vendor/parts";
 import { meshNameAr } from "@/lib/vendor/meshNames";
@@ -200,31 +200,75 @@ function imageEdit(url: string, fit: "tile" | "stretch", tile = 0.3): MaterialEd
   return { mapUrl: url, fit, tile, color: "#ffffff", roughness: 0.85, metalness: 0, material: undefined, normalUrl: undefined, repeat: undefined, rotation: undefined, offset: undefined };
 }
 
+const IMAGE = /^image\/(png|jpeg|webp)$/;
+
+/** A copied picture: some browsers put it in `files`, others only in `items`. */
+function pastedFile(data: DataTransfer | null): File | null {
+  if (!data) return null;
+  const file = [...data.files].find((f) => IMAGE.test(f.type));
+  if (file) return file;
+  return [...data.items].find((item) => item.kind === "file" && IMAGE.test(item.type))?.getAsFile() ?? null;
+}
+
 function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; onApply: (patch: MaterialEdit) => void; onTile?: (metres: number) => void }) {
   const t = useT();
   const [pending, setPending] = useState<"tile" | "stretch">("tile");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const custom = Boolean(edit?.fit && edit.mapUrl);
   const mode = edit?.fit ?? pending;
-  const choose = async (file: File | null) => {
-    if (!file) return;
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+  const choose = useCallback(async (file: File | null) => {
+    if (!file || busyRef.current) return;
+    if (!IMAGE.test(file.type)) {
       setError(t("Choose a PNG, JPG or WEBP image."));
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     const local = URL.createObjectURL(file);
     let url = local;
     try {
-      url = await uploadPublicFile("", file, "textures");
-      URL.revokeObjectURL(local);
-    } catch {
-      setError(t("Sign in to keep an uploaded texture after you leave this page."));
+      try {
+        url = await uploadPublicFile("", file, "textures");
+        URL.revokeObjectURL(local);
+      } catch {
+        setError(t("Sign in to keep an uploaded texture after you leave this page."));
+      }
+      onApply(imageEdit(url, mode, edit?.tile));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
-    onApply(imageEdit(url, mode, edit?.tile));
-    setBusy(false);
+  }, [edit?.tile, mode, onApply, t]);
+  // Ctrl/⌘+V anywhere on the page, except into a text field (the tile width stays a number).
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable=true]")) return;
+      const file = pastedFile(event.clipboardData);
+      if (!file) return;
+      event.preventDefault();
+      void choose(file);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [choose]);
+  const pasteFromClipboard = async () => {
+    setError(null);
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((kind) => IMAGE.test(kind));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        await choose(new File([blob], `pasted.${type.split("/")[1] ?? "png"}`, { type }));
+        return;
+      }
+      setError(t("No image on the clipboard. Copy an image first."));
+    } catch {
+      setError(t("Browser blocked clipboard access. Press Ctrl+V (⌘V on Mac) instead."));
+    }
   };
   const setMode = (fit: "tile" | "stretch") => {
     if (custom && edit?.mapUrl) onApply(imageEdit(edit.mapUrl, fit, edit.tile));
@@ -233,11 +277,16 @@ function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; o
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 p-2.5">
       <p className="text-[13px] font-semibold text-brand-navy">{t("Your image")}</p>
-      <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100 ${busy ? "pointer-events-none opacity-60" : ""}`}>
-        <ImageUp className="size-4" aria-hidden />
-        {busy ? t("Uploading…") : t("Upload texture")}
-        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
-      </label>
+      <div className="flex gap-2">
+        <label className={`flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100 ${busy ? "pointer-events-none opacity-60" : ""}`}>
+          <ImageUp className="size-4" aria-hidden />
+          {busy ? t("Uploading…") : t("Upload texture")}
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+        </label>
+        <button type="button" disabled={busy} onClick={() => void pasteFromClipboard()} title={t("Paste an image you copied (or press Ctrl/⌘+V)")} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-brand-navy hover:bg-slate-50 disabled:opacity-60">
+          <ClipboardPaste className="size-3.5" aria-hidden /> {t("Paste")}
+        </button>
+      </div>
       {custom && edit?.mapUrl && (
         // eslint-disable-next-line @next/next/no-img-element -- the picture the user just chose
         <img src={edit.mapUrl} alt="" className="h-16 w-full rounded-lg bg-slate-100 object-contain" />

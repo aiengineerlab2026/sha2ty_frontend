@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { on } from "@/lib/events";
-import { decideCleaning, fetchGenerationQuota, generateFromPhoto, GENERATION_MODES, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
+import { decideCleaning, fetchGenerationQuota, generateFromPhoto, GENERATION_MODES, measurePhoto, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
 import { AWAITING_APPROVAL, phaseStates, type TaskCleaningCheck } from "@/lib/vendor/meshyPhases";
 import { GenerationDiagnostics } from "./GenerationDiagnostics";
 import { ComponentReview } from "./ComponentReview";
@@ -275,6 +275,12 @@ function ModelFormBody() {
         if (!photo) throw new Error(t(withStates ? "Add the photo of the wardrobe closed." : "Choose a photo to generate from."));
         if (withStates && !openPhoto) throw new Error(t("Add the photo of the wardrobe open, or answer No."));
         if (quota && quota[provider] <= 0) throw new Error(t("No 3D generations left on this account."));
+        // The 3D generator does not read the photo. Ask for the size estimate alongside the conversion, and only
+        // when a dimension was left empty (a size already typed is kept).
+        const sizeMissing = mode === "meshy" && [width, height, depth].some((value) => !numberOrNull(value));
+        const fromPhoto = sizeMissing
+          ? measurePhoto(photo, { category, title, kind: category === "furniture" ? kind.trim() : undefined, lang: locale === "ar" ? "ar" : "en" }).catch(() => null)
+          : Promise.resolve(null);
         ({ glbUrl, reading: estimated, components, sourceGlbUrl, states, taskId } = await generateFromPhoto(
           photo,
           provider,
@@ -290,10 +296,38 @@ function ModelFormBody() {
             size: { width: numberOrNull(width), height: numberOrNull(height), depth: numberOrNull(depth) } },
           withStates ? openPhoto ?? undefined : undefined,
         ));
+        const measured = await fromPhoto;
+        if (measured) {
+          estimated = estimated
+            ? { ...estimated, width_m: estimated.width_m ?? measured.width_m, height_m: estimated.height_m ?? measured.height_m, depth_m: estimated.depth_m ?? measured.depth_m, name: estimated.name || measured.name, description: estimated.description || measured.description }
+            : measured;
+        }
         if (withStates) {
           if (!states?.open) throw new Error(t("The open state could not be made. Check both photos and try again."));
           setProgressLabel(t("Uploading photo…"));
           states = { open: { ...states.open, source_image_url: await uploadPublicFile(ownerId, openPhoto!, `${id}/photo-open`) } };
+        }
+      }
+
+      // What the user typed wins. An empty size is the photo's estimate, and for the 3D generator (which does not
+      // read the photo) the size of the file it made.
+      let widthM = numberOrNull(width) ?? estimated?.width_m ?? null;
+      let heightM = numberOrNull(height) ?? estimated?.height_m ?? null;
+      let depthM = numberOrNull(depth) ?? estimated?.depth_m ?? null;
+      if (mode === "meshy" && glbUrl && (widthM == null || heightM == null || depthM == null)) {
+        setProgressLabel(t("Reading the model's size…"));
+        try {
+          const file = await fetch(glbUrl);
+          if (file.ok) {
+            const size = await glbSize(new File([await file.blob()], "model.glb", { type: "model/gltf-binary" }));
+            if (size) {
+              if (widthM == null) widthM = size.width;
+              if (heightM == null) heightM = size.height;
+              if (depthM == null) depthM = size.depth;
+            }
+          }
+        } catch {
+          // The review still opens; the size can be typed there.
         }
       }
 
@@ -315,16 +349,16 @@ function ModelFormBody() {
       // Kept as a draft (not in the catalogue) until the vendor confirms the details below: the 3D file and
       // photo are saved now, so leaving the page loses nothing.
       // `states` only when there are two: single-state models never need supabase/model_states.sql.
-      const draft = await supabase().from(table).update({ status: "draft", glb_url: glbUrl, source_image_url: sourceImageUrl, components, source_glb_url: sourceGlbUrl, error: null, ...(states ? { states } : {}) }).eq("id", id);
+      const draft = await supabase().from(table).update({ status: "draft", glb_url: glbUrl, source_image_url: sourceImageUrl, components, source_glb_url: sourceGlbUrl, error: null, width_m: widthM, height_m: heightM, depth_m: depthM, ...(states ? { states } : {}) }).eq("id", id);
       if (draft.error) throw new Error(draft.error.message);
       // Fields left empty: what the vision model read from the photo. The vendor checks and corrects them.
       const listing = listingFrom(estimated);
       if (listing.title) setTitle(listing.title);
       if (listing.description) setDescription(listing.description);
       const m = (v: number | null | undefined) => (v == null ? "" : String(Math.round(v * 100) / 100));
-      if (!numberOrNull(width)) setWidth(m(estimated?.width_m));
-      if (!numberOrNull(height)) setHeight(m(estimated?.height_m));
-      if (!numberOrNull(depth)) setDepth(m(estimated?.depth_m));
+      if (!numberOrNull(width)) setWidth(m(widthM));
+      if (!numberOrNull(height)) setHeight(m(heightM));
+      if (!numberOrNull(depth)) setDepth(m(depthM));
       setShown("closed");
       setReview({ id, glbUrl: glbUrl!, sourceGlbUrl, components, states, taskId, sourceImageUrl });
     } catch (caught) {

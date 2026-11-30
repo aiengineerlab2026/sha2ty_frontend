@@ -3,6 +3,21 @@ import { BufferAttribute, BufferGeometry, Vector3, type InterleavedBufferAttribu
 /** How a tiled pattern is laid on a part: its own UVs, or box-projected UVs baked into the geometry. */
 export type Mapping = "uv" | "box";
 
+/** A catalogue fit past this is not a resize of the piece: a 1.9 m table stored as 190 m is drawn about 90 times
+ * life size. A 30 cm tile is then smaller than a pixel, and the face reads as one flat colour. */
+export const PATTERN_FIT_LIMIT = 8;
+
+/** Scale for a tile in metres. `world` is the mesh's world scale, which includes the catalogue fit (`fit`, the
+ * object named "fit"). When that fit is many times the file, the file is already in metres and the fit only blows
+ * the drawing up, so the fit is divided out and a 30 cm tile stays 30 cm of the piece. A normal resize (a 1 m
+ * piece shown at 2 m) stays in the scale, as does the customer's size on top of a sane catalogue size. */
+export function patternScale(world: Vector3, fit: Vector3 | null): Vector3 {
+  if (!fit) return world;
+  const k = Math.max(Math.abs(fit.x), Math.abs(fit.y), Math.abs(fit.z));
+  if (!(k > PATTERN_FIT_LIMIT)) return world;
+  return world.divide(fit);
+}
+
 type Attr = BufferAttribute | InterleavedBufferAttribute;
 type Range = { start: number; count: number };
 

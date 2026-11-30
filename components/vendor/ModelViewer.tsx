@@ -19,7 +19,7 @@ import { formatPrice } from "@/lib/plan/pricing";
 import { guideWithOptions } from "@/lib/designs/api";
 import { REGISTRY } from "@/lib/vendor/parts3d";
 import { paintOf, quote, withBoard, withPaint } from "@/lib/designs/materials";
-import { boxProject, fabricNormals, inspectUv, seamlessFabric, splitSheetEdge, type Mapping } from "@/lib/vendor/tiling";
+import { boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, type Mapping } from "@/lib/vendor/tiling";
 import { PartControls, PartList, partLabel } from "./PartEditor";
 import { MaterialPicker } from "./MaterialPicker";
 import { PartVariants } from "./PartVariants";
@@ -363,11 +363,20 @@ function edgeUv(type: string, lengthAxis: 0 | 1 | 2) {
   };
 }
 
+/** The catalogue fit wrapped around the model (`normalizeModel`), when this mesh is under it. */
+function catalogueFit(mesh: Object3D): Vector3 | null {
+  for (let node: Object3D | null = mesh.parent; node; node = node.parent) {
+    if (node.name === "fit") return node.scale;
+  }
+  return null;
+}
+
 export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Mapping {
   const mesh = slot.mesh;
   dropCore(mesh); // a new pattern lays the whole part out again, including a sheet's edge
   const mat = standard(slotMaterial(slot));
-  const scale = mesh.getWorldScale(new Vector3());
+  // Metres of the piece, not of a catalogue size that blew a 2 m table up to 190 m (patternScale).
+  const scale = patternScale(mesh.getWorldScale(new Vector3()), catalogueFit(mesh));
   const range = groupRange(slot);
   const original = originalGeometry.get(mesh) ?? mesh.geometry;
   // Decided from the part's geometry every time (cached), not from the stored edit: a layout saved under an older,
@@ -393,8 +402,10 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   }
   // Wood is always projected from the part's own shape, its grain along the part's longest side (a leg's height, a
   // rail's length): a model's UVs (an atlas, or laid out for something else) say nothing about where grain runs.
+  // A customer's own picture is the same: the file's UVs already place one image across the face, so Repeat would
+  // show that picture once. It is projected, and the tile size is the repeat.
   const wood = edit.material?.kind === "wood";
-  const mapping: Mapping = wood ? "box" : found.mapping;
+  const mapping: Mapping = wood || edit.fit === "tile" ? "box" : found.mapping;
   const image = texture.image as { width?: number; height?: number } | undefined;
   const tileU = edit.tile ?? DEFAULT_TILE;
   const tileV = tileU * ((image?.height ?? 1) / (image?.width ?? 1) || 1);
@@ -1123,6 +1134,8 @@ function LoadedModel({
   const h = dimensions?.height;
   const d = dimensions?.depth;
   const slotsRef = useRef<Slot[]>([]);
+  // Rebuilding the meshes (a new part list object) must not paint the saved finish back over an unsaved texture.
+  const preparedFor = useRef<{ object: Object3D; saved: typeof saved } | null>(null);
   const { object, report } = useMemo(() => {
     const target = w && h ? { width: w, height: h, ...(d ? { depth: d } : {}) } : null;
     if (!frameUrl) return normalizeModel(scene, target, url);
@@ -1130,22 +1143,54 @@ function LoadedModel({
     return { object: alignLike(scene, reference.object), report: reference.report };
   }, [scene, frame, frameUrl, w, h, d, url]);
   useEffect(() => onReport(report), [onReport, report]);
-  // Viewing: the parts are needed only to find and play movable ones (a model of several parts).
+  // Viewing: the parts are needed only to find and play movable ones (a model of several parts), or to lay a
+  // saved picture back on a file that was exported without it.
   const animated = (server?.components?.length ?? 0) > 1 || enabledAnimations(server?.animation).length > 0;
+  const showEdits = Boolean(replay && saved && Object.keys(saved).length);
   useEffect(() => {
-    if (!edit && !animated) return;
+    if (!edit && !animated && !showEdits) return;
+    if (preparedFor.current?.object === object && preparedFor.current.saved === saved) {
+      // Same file and the same saved finishes: a new part-list object only refreshes names and variants.
+      if ((edit || animated) && server?.components?.length && slotsRef.current.length) {
+        const byId = new Map(server.components.map((c) => [c.id, c]));
+        let changed = false;
+        const next = slotsRef.current.map((slot) => {
+          const info = byId.get(slot.id);
+          if (!info || (info.name === slot.name && info.variants === slot.variants)) return slot;
+          changed = true;
+          return { ...slot, name: info.name || slot.name, ...(info.nameAr ? { nameAr: info.nameAr } : {}), ...(info.variants ? { variants: info.variants } : {}) };
+        });
+        if (changed) {
+          slotsRef.current = next;
+          onSlots(next, object, false);
+        }
+      }
+      // A picture that never landed (the colour was painted, then a rebuild replaced the material) is laid again.
+      if (replay && saved) {
+        for (const slot of slotsRef.current) {
+          const editOf = saved[slot.id];
+          const mat = standard(slotMaterial(slot));
+          if (!editOf?.mapUrl || mat?.map) continue;
+          void track(loadMap(editOf.mapUrl, editOf).then((texture) => layPattern(slot, texture, editOf)));
+        }
+      }
+      return;
+    }
+    preparedFor.current = { object, saved };
     const { slots: next, cleaned } = prepare(object, server);
     slotsRef.current = next;
-    if (edit && replay && saved) {
+    if (replay && saved) {
       for (const slot of next) {
         const editOf = saved[slot.id];
         if (!editOf) continue;
-        paint(slotMaterial(slot), editOf);
+        // A picture and its colour land together. Painting first turned the part white until the image arrived,
+        // which is what a missing texture looks like.
         if (editOf.mapUrl) void track(loadMap(editOf.mapUrl, editOf).then((texture) => layPattern(slot, texture, editOf)));
+        else paint(slotMaterial(slot), editOf);
       }
     }
-    onSlots(next, object, cleaned);
-  }, [edit, animated, object, onSlots, replay, saved, server, track]);
+    if (edit || animated) onSlots(next, object, cleaned);
+  }, [edit, animated, showEdits, object, onSlots, replay, saved, server, track]);
   const lit = useRef<Mesh[]>([]);
   const moves = enabledAnimations(movable).length > 0;
   return (
@@ -1905,12 +1950,21 @@ export function ModelViewer({
   // the export in the same turn.
   const settle = () => (loading.current.size ? Promise.all([...loading.current]).then(() => undefined) : Promise.resolve());
   // The edited model as a GLB (every part still in the design, hidden ones included, in the file's own units).
-  const writeGlb = () => new Promise<Blob>((resolve, reject) => {
+  // Pictures are laid on again here: a rebuild can put the previous finish back on the mesh while the edit still
+  // names the picture, and the file would otherwise be saved without it.
+  const writeGlb = () => {
+    const gone = removedRef.current;
+    const bake = Promise.all(slots.map(async (item) => {
+      if (gone.has(item.id)) return;
+      const editOf = editsRef.current[item.id];
+      if (!editOf?.mapUrl) return;
+      layPattern(item, await loadMap(editOf.mapUrl, editOf), editOf);
+    }));
+    return bake.then(() => new Promise<Blob>((resolve, reject) => {
     if (!root.current) {
       reject(new Error("The model is not ready to export."));
       return;
     }
-    const gone = removedRef.current;
     const restoreView = showAll(slots, gone);
     // Saved shut, with the movable parts as glTF animation clips from shut; the next frame poses them again. A door the
     // file showed open is saved shut on its hinge (checkMovers finds every door shut in the new file).
@@ -1958,7 +2012,8 @@ export function ModelViewer({
       },
       { binary: true, onlyVisible: true, maxTextureSize: 2048, animations: clips },
     );
-  });
+    }));
+  };
   const exportGlb = () => settle().then(writeGlb);
 
   useEffect(() => {

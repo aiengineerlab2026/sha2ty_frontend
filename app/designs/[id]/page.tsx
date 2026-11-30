@@ -5,7 +5,7 @@ type Params = Promise<{ id: string }>;
 type Search = Promise<{ model?: string }>;
 
 // cacheComponents: `params` is runtime data, so it is read inside the Suspense boundary.
-// /designs/new?model=<catalogue id>: customising a listing that is not saved yet (the first Save names it).
+// /designs/new?model=<catalogue id>: choosing a listing saves a draft, then the editor opens on it.
 export default function DesignPage({ params, searchParams }: { params: Params; searchParams: Search }) {
   return (
     <Suspense fallback={null}>

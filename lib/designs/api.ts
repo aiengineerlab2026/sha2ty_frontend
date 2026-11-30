@@ -29,18 +29,19 @@ export const getDesign = (id: string) => call<Design>(`/${id}`);
 export const listVersions = (id: string) => call<{ versions: DesignVersion[] }>(`/${id}/versions`).then((r) => r.versions);
 export const getVersion = (id: string, number: number) => call<DesignVersion & { data: DesignData }>(`/${id}/versions/${number}`);
 
-/** A design from a catalogue model. With `first`, the design's v1 is the customer's first save (edits, files);
- * `clientToken` makes a repeated first save return the same design. */
+/** A design from a catalogue model. With `item`, v1 is that first save (edits and files). `draft` saves it under a
+ * temporary name. `clientToken` makes a repeated call (a double open, a lost connection) return the same design. */
 export const designFromModel = (
   modelId: string,
   title = "",
-  first?: { item: ItemEdits; glb_url?: string | null; thumbnail_url?: string | null; note?: string; clientToken: string; draft?: boolean },
+  first?: { item?: ItemEdits; glb_url?: string | null; thumbnail_url?: string | null; note?: string; clientToken?: string; draft?: boolean },
 ) =>
   post<Design>("/from-model", {
     model_id: modelId,
     title,
     ...(first?.draft ? { draft: true } : {}),
-    ...(first ? { item: first.item, glb_url: first.glb_url ?? null, thumbnail_url: first.thumbnail_url ?? null, note: first.note ?? "", client_token: first.clientToken } : {}),
+    ...(first?.clientToken ? { client_token: first.clientToken } : {}),
+    ...(first?.item ? { item: first.item, glb_url: first.glb_url ?? null, thumbnail_url: first.thumbnail_url ?? null, note: first.note ?? "" } : {}),
   });
 
 /** A design from one of the user's own models (user_models): customised and requested like a catalogue one. */
