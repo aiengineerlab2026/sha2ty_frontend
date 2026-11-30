@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capturePlan, complexity, connectedPieces, cutRows, kindOf, missingComponents, schedule, stateDims, type Box, type PartInput, type V3 } from "../workOrder";
+import { capturePlan, complexity, connectedPieces, cutRows, endDiameters, kindOf, missingComponents, schedule, stateDims, upholsteryDimsOf, type Box, type PartInput, type V3 } from "../workOrder";
 
 const box = (min: V3, max: V3): Box => ({ min, max });
 const sz = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -49,6 +49,38 @@ test("a fused legs mesh is split into its legs: length × cross-section, never a
   assert.equal(support.quantity, 1);
   assert.equal(support.dims.length, 12);
   assert.ok(rows.every((r) => !(r.kind === "board" && (r.dims.thickness ?? 0) > 60)), "no board thicker than 6 cm");
+});
+
+test("a fused mesh returns each piece's own triangles, and a foot that touches its shaft stays one piece", () => {
+  const pieces = connectedPieces(fused.pos, fused.idx)!;
+  assert.equal(pieces.length, 4);
+  for (const p of pieces) {
+    const xs = (p.faces ?? []).map((i) => fused.pos[i * 3]);
+    const ys = (p.faces ?? []).map((i) => fused.pos[i * 3 + 1]);
+    assert.ok((p.faces ?? []).length >= 36);
+    assert.ok(Math.max(...xs) - Math.min(...xs) < 0.05, "one leg, not the span of all four");
+    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.4);
+    assert.equal(p.ends, null);
+  }
+  const joined = soup([box([0, 0, 0], [0.04, 0.2, 0.04]), box([0, 0.201, 0], [0.04, 0.44, 0.04])]);
+  assert.equal(connectedPieces(joined.pos, joined.idx), null);
+  const unnamed = part("mesh", "Frame", box([-0.235, 0, -0.239], [0.236, 0.444, 0.239]), { pieces: connectedPieces(fused.pos, fused.idx) });
+  const [row] = schedule([unnamed]);
+  assert.equal(row.kind, "leg");
+  assert.equal(row.quantity, 4);
+  assert.equal(row.dims.length, 44.4);
+});
+
+test("a round leg reports the diameter at each end, a square end does not", () => {
+  const ring = (y: number, r: number, n = 24): V3[] => Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    return [Math.cos(a) * r, y, Math.sin(a) * r] as V3;
+  });
+  const ends = endDiameters([...ring(0, 0.02), ...ring(0.4, 0.03)], [0, 1, 0], [0, 0.2, 0], 0.4, [1, 0, 0], [0, 0, 1]);
+  assert.ok(ends);
+  assert.ok(Math.abs(ends.lower - 0.04) < 0.004 && Math.abs(ends.upper - 0.06) < 0.004);
+  const square = connectedPieces(fused.pos, fused.idx)!;
+  assert.ok(square.every((p) => p.ends == null));
 });
 
 test("a fused group that cannot be told apart is an assembly envelope to verify, never cutting sizes", () => {
@@ -173,6 +205,25 @@ test("the interior depth is the cabinet's: opening clearance is its own labelled
   assert.deepEqual(specs.filter((x) => x.key === "hinge_side").map((x) => x.value), ["left", "right"]);
   assert.ok(specs.some((x) => x.key === "hinge_count" && x.value === null), "what the model cannot tell is to be specified, not invented");
   assert.equal(specs.filter((x) => x.key === "compartment").length, 2);
+});
+
+test("a permanent upholstered part is drawn with its own sides, and soft bedding is not", () => {
+  const seat = part("seat", "Seat", box([0, 0.4, 0], [0.52, 0.513, 0.56]), { material: "fabric" });
+  const back = part("back", "Backrest", box([0, 0.55, -0.04], [0.5, 0.835, 0.028]), { material: "fabric" });
+  const support = part("rail", "Seat rail", box([0, 0.38, 0], [0.48, 0.42, 0.04]), { material: "wood" });
+  const rows = schedule([seat, back, support]);
+  assert.deepEqual(cutRows(rows).map((r) => r.kind), ["assembly", "upholstery", "upholstery"]);
+  const cushion = rows.find((r) => r.name === "Seat")!;
+  assert.deepEqual(cushion.dims, { width: 52, depth: 56, thickness: 11.3 });
+  assert.equal(cushion.envelope, false);
+  const rest = rows.find((r) => r.name === "Backrest")!;
+  assert.equal(rest.dims.thickness, 6.8);
+  assert.equal(rest.dims.width, 50);
+  assert.equal(rest.dims.height, 28.5);
+  assert.deepEqual(upholsteryDimsOf([0.8, 0.7, 0.9]), { width: 80, height: 70, depth: 90 });
+  const mattress = part("m", "Mattress", box([0, 0, 0], [1, 0.2, 2]), { soft: true, material: "fabric" });
+  assert.equal(schedule([mattress]).length, 0);
+  assert.equal(cutRows(schedule(chair())).filter((r) => r.kind === "leg").length, 2);
 });
 
 test("a grouped row keeps every part's own name", () => {

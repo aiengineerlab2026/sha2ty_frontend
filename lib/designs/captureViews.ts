@@ -1,14 +1,14 @@
-import { Box3, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Material, type Object3D } from "three";
+import { Box3, BufferAttribute, BufferGeometry, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Material, type Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { replayEdits, type Slot } from "@/components/vendor/ModelViewer";
 import { fitScale, normalizeModel, reconcileCatalogSize } from "@/lib/plan/modelNormalization";
 import { applyAnimations, attachmentsFrom, enabledAnimations, refine } from "@/lib/vendor/animation";
 import type { ItemDesign } from "@/lib/designs/schema";
-import { checkMeasurements, componentFrameOf, orientedSize, partSize, type Check, type ComponentFrame, type RestBox } from "@/lib/designs/measure";
+import { checkMeasurements, componentFrame, componentFrameOf, orientedSize, partSize, type Check, type ComponentFrame, type RestBox } from "@/lib/designs/measure";
 import { isFitting, isSoft } from "@/lib/designs/partNames";
 import { partsTable, type ViewPart } from "@/lib/designs/viewParts";
-import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
+import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, endDiameters, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type Piece, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
 import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec } from "@/lib/vendor/parts3d";
 
 /** The carpenter work order's drawings of a saved customised model (backend services/work_order.py): each state the
@@ -22,10 +22,10 @@ import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec }
 export type DrawnDim = Omit<Dim3, "edges"> & { a: [number, number]; b: [number, number]; n: [number, number]; visible: boolean };
 /** `blocks`: where hardware shows on the picture (px boxes): no label may cover a handle or a lock. */
 export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][] };
-export type ComponentRole = "context" | "isolated" | "section";
+export type ComponentRole = "context" | "detail" | "isolated" | "section";
 export type ComponentMeasure = { label: Dim3["label"]; value: number; unit: "cm" | "mm"; approximate?: boolean };
 /** One picture of a component: where it sits, the piece alone, or a section of that same piece. */
-export type ComponentView = { role: ComponentRole; image: Blob; width: number; height: number; dims: DrawnDim[]; summary: ComponentMeasure[] };
+export type ComponentView = { role: ComponentRole; image: Blob; width: number; height: number; dims: DrawnDim[]; summary: ComponentMeasure[]; mark?: [number, number] };
 /** One manufacturing component. Its pictures share this id: the furniture around it, then the piece itself. */
 export type CapturedComponent = {
   ref: string;
@@ -164,15 +164,23 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   for (const s of live) meshesOf.set(s.id, [...(meshesOf.get(s.id) ?? []), s.mesh]);
   const addedType = new Map(added.map((a) => [a.id, a.type]));
   const toBox = (b: Box3): Box => ({ min: b.min.toArray() as V3, max: b.max.toArray() as V3 });
+  const separated = new Map<string, PreparedPiece[]>();
   const inputs: PartInput[] = [...meshesOf].map(([id, ms]) => {
     const box = ms.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
     const { size, quantity } = partSize(ms);
-    const frame = ms.length ? componentFrameOf(ms) : null;
+    const groupFrame = ms.length ? componentFrameOf(ms) : null;
+    const split = separatePieces(ms);
     const row = parts.find((p) => p.id === id);
     const name = names.get(id) ?? id;
+    if (split) separated.set(id, split);
+    const one = split?.[0];
+    const cloth = item.material_edits?.[id]?.material?.kind === "fabric" || item.material_edits?.[id]?.material?.kind === "leather";
+    const measured = cloth && groupFrame && !split ? frameWorldSize(groupFrame) : size.toArray() as V3;
     return {
-      id, name, nameAr: row?.name_ar ?? name, box: toBox(box), size: size.toArray() as V3, shape: frame ? [...frame.extent] as V3 : undefined, quantity,
-      pieces: ms.length === 1 ? piecesOf(ms[0]) : null,
+      id, name, nameAr: row?.name_ar ?? name, box: toBox(box), size: measured,
+      shape: one ? [one.piece.length, one.piece.cross[0], one.piece.cross[1]] as V3 : groupFrame ? [...groupFrame.extent] as V3 : undefined,
+      quantity,
+      pieces: split ? split.map((s) => s.piece) : null,
       moving: moving.get(id) ?? null, added: addedType.has(id), addedType: addedType.get(id), decorative: decorative.has(id),
       soft: isSoft(name) || isSoft(row?.name_ar ?? ""), fitting: isFitting(name) || isFitting(row?.name_ar ?? ""),
       material: item.material_edits?.[id]?.material?.kind ?? null,
@@ -304,7 +312,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     const restBoxes = new Map<string, RestBox>(inputs.map((p) => [p.id, { min: p.box.min.map((v) => v * 100) as RestBox["min"], max: p.box.max.map((v) => v * 100) as RestBox["max"] }]));
     const checks = checkMeasurements({ parts, model: overall, requested, scaleKnown, boxes: restBoxes });
     const specs = constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments);
-    const components = await componentShots(renderer, scene, all, rows, meshesOf, frontSet);
+    const components = await componentShots(renderer, scene, all, rows, meshesOf, frontSet, separated);
     return { version: WORK_ORDER_VERSION, complexity: kind, views, components, appearance, schedule: rows, specs, overall, scaleKnown, parts, checks, opened: movers.length };
   } finally {
     environment.dispose();
@@ -314,18 +322,92 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   }
 }
 
-/** A mesh's connected pieces in world metres (a fused set of legs), or null. */
-function piecesOf(mesh: Mesh): PartInput["pieces"] {
-  const pos = mesh.geometry.getAttribute("position");
-  if (!pos || pos.count > 200_000) return null;
-  mesh.updateWorldMatrix(true, false);
-  const world = new Float32Array(pos.count * 3);
-  const v = new Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-    world.set([v.x, v.y, v.z], 3 * i);
+type PreparedPiece = { piece: Piece; mesh: Mesh; frame: ComponentFrame };
+
+/** Every disconnected physical piece in this part, each as its own mesh measured on its own axes. Touching shells
+ * stay one piece. One piece, or a mesh too large to split, is null (the part is measured whole). */
+function separatePieces(meshes: Mesh[]): PreparedPiece[] | null {
+  let count = 0;
+  for (const m of meshes) {
+    const pos = m.geometry.getAttribute("position");
+    if (!pos) return null;
+    count += pos.count;
   }
-  return connectedPieces(world, mesh.geometry.index ? mesh.geometry.index.array : null);
+  if (!count || count > 200_000) return null;
+  const positions = new Float32Array(count * 3);
+  const indices: number[] = [];
+  let base = 0;
+  const v = new Vector3();
+  for (const m of meshes) {
+    const pos = m.geometry.getAttribute("position");
+    if (!pos) return null;
+    m.updateWorldMatrix(true, false);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      positions.set([v.x, v.y, v.z], (base + i) * 3);
+    }
+    const idx = m.geometry.index;
+    if (idx) for (let i = 0; i < idx.count; i++) indices.push(base + idx.getX(i));
+    else for (let i = 0; i < pos.count; i++) indices.push(base + i);
+    base += pos.count;
+  }
+  const found = connectedPieces(positions, new Uint32Array(indices));
+  if (!found) return null;
+  const longest = Math.max(...found.map((p) => p.length));
+  const kept = found.filter((p) => p.length >= Math.max(0.012, longest * 0.2) && (p.faces?.length ?? 0) >= 9);
+  if (kept.length < 2) return null;
+  return kept.map((piece) => {
+    const mesh = meshFromFaces(positions, piece.faces ?? []);
+    const frame = componentFrame(mesh);
+    const pts = uniquePoints(positions, piece.faces ?? []);
+    piece.length = frame.extent[0];
+    piece.cross = [frame.extent[1], frame.extent[2]];
+    piece.center = frame.center.toArray() as V3;
+    piece.axis = frame.axes[0].toArray() as V3;
+    piece.ends = endDiameters(pts, piece.axis, piece.center, piece.length, frame.axes[1].toArray() as V3, frame.axes[2].toArray() as V3);
+    return { piece, mesh, frame };
+  });
+}
+
+function uniquePoints(positions: Float32Array, faces: number[]): V3[] {
+  const seen = new Set<number>();
+  const out: V3[] = [];
+  for (const i of faces) {
+    if (seen.has(i)) continue;
+    seen.add(i);
+    out.push([positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]);
+  }
+  return out;
+}
+
+/** One physical piece, in world space, ready to draw on its own. */
+function meshFromFaces(positions: Float32Array, faces: number[]): Mesh {
+  const pos = new Float32Array(faces.length * 3);
+  for (let i = 0; i < faces.length; i++) {
+    const at = faces[i] * 3;
+    pos[i * 3] = positions[at];
+    pos[i * 3 + 1] = positions[at + 1];
+    pos[i * 3 + 2] = positions[at + 2];
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  const mesh = new Mesh(geo);
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrixWorld(true);
+  return mesh;
+}
+
+/** The schedule row's own piece: the same geometry its length was measured from. */
+function pieceForRow(group: PreparedPiece[] | undefined, row: ScheduleRow): PreparedPiece | null {
+  if (!group?.length) return null;
+  const length = row.dims.length;
+  if (length == null) return null;
+  const cm = (m: number) => Math.round(m * 1000) / 10;
+  const second = row.dims.cross_a ?? row.dims.width;
+  const hits = group.filter((g) => Math.abs(cm(g.piece.length) - length) <= 0.2 && (second == null || Math.abs(cm(g.piece.cross[0]) - second) <= 0.4));
+  return (hits[0] ?? group.find((g) => Math.abs(cm(g.piece.length) - length) <= 0.2)) ?? null;
 }
 
 /** A world box's outline on the picture (px): min / max of its projected corners. */
@@ -353,6 +435,7 @@ function orthographic(box: Box3, dir: V3, aspect: number, fill: number): Orthogr
   const half = Math.max(hx / aspect, hy) / fill;
   [camera.left, camera.right, camera.top, camera.bottom] = [-half * aspect, half * aspect, half, -half];
   camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
   return camera;
 }
 
@@ -404,83 +487,150 @@ function outline(scene: Scene, all: Mesh[], hidden: Set<Mesh>): () => void {
 }
 
 const COMP_LONG = 1100;
-const CONTEXT_LONG = 760;
+const CONTEXT_LONG = 1100;
+/** The report overview's three-quarter view: front-right, above, furniture upright. */
+const OVERVIEW_DIR = new Vector3(0.82, 0.78, 1.2);
 
 /** One card per cut piece. The small picture is the whole piece of furniture, this component orange, so its place
  * is obvious. The large picture is that component alone, measured on its own axes. A section, when one picture
  * cannot show a real rectangular end, stays on the same card. */
-async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[], rows: ScheduleRow[], meshesOf: Map<string, Mesh[]>, frontSet: Set<string>): Promise<CapturedComponent[]> {
-  const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.42, metalness: 0.04, side: DoubleSide });
-  const ghost = new MeshStandardMaterial({ color: "#6E6860", transparent: true, opacity: 0.32, roughness: 0.85, depthWrite: false, side: DoubleSide });
+async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[], rows: ScheduleRow[], meshesOf: Map<string, Mesh[]>, frontSet: Set<string>, separated: Map<string, PreparedPiece[]>): Promise<CapturedComponent[]> {
+  const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.38, metalness: 0.04, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const ghost = new MeshStandardMaterial({ color: "#8E8880", roughness: 0.72, metalness: 0.02, side: DoubleSide });
+  const veil = new MeshStandardMaterial({ color: "#C4BEB6", transparent: true, opacity: 0.2, roughness: 0.85, depthWrite: false, side: DoubleSide });
   const out: CapturedComponent[] = [];
   const whole = unionBox(all);
   try {
     for (const row of cutRows(rows)) {
       const ids = row.ids.filter((id) => (meshesOf.get(id) ?? []).length);
       const copies = ids.flatMap((id) => meshesOf.get(id) ?? []);
-      const piece = meshesOf.get(ids[0]) ?? [];
+      const one = pieceForRow(separated.get(ids[0]), row);
+      const piece = one ? [one.mesh] : (meshesOf.get(ids[0]) ?? []);
       if (!copies.length || !piece.length || whole.isEmpty()) continue;
       const own = new Set(piece);
       const shown = new Set(copies);
-      const frame = componentFrameOf(piece);
+      const frame = one ? one.frame : componentFrameOf(piece);
       const narrow = frame.extent[0] >= 2.8 * Math.max(frame.extent[1], 1e-4) && frame.extent[1] <= 0.16;
-      const dims3 = pieceDims(ids[0], row.ref, frame, narrow, row.envelope);
-      const alone = new Set(all.filter((m) => !own.has(m)));
+      const dims3 = row.kind === "upholstery" ? upholsteryPieceDims(ids[0], row.ref, frame) : pieceDims(ids[0], row.ref, frame, narrow, row.envelope, one?.piece.ends ?? null);
+      if (one) {
+        one.mesh.visible = false;
+        scene.add(one.mesh);
+      }
+      const shotAll = one ? [...all, one.mesh] : all;
+      const alone = new Set(shotAll.filter((m) => !own.has(m)));
       const doors = new Set<Mesh>();
       for (const id of frontSet) for (const m of meshesOf.get(id) ?? []) if (!shown.has(m)) doors.add(m);
-      const context = placeInFurniture(whole, frame, copies, all, doors);
-      const made = bestPieceView(frame, piece, all, alone, narrow);
-      if (!made) continue;
+      const context = placeInFurniture(whole, copies, all, doors);
+      const made = bestPieceView(frame, piece, shotAll, alone, narrow);
+      if (!made || !context) {
+        if (one) scene.remove(one.mesh);
+        continue;
+      }
       const endOn = [1, 2].some((axis) => frame.extent[axis] > 0.012 && axisScreen(frame, axis, made.camera) < 0.08);
       // A section only when it is a real rectangle. A sculpted end stays an envelope in the summary.
       const section = endOn && leans(frame) && !frame.approximate[1] ? sectionView(frame, narrow) : null;
-      const room: CapturedComponent["room"] = section || frame.extent[0] >= 1.15 ? "full" : "half";
+      const share = projectedArea(unionBox(copies), context.camera) / Math.max(projectedArea(whole, context.camera), 1e-6);
+      const detail = share < 0.1 || frame.extent[0] < 0.22 || context.hidden.size > 0 ? installationDetail(whole, piece, context.dir) : null;
+      // A wide assembly, a zoom, or a section needs the page. A compact piece can share one.
+      const room: CapturedComponent["room"] = section || detail || context.aspect >= 1.15 || frame.extent[0] >= 1 ? "full" : "half";
       const views: ComponentView[] = [];
-      const take = async (role: ComponentRole, camera: OrthographicCamera, aspect: number, hidden: Set<Mesh>, highlight: Set<Mesh>, opacity: number, measure: boolean, long: number) => {
-        ghost.opacity = opacity;
-        const restore = showPiece(scene, all, highlight, hidden, orange, ghost);
+      const take = async (role: ComponentRole, camera: OrthographicCamera, aspect: number, hidden: Set<Mesh>, highlight: Set<Mesh>, measure: boolean, long: number, members: Mesh[], veiled: Set<Mesh> = new Set(), seen: boolean = false) => {
+        const restore = showPiece(scene, members, highlight, hidden, orange, ghost, veil, veiled);
         try {
           const [w, h] = aspect >= 1 ? [long, Math.round(long / aspect)] : [Math.round(long * aspect), long];
           const image = await shot(renderer, scene, camera, w, h);
-          const projected = measure ? dims3.map((d) => project(d, camera, w, h, all, hidden, own, "piece")) : [];
+          const projected = measure ? dims3.map((d) => project(d, camera, w, h, members, hidden, own, "piece")) : [];
           const dims = projected.filter((d): d is DrawnDim => d !== null && d.visible);
           const summary = measure ? dims3.filter((d) => !dims.some((x) => x.id === d.id)).map((d) => ({ label: d.label, value: d.value, unit: d.unit, approximate: d.approximate })) : [];
-          views.push({ role, image, width: w, height: h, dims, summary });
+          const onPiece = (separated.get(ids[0]) ?? []).map((p) => p.frame.center);
+          const mark = measure ? undefined : seen ? visiblePixel(highlight, camera, w, h, members, hidden, onPiece) : screenPoint(piece, camera, w, h);
+          views.push({ role, image, width: w, height: h, dims, summary, ...(mark ? { mark } : {}) });
         } finally {
           restore();
         }
       };
-      if (context) await take("context", context.camera, context.aspect, context.hidden, shown, 0.32, false, CONTEXT_LONG);
-      await take("isolated", made.camera, made.aspect, alone, own, 0.15, true, COMP_LONG);
-      if (section) await take("section", section.camera, section.aspect, alone, own, 0.15, true, COMP_LONG);
+      await take("context", context.camera, context.aspect, context.hidden, shown, false, CONTEXT_LONG, all, new Set(), true);
+      if (detail) {
+        const covered = visibleShare(copies, detail.camera, all, context.hidden) < 0.4 ? occluders(copies, detail.camera, all, context.hidden) : new Set<Mesh>();
+        for (const m of context.hidden) covered.delete(m);
+        for (const m of shown) covered.delete(m);
+        await take("detail", detail.camera, detail.aspect, context.hidden, shown, false, CONTEXT_LONG, all, covered);
+      }
+      await take("isolated", made.camera, made.aspect, alone, own, true, COMP_LONG, shotAll);
+      if (section) await take("section", section.camera, section.aspect, alone, own, true, COMP_LONG, shotAll);
+      if (one) scene.remove(one.mesh);
       const thin = views.find((v) => v.role === "isolated")?.summary.find((d) => d.label === "thickness" && d.unit === "mm");
       out.push({ ref: row.ref, views, room, detail: thin ? { label: "thickness", value: thin.value, unit: "mm" } : null });
     }
   } finally {
     orange.dispose();
     ghost.dispose();
+    veil.dispose();
+    for (const group of separated.values()) for (const prepared of group) {
+      prepared.mesh.removeFromParent();
+      prepared.mesh.geometry.dispose();
+    }
   }
   return out;
 }
 
-/** A camera on the whole piece of furniture that still shows where this component is installed. */
-function placeInFurniture(whole: Box3, frame: ComponentFrame, copies: Mesh[], all: Mesh[], doors: Set<Mesh>): { camera: OrthographicCamera; aspect: number; hidden: Set<Mesh> } | null {
-  const rank = (hidden: Set<Mesh>) => {
-    let best: { score: number; camera: OrthographicCamera; aspect: number; hidden: Set<Mesh> } | null = null;
-    for (const dir of contextDirs(frame)) {
-      const probe = orthographic(whole, dir.toArray() as V3, 1, 0.9);
-      const aspect = modelAspect(cornersOfBox(whole), probe);
-      const camera = orthographic(whole, dir.toArray() as V3, aspect, 0.9);
-      const seen = visibleShare(copies, camera, all, hidden);
-      const long = Math.min(axisScreen(frame, 0, camera) / 0.12, 1);
-      const score = seen * (0.45 + 0.55 * long);
-      if (!best || score > best.score) best = { score, camera, aspect, hidden };
-    }
-    return best;
+/** The overview angle, furniture upright. Another three-quarter view, the doors taken off, or a lower angle,
+ * only when this component cannot be seen from that angle. */
+function placeInFurniture(whole: Box3, copies: Mesh[], all: Mesh[], doors: Set<Mesh>): { camera: OrthographicCamera; aspect: number; hidden: Set<Mesh>; dir: Vector3 } | null {
+  const upright = [OVERVIEW_DIR, new Vector3(-0.82, 0.78, 1.2), new Vector3(0.82, 0.78, -1.2), new Vector3(-0.82, 0.78, -1.2)];
+  // Still upright, but low enough to see a rail or stretcher the top hides.
+  const lower = [new Vector3(1.05, 0.24, 0.85), new Vector3(-1.05, 0.24, 0.85), new Vector3(0.7, 0.22, 1.15), new Vector3(-0.7, 0.22, -1.15)];
+  const aim = (dir: Vector3, hidden: Set<Mesh>) => {
+    const box = hidden.size ? unionBox(all.filter((m) => !hidden.has(m))) : whole;
+    const frame = box.isEmpty() ? whole : box;
+    const probe = orthographic(frame, dir.toArray() as V3, 1, 0.96);
+    const aspect = modelAspect(cornersOfBox(frame), probe);
+    const camera = orthographic(frame, dir.toArray() as V3, aspect, 0.96);
+    return { camera, aspect, hidden, dir, seen: visibleShare(copies, camera, all, hidden) };
   };
-  const open = rank(new Set());
-  if (open && visibleShare(copies, open.camera, all, open.hidden) >= 0.35) return open;
-  return (doors.size ? rank(doors) : null) ?? open;
+  const consider = (best: ReturnType<typeof aim>, dir: Vector3, hidden: Set<Mesh>) => {
+    const shot = aim(dir, hidden);
+    return shot.seen > best.seen ? shot : best;
+  };
+  const primary = aim(upright[0], new Set());
+  if (primary.seen >= 0.42) return primary;
+  // A door in the way: same upright angle, the front taken off, so the inside reads as an interior.
+  const opened = doors.size ? aim(upright[0], doors) : null;
+  if (opened && opened.seen >= 0.42) return opened;
+  let best = opened && opened.seen > primary.seen ? opened : primary;
+  for (const dir of upright.slice(1)) {
+    best = consider(best, dir, new Set());
+    if (doors.size) best = consider(best, dir, doors);
+    if (best.seen >= 0.42) return best;
+  }
+  for (const dir of lower) {
+    best = consider(best, dir, new Set());
+    if (doors.size) best = consider(best, dir, doors);
+  }
+  // A lower angle only when it actually reveals the piece. The whole piece of furniture stays in the drawing.
+  if (best.seen >= 0.3 && best.seen > primary.seen) return best;
+  return !opened || primary.seen >= opened.seen ? primary : opened;
+}
+
+/** Meshes the orthographic view hits before it reaches this component. */
+function occluders(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): Set<Mesh> {
+  const own = new Set(highlight);
+  const extra = new Set(hidden);
+  const box = unionBox(highlight);
+  if (box.isEmpty()) return extra;
+  const ndc = box.getCenter(new Vector3()).project(camera);
+  if (Math.abs(ndc.x) > 1.02 || Math.abs(ndc.y) > 1.02) return extra;
+  const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+  const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+  const dir = far.clone().sub(near);
+  if (dir.lengthSq() < 1e-10) return extra;
+  const hits = new Raycaster(near, dir.normalize()).intersectObjects(all.filter((m) => !extra.has(m)), false);
+  for (const hit of hits) {
+    if (own.has(hit.object as Mesh)) break;
+    extra.add(hit.object as Mesh);
+    if (extra.size > hidden.size + 3) break;
+  }
+  return extra;
 }
 
 /** The piece alone, filling its picture, on the view that shows its shape. */
@@ -509,19 +659,63 @@ function sectionView(frame: ComponentFrame, narrow: boolean): { camera: Orthogra
   return { camera: frameCamera(frame, dir, aspect, fill), aspect };
 }
 
-/** Three-quarter views around the component, then the furniture's own elevations, so a leg under a top is not
- * photographed only from above. */
-function contextDirs(frame: ComponentFrame): Vector3[] {
-  const [a, b, c] = frame.axes;
-  const around = [1, -1].flatMap((side) => [
-    c.clone().addScaledVector(b, side * 0.45).addScaledVector(a, 0.35),
-    b.clone().addScaledVector(c, side * 0.45).add(new Vector3(0, 0.35, 0)),
-  ]);
-  const elevations = [
-    new Vector3(0.9, 0.55, 1), new Vector3(-0.9, 0.55, 1), new Vector3(0.9, 0.55, -1), new Vector3(-0.9, 0.55, -1),
-    new Vector3(1, 0.4, 0.2), new Vector3(-1, 0.4, 0.2), new Vector3(0.15, 0.45, 1), new Vector3(0.15, 0.45, -1),
-  ];
-  return [...around, ...elevations].map((d) => d.normalize());
+/** The same upright angle as the whole drawing, framed on the component and the structure it meets. */
+function installationDetail(whole: Box3, piece: Mesh[], dir: Vector3): { camera: OrthographicCamera; aspect: number } | null {
+  const box = unionBox(piece);
+  if (box.isEmpty()) return null;
+  const pad = Math.max(0.05, Math.min(whole.getSize(new Vector3()).length() * 0.1, 0.28));
+  box.expandByScalar(pad);
+  const limit = whole.clone().expandByScalar(0.03);
+  box.min.max(limit.min);
+  box.max.min(limit.max);
+  if (box.isEmpty()) return null;
+  const v = dir.toArray() as V3;
+  const probe = orthographic(box, v, 1, 0.9);
+  // The closer view sits in a wide pane. A taller frame leaves empty sides, so widen it and keep the piece whole.
+  const aspect = Math.max(modelAspect(cornersOfBox(box), probe), 1.75);
+  return { camera: orthographic(box, v, aspect, 0.9), aspect };
+}
+
+function screenPoint(meshes: Mesh[], camera: OrthographicCamera, w: number, h: number): [number, number] {
+  const p = unionBox(meshes).getCenter(new Vector3()).project(camera);
+  return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h];
+}
+
+/** A pixel of this component the orthographic view actually reaches, so the ID marker is not left on whatever hides it. */
+function visiblePixel(highlight: Set<Mesh>, camera: OrthographicCamera, w: number, h: number, all: Mesh[], hidden: Set<Mesh>, extra: Vector3[] = []): [number, number] | undefined {
+  const own = highlight;
+  const open = all.filter((m) => !hidden.has(m));
+  for (const mesh of highlight) {
+    const box = new Box3().setFromObject(mesh);
+    if (box.isEmpty()) continue;
+    const c = box.getCenter(new Vector3());
+    const s = box.getSize(new Vector3());
+    const pts = [c.clone(), ...extra];
+    for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
+      const p = c.clone();
+      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.35);
+      pts.push(p);
+    }
+    // A grouped mesh's box centre is the empty space between its pieces. Sample the surface itself.
+    const pos = mesh.geometry.getAttribute("position");
+    if (pos && pos.count) {
+      const step = Math.max(1, Math.floor(pos.count / 16));
+      const v = new Vector3();
+      mesh.updateWorldMatrix(true, false);
+      for (let i = 0; i < pos.count; i += step) pts.push(v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).clone());
+    }
+    for (const p of pts) {
+      const ndc = p.clone().project(camera);
+      if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) continue;
+      const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+      const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+      const dir = far.clone().sub(near);
+      if (dir.lengthSq() < 1e-10) continue;
+      const hit = new Raycaster(near, dir.normalize()).intersectObjects(open, false)[0];
+      if (hit && own.has(hit.object as Mesh)) return [((ndc.x + 1) / 2) * w, ((1 - ndc.y) / 2) * h];
+    }
+  }
+  return undefined;
 }
 
 /** The model's own proportions, so the context picture letterboxes instead of cutting the furniture off. */
@@ -594,7 +788,8 @@ function nearPiece(all: Mesh[], own: Set<Mesh>, corners: Vector3[], pad: number)
 
 const unionBox = (meshes: Mesh[]) => meshes.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
 
-/** How much of the piece the camera actually reaches. Each copy is sampled on its own box, so two side panels are not judged by the empty space between them. */
+/** How much of the piece an orthographic camera actually sees. Rays run parallel to the view, through the
+ * picture, not from the camera's position (that is a perspective ray and misses what the drawing shows). */
 function visibleShare(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): number {
   const own = new Set(highlight);
   const open = all.filter((m) => !hidden.has(m));
@@ -608,14 +803,18 @@ function visibleShare(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[]
     const pts = [c.clone()];
     for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
       const p = c.clone();
-      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.3);
+      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.35);
       pts.push(p);
     }
     for (const p of pts) {
-      const dir = p.clone().sub(camera.position);
-      if (dir.lengthSq() < 1e-8) continue;
+      const ndc = p.clone().project(camera);
+      if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 1.02 || Math.abs(ndc.y) > 1.02) continue;
       total++;
-      const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(open, false)[0];
+      const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+      const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+      const dir = far.clone().sub(near);
+      if (dir.lengthSq() < 1e-10) continue;
+      const hit = new Raycaster(near, dir.normalize()).intersectObjects(open, false)[0];
       if (hit && own.has(hit.object as Mesh)) hits++;
     }
   }
@@ -648,28 +847,6 @@ function longAxesShown(box: Box3, camera: OrthographicCamera): number {
   return [axes[0], axes[1]].filter((axis) => axisSpan(box, camera, axis) > 0.045).length;
 }
 
-/** Meshes that stop the camera reaching the piece, so they can be lifted for this one drawing. */
-function occluders(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): Set<Mesh> {
-  const box = unionBox(highlight);
-  const own = new Set(highlight);
-  const c = box.getCenter(new Vector3());
-  const s = box.getSize(new Vector3());
-  const pts = [c.clone()];
-  for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
-    const p = c.clone();
-    p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.28);
-    pts.push(p);
-  }
-  const blocked = new Set<Mesh>();
-  for (const p of pts) {
-    const dir = p.clone().sub(camera.position);
-    if (dir.lengthSq() < 1e-8) continue;
-    const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(all.filter((m) => !hidden.has(m)), false)[0];
-    if (hit && !own.has(hit.object as Mesh)) blocked.add(hit.object as Mesh);
-  }
-  return blocked;
-}
-
 function projectedArea(box: Box3, camera: OrthographicCamera): number {
   if (box.isEmpty()) return 0;
   const pts = cornersOfBox(box).map((p) => p.project(camera));
@@ -677,9 +854,55 @@ function projectedArea(box: Box3, camera: OrthographicCamera): number {
   return Math.max(0, Math.max(...xs) - Math.min(...xs)) * Math.max(0, Math.max(...ys) - Math.min(...ys));
 }
 
+/** The piece's own edges put back on the furniture's width, height and depth. */
+function upholsteryPlacement(frame: ComponentFrame): { axis: 0 | 1 | 2; world: 0 | 1 | 2; metres: number }[] {
+  const worldOf = (i: number): 0 | 1 | 2 => {
+    const a = frame.axes[i];
+    const ax = Math.abs(a.x), ay = Math.abs(a.y), az = Math.abs(a.z);
+    return ay >= ax && ay >= az ? 1 : ax >= az ? 0 : 2;
+  };
+  const used = new Set<number>();
+  const placed: { axis: 0 | 1 | 2; world: 0 | 1 | 2; metres: number }[] = [];
+  const order = [0, 1, 2].sort((i, j) => Math.max(Math.abs(frame.axes[j].x), Math.abs(frame.axes[j].y), Math.abs(frame.axes[j].z)) - Math.max(Math.abs(frame.axes[i].x), Math.abs(frame.axes[i].y), Math.abs(frame.axes[i].z)));
+  for (const i of order) {
+    let world = worldOf(i);
+    if (used.has(world)) world = ([0, 1, 2] as const).find((k) => !used.has(k)) ?? world;
+    used.add(world);
+    placed.push({ axis: i as 0 | 1 | 2, world, metres: frame.extent[i] });
+  }
+  return placed;
+}
+
+/** Width, height and depth from the same edges the upholstery drawing measures. */
+function frameWorldSize(frame: ComponentFrame): V3 {
+  const size: V3 = [0, 0, 0];
+  for (const p of upholsteryPlacement(frame)) size[p.world] = p.metres;
+  return size;
+}
+
+/** An upholstered part on the furniture's axes: width, height and depth. The thin side is its padding thickness,
+ * in centimetres, so it is not read as a board to cut. */
+function upholsteryPieceDims(id: string, ref: string, frame: ComponentFrame): Dim3[] {
+  const corners: V3[] = frame.corners.map((p) => p.toArray() as V3);
+  const placed = upholsteryPlacement(frame);
+  const names = ["width", "height", "depth"] as const;
+  const ranked = [...placed].sort((a, b) => a.metres - b.metres);
+  const padding = ranked[0] && ranked[1] && ranked[0].metres <= 0.12 && ranked[0].metres <= ranked[1].metres * 0.5;
+  return placed.flatMap((p) => {
+    if (p.metres < 1e-4) return [];
+    const label = padding && p.axis === ranked[0].axis ? "thickness" as const : names[p.world];
+    return [{
+      id: `${id}:uph:${label}:${p.axis}`, ref, label,
+      value: Math.round(p.metres * 1000) / 10, unit: "cm" as const,
+      edges: edgesAlong(corners, p.axis),
+      priority: 1 as const, chain: "inside" as const, rank: p.world, placement: "inside" as const, approximate: false,
+    }];
+  });
+}
+
 /** The piece's three edges on its own axes. A narrow piece (a leg, a bar) is measured outside the part. A thin
  * board's smallest edge is its thickness. An envelope axis is labelled as one, not as a cutting size. */
-function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boolean, envelope: boolean): Dim3[] {
+function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boolean, envelope: boolean, ends: { upper: number; lower: number } | null): Dim3[] {
   const corners: V3[] = frame.corners.map((p) => p.toArray() as V3);
   const [e0, e1, e2] = frame.extent;
   // A sheet is thin against both other edges. A leg is long and slim on both, so it is not a board.
@@ -687,7 +910,7 @@ function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boole
   const rail = narrow && e2 <= Math.min(e1 * 0.55, 0.045);
   const labels: Dim3["label"][] = sheet ? ["length", "width", "thickness"] : narrow ? ["length", "cross", rail ? "thickness" : "cross"] : ["length", "width", "depth"];
   const chains: Dim3["chain"][] = ["y:left", "x:bottom", "z:side"];
-  return ([0, 1, 2] as const).flatMap((axis) => {
+  const body = (ends ? [0] as const : [0, 1, 2] as const).flatMap((axis) => {
     const metres = frame.extent[axis];
     if (metres < 1e-4) return [];
     const label = labels[axis];
@@ -704,21 +927,41 @@ function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boole
       approximate,
     }];
   });
+  if (!ends) return body;
+  const same = Math.abs(ends.upper - ends.lower) <= 0.001;
+  const across = (which: "upper" | "lower" | "mid", diameter: number): [V3, V3] => {
+    const axis = frame.axes[0];
+    const side = frame.axes[1];
+    const sign = axis.y >= 0 ? 1 : -1;
+    const along = which === "mid" ? 0 : (which === "upper" ? sign : -sign) * frame.extent[0] / 2;
+    const c = frame.center.clone().addScaledVector(axis, along);
+    const r = diameter / 2;
+    return [c.clone().addScaledVector(side, -r).toArray() as V3, c.clone().addScaledVector(side, r).toArray() as V3];
+  };
+  const diameter = (which: "upper" | "lower" | "mid", metres: number, rank: number): Dim3 => ({
+    id: `${id}:diameter:${which}`, ref, label: "diameter",
+    value: Math.round(metres * 1000) / 10, unit: "cm",
+    edges: [across(which, metres)],
+    priority: 1, chain: "x:bottom", rank, placement: "outside", approximate: false,
+  });
+  return same ? [...body, diameter("mid", ends.upper, 1)] : [...body, diameter("upper", ends.upper, 1), diameter("lower", ends.lower, 2)];
 }
 
-/** Orange on the piece, the rest of the model at 15% with its edges drawn so the assembly still reads. Puts the scene back afterwards. */
-function showPiece(scene: Scene, all: Mesh[], highlight: Set<Mesh>, hidden: Set<Mesh>, orange: MeshStandardMaterial, ghost: MeshStandardMaterial): () => void {
+/** The piece in solid orange with a dark outline. The rest of the furniture stays a readable neutral grey. */
+function showPiece(scene: Scene, all: Mesh[], highlight: Set<Mesh>, hidden: Set<Mesh>, orange: MeshStandardMaterial, ghost: MeshStandardMaterial, veil: MeshStandardMaterial, veiled: Set<Mesh>): () => void {
   const saved = all.map((m) => ({ m, visible: m.visible, material: m.material, order: m.renderOrder }));
   const lines: LineSegments[] = [];
   for (const m of all) {
     const on = highlight.has(m);
-    m.visible = on || !hidden.has(m);
+    const glassy = veiled.has(m);
+    m.visible = on || glassy || !hidden.has(m);
     if (!m.visible) continue;
-    m.material = on ? orange : ghost;
-    m.renderOrder = on ? 2 : 0;
+    m.material = on ? orange : glassy ? veil : ghost;
+    m.renderOrder = on ? 2 : glassy ? 5 : 0;
+    if (glassy) continue;
     const edges = new LineSegments(
       new EdgesGeometry(m.geometry, 28),
-      new LineBasicMaterial(on ? { color: "#7A2E0E" } : { color: "#3A342E", transparent: true, opacity: 0.85, depthWrite: false }),
+      new LineBasicMaterial({ color: on ? "#4A1808" : "#2A2622" }),
     );
     m.updateWorldMatrix(true, false);
     edges.matrixAutoUpdate = false;
