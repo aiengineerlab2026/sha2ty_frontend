@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useT } from "@/lib/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -85,9 +85,19 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** One catalogue model, one draft while this page stays open: opening the editor twice does not create two designs. */
+const openedDrafts = new Map<string, string>();
+function openedDraft(modelId: string) {
+  const existing = openedDrafts.get(modelId);
+  if (existing) return existing;
+  const token = crypto.randomUUID();
+  openedDrafts.set(modelId, token);
+  return token;
+}
+
 /** One design: a customised item (its editor) or a room / apartment (its plan), with its version history.
- * `id` "new" with `model`: customising a catalogue model that is not saved yet — the first Save asks for a name and
- * creates the design; every later Save adds a version to it (nothing is created before that first Save). */
+ * `id` "new" with `model`: choosing a catalogue model saves a draft immediately and opens it, so Request bids is
+ * there from the start. Later saves add a version. */
 export function DesignEditor({ id, model }: { id: string; model?: string }) {
   const t = useT();
   const inApp = useInApp(); // the app's browser view: it opens a saved design in AR when asked
@@ -133,6 +143,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   const saving = useRef(false); // double clicks: one save at a time, whatever the render
   // One token per intended save: a retry after a lost connection returns what it already made.
   const token = useRef<string>(crypto.randomUUID());
+  const opened = useRef(false); // the catalogue draft is created once; a language change must not open it again
 
   const show = useCallback((version: Shown) => {
     setShown(version);
@@ -162,18 +173,19 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
           if (d.current) show(d.current);
           return;
         }
-        // Not saved yet: the catalogue listing as the starting point.
+        // Choosing a catalogue model saves a draft first, then opens that design: Request bids is available at once.
+        if (opened.current) return;
         const listing = model ? await fetchCatalogModel(model) : null;
         if (!listing?.glb_url) throw new Error(t("This listing has no 3D model to customise."));
-        const source: SourceModel = {
-          model_id: listing.id, title: listing.title, vendor_id: listing.company_id, glb_url: listing.glb_url,
-          width_m: listing.width_m, height_m: listing.height_m, depth_m: listing.depth_m,
-        };
-        setTitle(listing.title);
-        show({
-          id: "unsaved", design_id: "", number: 0, schema: "sha2ty.design/1", glb_url: null, thumbnail_url: null, note: "", restored_from: null, created_at: "",
-          data: { schema: "sha2ty.design/1", kind: "item", units: "m", item: { source, material_edits: {} } },
-        });
+        const made = await designFromModel(listing.id, draftName(listing.title, t), { draft: true, clientToken: openedDraft(listing.id) });
+        if (opened.current) return;
+        opened.current = true;
+        token.current = crypto.randomUUID();
+        setDesignId(made.id);
+        window.history.replaceState(null, "", `/designs/${made.id}`);
+        const d = await refresh(made.id);
+        const current = d.current ?? made.current;
+        if (current) show(current);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught));
       }
@@ -403,7 +415,9 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     };
   }, [shown, listingId]);
   // The design's own part list (its names), with each part's variants as the listing offers them now.
-  const parts: PartDocument | null = (() => {
+  // Stable while the listing is unchanged: a new object every render made the viewer rebuild every mesh and
+  // paint the last saved finish back over a texture that had not been saved yet.
+  const parts = useMemo((): PartDocument | null => {
     if (base) return null; // a new file: its parts are read from it
     const own = item?.components ?? null;
     if (!listingId || item?.base_glb_url || !liveParts?.components.length) return own && listingId && liveParts ? { ...own, addable: liveParts.addable } : own;
@@ -411,7 +425,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     const variants = new Map(liveParts.components.map((c) => [c.id, c.variants]));
     // What the vendor lets customers add or pick is the listing's now (never an older copy saved in the design).
     return { ...own, addable: liveParts.addable, components: own.components.map((c) => ({ ...c, variants: variants.get(c.id) ?? c.variants })) };
-  })();
+  }, [base, item?.components, item?.base_glb_url, listingId, liveParts]);
   // The price guide for this listing at the size on screen (re-asked half a second after the size settles).
   const [guide, setGuide] = useState<PriceGuide | null | undefined>(undefined);
   const guideKey = listingId && dims ? `${listingId}|${dims.width.toFixed(2)}|${dims.height.toFixed(2)}|${dims.depth.toFixed(2)}` : null;
@@ -701,7 +715,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
                 setDesign(named);
                 setTitle(named.title);
               }
-              const views = await requestViews(design.id, shown.glb_url, shown.data.item);
+              const views = await requestViews(design.id, shown.glb_url ?? shown.data.item?.source.glb_url ?? null, shown.data.item);
               setStage(t("Publishing the request…"));
               const { name: _name, ...request } = body; // eslint-disable-line @typescript-eslint/no-unused-vars
               const task = await requestImplementation(design.id, { ...request, part_ids: visible && total && visible.length < total ? visible : null, views });

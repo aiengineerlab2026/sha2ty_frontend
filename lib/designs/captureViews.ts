@@ -1,6 +1,7 @@
 import { Box3, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Material, type Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { replayEdits, type Slot } from "@/components/vendor/ModelViewer";
 import { fitScale, normalizeModel } from "@/lib/plan/modelNormalization";
 import { applyAnimations, attachmentsFrom, enabledAnimations, refine } from "@/lib/vendor/animation";
 import type { ItemDesign } from "@/lib/designs/schema";
@@ -57,6 +58,16 @@ function lookOf(spec: AddedSpec, body: Material, edit?: { color?: string; roughn
   if (edit?.roughness != null) mat.roughness = edit.roughness;
   if (edit?.metalness != null) mat.metalness = edit.metalness;
   return mat;
+}
+
+/** Which material of a mesh a saved part id belongs to (one id per material; a single-material mesh is the first). */
+function materialIndexOf(mesh: Mesh, id: string): number {
+  const many = mesh.userData.partIds;
+  if (Array.isArray(many)) {
+    const at = many.indexOf(id);
+    if (at >= 0) return at;
+  }
+  return 0;
 }
 
 const LONG = 1800; // px on the long side of a view: ~300 dpi on its 15 cm region
@@ -172,6 +183,17 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     }
   }
   const frontSet = new Set([...faceIds, ...riders(movers.map((a) => a.component))]);
+
+  // The saved file often has only the colour under a picture (the picture is in the edits). The drawings, and the
+  // appearance photo made from them, show the picture on the mesh.
+  const edits = item.material_edits;
+  if (edits && Object.values(edits).some((edit) => edit?.color || edit?.mapUrl || edit?.material)) {
+    const targets: Slot[] = live.filter((slot) => edits[slot.id]).map((slot) => ({
+      id: slot.id, name: slot.name, nameAr: slot.nameAr, mesh: slot.mesh, materialIndex: materialIndexOf(slot.mesh, slot.id),
+    }));
+    await replayEdits(targets, edits);
+    sized.updateMatrixWorld(true);
+  }
 
   const renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   const pmrem = new PMREMGenerator(renderer);

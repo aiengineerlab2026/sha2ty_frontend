@@ -348,8 +348,8 @@ function Layout({
   );
 }
 
-/** Customise this listing: the editor opens on the customer's own copy; nothing is saved until their first Save
- * (which asks for a name). The vendor's model stays as it is. */
+/** Customise this listing: the editor saves a draft of the customer's own copy as it opens, then they can request
+ * bids. The vendor's model stays as it is. */
 function CustomiseButton({ modelId }: { modelId: string }) {
   const t = useT();
   const router = useRouter();

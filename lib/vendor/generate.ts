@@ -157,6 +157,33 @@ export async function fetchGenerationQuota(): Promise<{ remaining: Record<ModelP
   return body?.remaining ? { remaining: body.remaining, provider: body.provider ?? "meshy" } : null;
 }
 
+/** The photo's size and listing, without starting a 3D conversion. The 3D generator does not read the photo, so the
+ * form calls this to fill the width, height and depth left empty. Null when the reading is unavailable. */
+export async function measurePhoto(
+  file: File,
+  subject: { category: string; title: string; kind?: string; lang?: "ar" | "en" },
+): Promise<PhotoReading | null> {
+  const body = new FormData();
+  body.append("image", file);
+  body.append("category", subject.category);
+  body.append("title", subject.title);
+  if (subject.kind) body.append("kind", subject.kind);
+  if (subject.lang) body.append("lang", subject.lang);
+  const res = await apiFetch("/api/vendor/product-details", { method: "POST", body });
+  if (!res.ok) return null;
+  const d = await res.json().catch(() => null);
+  if (!d || typeof d !== "object") return null;
+  const read = d as Partial<PhotoReading>;
+  return {
+    width_m: read.width_m ?? null,
+    height_m: read.height_m ?? null,
+    depth_m: read.depth_m ?? null,
+    object_type: read.object_type ?? "",
+    name: read.name ?? "",
+    description: read.description ?? "",
+  };
+}
+
 /** A part-by-part rebuild answers in one request: its stages are shown by elapsed time, about 3 s each. */
 function stagePulse(onProgress?: (progress: GenerateProgress) => void) {
   let i = 0;

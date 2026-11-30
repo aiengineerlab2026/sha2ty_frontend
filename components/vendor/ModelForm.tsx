@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { on } from "@/lib/events";
-import { decideCleaning, fetchGenerationQuota, generateFromPhoto, GENERATION_MODES, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
+import { decideCleaning, fetchGenerationQuota, generateFromPhoto, GENERATION_MODES, measurePhoto, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
 import { AWAITING_APPROVAL, phaseStates, type TaskCleaningCheck } from "@/lib/vendor/meshyPhases";
 import { GenerationDiagnostics } from "./GenerationDiagnostics";
 import { ComponentReview } from "./ComponentReview";
@@ -223,36 +223,31 @@ function ModelFormBody() {
     setMeshyProgress(null);
     let createdId: string | null = null;
     try {
-      const row = await supabase()
-        .from(table)
-        .insert(mine ? {
-          title: title || t("Untitled model"),
-          description,
-          width_m: numberOrNull(width),
-          height_m: numberOrNull(height),
-          depth_m: numberOrNull(depth),
-          category,
-          status: "generating",
-        } : {
-          vendor_id: ownerId,
-          title: title || t("Untitled model"),
-          description,
-          width_m: numberOrNull(width),
-          height_m: numberOrNull(height),
-          depth_m: numberOrNull(depth),
-          price: priceOrNull(price),
-          price_unit: priceUnit,
-          category,
-          shape,
-          length2_m: shape === "straight" ? null : numberOrNull(length2),
-          // Only a chosen few are stored ("All woods" is the column's null default).
-          ...(woods !== null && category === "furniture" ? { woods } : {}),
-          source,
-          provider: source === "photo" ? provider : null,
-          status: "generating",
-        })
-        .select("id")
-        .single();
+      const base = {
+        title: title || t("Untitled model"),
+        description,
+        width_m: numberOrNull(width),
+        height_m: numberOrNull(height),
+        depth_m: numberOrNull(depth),
+        category,
+        status: "generating",
+      };
+      const fields = {
+        ...base,
+        price: priceOrNull(price),
+        price_unit: priceUnit,
+        shape,
+        length2_m: shape === "straight" ? null : numberOrNull(length2),
+        // Only a chosen few are stored ("All woods" is the column's null default).
+        ...(woods !== null && category === "furniture" ? { woods } : {}),
+        source,
+        provider: source === "photo" ? provider : null,
+      };
+      const insert = (values: Record<string, unknown>) => supabase().from(table).insert(values).select("id").single();
+      let row = await insert(mine ? fields : { vendor_id: ownerId, ...fields });
+      // PGRST204: a column the database does not have yet (supabase/user_models.sql not run): the private model is
+      // still made, without the extra fields.
+      if (mine && row.error?.code === "PGRST204") row = await insert(base);
       if (row.error || !row.data) throw new Error(row.error?.message ?? t("Could not save the model."));
       const id = row.data.id as string;
       createdId = id;
@@ -280,6 +275,12 @@ function ModelFormBody() {
         if (!photo) throw new Error(t(withStates ? "Add the photo of the wardrobe closed." : "Choose a photo to generate from."));
         if (withStates && !openPhoto) throw new Error(t("Add the photo of the wardrobe open, or answer No."));
         if (quota && quota[provider] <= 0) throw new Error(t("No 3D generations left on this account."));
+        // The 3D generator does not read the photo. Ask for the size estimate alongside the conversion, and only
+        // when a dimension was left empty (a size already typed is kept).
+        const sizeMissing = mode === "meshy" && [width, height, depth].some((value) => !numberOrNull(value));
+        const fromPhoto = sizeMissing
+          ? measurePhoto(photo, { category, title, kind: category === "furniture" ? kind.trim() : undefined, lang: locale === "ar" ? "ar" : "en" }).catch(() => null)
+          : Promise.resolve(null);
         ({ glbUrl, reading: estimated, components, sourceGlbUrl, states, taskId } = await generateFromPhoto(
           photo,
           provider,
@@ -295,6 +296,12 @@ function ModelFormBody() {
             size: { width: numberOrNull(width), height: numberOrNull(height), depth: numberOrNull(depth) } },
           withStates ? openPhoto ?? undefined : undefined,
         ));
+        const measured = await fromPhoto;
+        if (measured) {
+          estimated = estimated
+            ? { ...estimated, width_m: estimated.width_m ?? measured.width_m, height_m: estimated.height_m ?? measured.height_m, depth_m: estimated.depth_m ?? measured.depth_m, name: estimated.name || measured.name, description: estimated.description || measured.description }
+            : measured;
+        }
         if (withStates) {
           if (!states?.open) throw new Error(t("The open state could not be made. Check both photos and try again."));
           setProgressLabel(t("Uploading photo…"));
@@ -302,31 +309,56 @@ function ModelFormBody() {
         }
       }
 
+      // What the user typed wins. An empty size is the photo's estimate, and for the 3D generator (which does not
+      // read the photo) the size of the file it made.
+      let widthM = numberOrNull(width) ?? estimated?.width_m ?? null;
+      let heightM = numberOrNull(height) ?? estimated?.height_m ?? null;
+      let depthM = numberOrNull(depth) ?? estimated?.depth_m ?? null;
+      if (mode === "meshy" && glbUrl && (widthM == null || heightM == null || depthM == null)) {
+        setProgressLabel(t("Reading the model's size…"));
+        try {
+          const file = await fetch(glbUrl);
+          if (file.ok) {
+            const size = await glbSize(new File([await file.blob()], "model.glb", { type: "model/gltf-binary" }));
+            if (size) {
+              if (widthM == null) widthM = size.width;
+              if (heightM == null) heightM = size.height;
+              if (depthM == null) depthM = size.depth;
+            }
+          }
+        } catch {
+          // The review still opens; the size can be typed there.
+        }
+      }
+
       const variantUrls: { model_id: string; image_url: string; sort_order: number }[] = [];
-      for (const [index, file] of (mine ? [] : variants).entries()) {
+      for (const [index, file] of variants.entries()) {
         setProgressLabel(t("Uploading variant images…"));
         setProgressPercent(Math.min(99, 90 + Math.round(((index + 1) / variants.length) * 8)));
         const url = await uploadPublicFile(ownerId, file, `${id}/variants`);
         variantUrls.push({ model_id: id, image_url: url, sort_order: index });
       }
       if (variantUrls.length) {
-        const inserted = await supabase().from("model_variants").insert(variantUrls);
+        // model_variants belongs to catalogue models: a private model keeps its photos on its own row.
+        const inserted = mine
+          ? await supabase().from("user_models").update({ variant_urls: variantUrls.map((v) => v.image_url) }).eq("id", id)
+          : await supabase().from("model_variants").insert(variantUrls);
         if (inserted.error) throw new Error(inserted.error.message);
       }
 
       // Kept as a draft (not in the catalogue) until the vendor confirms the details below: the 3D file and
       // photo are saved now, so leaving the page loses nothing.
       // `states` only when there are two: single-state models never need supabase/model_states.sql.
-      const draft = await supabase().from(table).update({ status: "draft", glb_url: glbUrl, source_image_url: sourceImageUrl, components, source_glb_url: sourceGlbUrl, error: null, ...(states ? { states } : {}) }).eq("id", id);
+      const draft = await supabase().from(table).update({ status: "draft", glb_url: glbUrl, source_image_url: sourceImageUrl, components, source_glb_url: sourceGlbUrl, error: null, width_m: widthM, height_m: heightM, depth_m: depthM, ...(states ? { states } : {}) }).eq("id", id);
       if (draft.error) throw new Error(draft.error.message);
       // Fields left empty: what the vision model read from the photo. The vendor checks and corrects them.
       const listing = listingFrom(estimated);
       if (listing.title) setTitle(listing.title);
       if (listing.description) setDescription(listing.description);
       const m = (v: number | null | undefined) => (v == null ? "" : String(Math.round(v * 100) / 100));
-      if (!numberOrNull(width)) setWidth(m(estimated?.width_m));
-      if (!numberOrNull(height)) setHeight(m(estimated?.height_m));
-      if (!numberOrNull(depth)) setDepth(m(estimated?.depth_m));
+      if (!numberOrNull(width)) setWidth(m(widthM));
+      if (!numberOrNull(height)) setHeight(m(heightM));
+      if (!numberOrNull(depth)) setDepth(m(depthM));
       setShown("closed");
       setReview({ id, glbUrl: glbUrl!, sourceGlbUrl, components, states, taskId, sourceImageUrl });
     } catch (caught) {
@@ -485,14 +517,15 @@ function ModelFormBody() {
           {source === "photo" && <p className="-mt-2 text-xs text-slate-500">{t("Optional: sizes left empty are estimated from the photo.")}</p>}
           <CategoryPicker value={category} onChange={setCategory} />
           {/* Sha2ty's models (admins) come in every wood: the customer picks one when customising. */}
-          {category === "furniture" && vendor && !vendor.platform && <WoodsField vendorId={vendor?.id} platform={vendor?.platform} value={woods} onChange={setWoods} />}
+          {/* A customer picks from every wood, like Sha2ty: they have no vendor wood list. */}
+          {category === "furniture" && (mine || (vendor && !vendor.platform)) && <WoodsField vendorId={ownerId} platform={mine} value={woods} onChange={setWoods} />}
           {category === "furniture" && source === "photo" && (
             <div className="space-y-1.5">
               <Label htmlFor="kind">{t("Furniture type")}</Label>
               <Input id="kind" value={kind} onChange={(event) => setKind(event.target.value)} placeholder={t("e.g. corner sofa, bunk bed, armchair")} maxLength={60} required />
             </div>
           )}
-          {!mine && <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />}
+          <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">{t("Source")}</legend>
             <label className="flex items-center gap-2 text-sm">
@@ -571,7 +604,7 @@ function ModelFormBody() {
               {glbMeasured && <p className="text-xs text-slate-500">{t("Size measured from the file: {size} m. Change it below if the model was not made at real size.", { size: glbMeasured })}</p>}
             </div>
           )}
-          {!mine && <VariantsEditor kind="model" pending={variants} onPending={setVariants} />}
+          <VariantsEditor kind="model" pending={variants} onPending={setVariants} />
           {busy && progressLabel && (
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div className="flex items-center justify-between gap-3 text-sm">

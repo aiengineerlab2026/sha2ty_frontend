@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, PlaneGeometry, Vector3 } from "three";
-import { boxProject, mendTile, projectionAxes, seamsIn, splitSheetEdge, tileBreaks, verticalBend, wrapColumns } from "../../vendor/tiling";
+import { boxProject, mendTile, patternScale, projectionAxes, seamsIn, splitSheetEdge, tileBreaks, verticalBend, wrapColumns } from "../../vendor/tiling";
 
 const one = new Vector3(1, 1, 1);
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≈ ${b}`);
@@ -20,6 +20,36 @@ test("a tufted headboard front is projected as one piece: its bumps do not becom
   const out = boxProject(front, range, one, 0.3, 0.3);
   const [uv, p] = [out.getAttribute("uv"), out.getAttribute("position")];
   for (let v = 0; v < uv.count; v++) assert.ok(Math.abs(uv.getX(v) - p.getX(v) / 0.3) < 1e-6);
+});
+
+test("a catalogue size many times the file does not shrink a tile to nothing; a normal resize still counts", () => {
+  // A 1.9 m table stored as 190 m is drawn at about 90×. Dividing that fit out keeps a 30 cm tile at 30 cm of the file.
+  const blown = patternScale(new Vector3(89, 89, 89), new Vector3(89, 89, 89));
+  close(blown.x, 1);
+  close(blown.y, 1);
+  // A 1 m piece shown at 2 m is a real resize: tiles follow the size on screen.
+  const resized = patternScale(new Vector3(2, 2, 2), new Vector3(2, 2, 2));
+  close(resized.x, 2);
+  close(patternScale(new Vector3(3, 3, 3), null).z, 3);
+});
+
+test("stretch maps each face from 0 to 1, so one image covers it", () => {
+  const front = new PlaneGeometry(2, 1);
+  const out = boxProject(front, { start: 0, count: front.index!.count }, one, 1, 1, undefined, "stretch");
+  const uv = out.getAttribute("uv");
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (let v = 0; v < uv.count; v++) {
+    const [u, w] = [uv.getX(v), uv.getY(v)];
+    assert.ok(u >= -1e-6 && u <= 1 + 1e-6 && w >= -1e-6 && w <= 1 + 1e-6, `${u}, ${w} inside the image`);
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, w);
+    maxV = Math.max(maxV, w);
+  }
+  close(minU, 0);
+  close(maxU, 1);
+  close(minV, 0);
+  close(maxV, 1);
 });
 
 test("a cube keeps its six real faces, each with its own projection", () => {

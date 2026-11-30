@@ -141,7 +141,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
         {/* overflow-x-clip: the hidden copy of the links that is measured never widens the page (right-to-left it stuck
             out past the left edge, so phones could scroll sideways). */}
         <nav ref={navRef} className="relative flex h-full min-w-9 flex-1 items-center gap-4 overflow-x-clip xl:gap-6" aria-label={t("Main")}>
-          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user)} admin={admin} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} account={isVendor ? [] : [{ href: "/designs", label: "My designs" }, { href: "/orders", label: "Bought items" }]} onSignOut={() => void signOut()} />}
+          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user)} admin={admin} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} who={user ? { name: accountName(user), email: user.email } : null} account={isVendor ? [] : [{ href: "/designs", label: "My designs" }, { href: "/orders", label: "Bought items" }]} onSignOut={() => void signOut()} />}
           {/* Kept laid out when hidden (invisible): its natural width is what is measured. */}
           <ul ref={linksRef} aria-hidden={!actions && !fits ? true : undefined} className={`h-full shrink-0 items-center gap-1 whitespace-nowrap ${showLinks}`}>
             {nav.map((item) => {
@@ -206,6 +206,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
                 <PackageCheck className="size-4" aria-hidden />
                 <span className="sr-only 2xl:not-sr-only">{t("Bought items")}</span>
               </Link>}
+              <SignedIn who={{ name: accountName(user), email: user.email }} />
               <button
                 type="button"
                 onClick={() => void signOut()}
@@ -251,9 +252,34 @@ function NavLink({ href, onGetApp, children, ...rest }: { href: string; onGetApp
   );
 }
 
-function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, account, onSignOut }: { nav: NavItem[]; current: string | null; signedIn: boolean; admin: boolean; wideOnly: boolean; onGetApp: () => void;
+/** The person signed in: the name given at sign-up, else the studio name, else the email's first part. */
+function accountName(user: AuthUser): string {
+  const meta = user.user_metadata ?? {};
+  const full = typeof meta.full_name === "string" ? meta.full_name.trim() : "";
+  const name = typeof meta.name === "string" ? meta.name.trim() : "";
+  return full || name || user.email?.split("@")[0] || "";
+}
+
+/** Name and email beside Sign out. Hidden on phones, where the menu carries the same lines. */
+function SignedIn({ who }: { who: { name: string; email?: string } }) {
+  if (!who.name && !who.email) return null;
+  const initial = (who.name || who.email || "·").slice(0, 1).toUpperCase();
+  return (
+    <span className="hidden min-w-0 items-center gap-2 sm:flex" title={who.email}>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-navy text-xs font-semibold text-white" aria-hidden>
+        {initial}
+      </span>
+      <span className="flex min-w-0 max-w-36 flex-col leading-tight">
+        {who.name && <span className="truncate text-sm font-semibold text-brand-navy">{who.name}</span>}
+        {who.email && <span className="truncate text-[11px] font-normal text-slate-500">{who.email}</span>}
+      </span>
+    </span>
+  );
+}
+
+function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, who, account, onSignOut }: { nav: NavItem[]; current: string | null; signedIn: boolean; admin: boolean; wideOnly: boolean; onGetApp: () => void;
   /** Phones: the account's own pages (labelled here instead of bare icons in the bar), and signing out. */
-  account?: NavItem[]; onSignOut?: () => void }) {
+  who?: { name: string; email?: string } | null; account?: NavItem[]; onSignOut?: () => void }) {
   const t = useT();
   const rtl = useLocale() === "ar";
   return (
@@ -268,7 +294,16 @@ function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, account,
         </button>
       </DropdownMenuTrigger>
       {/* Opens toward the page (right-to-left: leftward) and never past the screen edge. */}
-      <DropdownMenuContent align="start" sideOffset={8} collisionPadding={8} className="w-52 p-1.5">
+      <DropdownMenuContent align="start" sideOffset={8} collisionPadding={8} className="w-64 p-1.5">
+        {who && (who.name || who.email) && (
+          <>
+            <DropdownMenuLabel className="px-2 py-1.5 font-normal">
+              {who.name && <span className="block truncate text-sm font-semibold text-brand-navy">{who.name}</span>}
+              {who.email && <span className="block truncate text-xs text-slate-500">{who.email}</span>}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {nav.map((item) =>
           item.href === GET_APP ? (
             <DropdownMenuItem key={item.href} onSelect={onGetApp} className="cursor-pointer">

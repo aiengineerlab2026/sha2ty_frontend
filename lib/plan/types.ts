@@ -335,7 +335,7 @@ export interface PlacedItem {
   /** Customer names for mesh ids. */
   partNames?: Record<string, string>;
   /** Customer material overrides, keyed by mesh id. */
-  materialEdits?: Record<string, { color?: string; mapUrl?: string | null; repeat?: [number, number]; rotation?: number; offset?: [number, number]; roughness?: number; metalness?: number; tile?: number; mapping?: "uv" | "box" }>;
+  materialEdits?: Record<string, { color?: string; mapUrl?: string | null; repeat?: [number, number]; rotation?: number; offset?: [number, number]; roughness?: number; metalness?: number; tile?: number; mapping?: "uv" | "box"; fit?: "tile" | "stretch" }>;
   /** Per-mesh move / turn / scale. Absent means the mesh stays as authored. */
   partPoses?: Record<string, { scale?: [number, number, number]; position?: [number, number, number]; rotation?: [number, number, number] }>;
   /** Paid textures applied to parts. Area is the part's box surface, updated when the model is resized. */

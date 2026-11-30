@@ -3,6 +3,21 @@ import { BufferAttribute, BufferGeometry, Vector3, type InterleavedBufferAttribu
 /** How a tiled pattern is laid on a part: its own UVs, or box-projected UVs baked into the geometry. */
 export type Mapping = "uv" | "box";
 
+/** A catalogue fit past this is not a resize of the piece: a 1.9 m table stored as 190 m is drawn about 90 times
+ * life size. A 30 cm tile is then smaller than a pixel, and the face reads as one flat colour. */
+export const PATTERN_FIT_LIMIT = 8;
+
+/** Scale for a tile in metres. `world` is the mesh's world scale, which includes the catalogue fit (`fit`, the
+ * object named "fit"). When that fit is many times the file, the file is already in metres and the fit only blows
+ * the drawing up, so the fit is divided out and a 30 cm tile stays 30 cm of the piece. A normal resize (a 1 m
+ * piece shown at 2 m) stays in the scale, as does the customer's size on top of a sane catalogue size. */
+export function patternScale(world: Vector3, fit: Vector3 | null): Vector3 {
+  if (!fit) return world;
+  const k = Math.max(Math.abs(fit.x), Math.abs(fit.y), Math.abs(fit.z));
+  if (!(k > PATTERN_FIT_LIMIT)) return world;
+  return world.divide(fit);
+}
+
 type Attr = BufferAttribute | InterleavedBufferAttribute;
 type Range = { start: number; count: number };
 
@@ -305,7 +320,7 @@ function unfold(uvs: number[], axes: Int8Array, owner: Int8Array, copies: Map<nu
 
 /** `grain`: the world axis (0 x, 1 y, 2 z) the image's V direction should follow where a face allows it: a wood's
  * grain along a leg or a rail. Without it each face keeps its default orientation (V up, or across a top). */
-export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector3, tileU: number, tileV: number, grain?: 0 | 1 | 2): BufferGeometry {
+export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector3, tileU: number, tileV: number, grain?: 0 | 1 | 2, fit?: "stretch"): BufferGeometry {
   const pos = geometry.getAttribute("position") as Attr;
   const index = geometry.index;
   const total = index ? index.count : pos.count;
@@ -384,7 +399,33 @@ export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector
     }
   }
 
-  unfold(uvs, axes, owner, copies, pos.count, (t) => {
+  // One image covering each face: its own UVs run 0 to 1, and the faces are not joined into one sheet.
+  if (fit === "stretch") {
+    const groups = new Map<number, number[]>();
+    const add = (axis: number, target: number) => {
+      const list = groups.get(axis);
+      if (list) list.push(target);
+      else groups.set(axis, [target]);
+    };
+    for (let v = 0; v < pos.count; v++) if (owner[v] >= 0) add(owner[v], v);
+    for (const [key, target] of copies) add(key % 8, target);
+    for (const ids of groups.values()) {
+      let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+      for (const id of ids) {
+        const u = uvs[id * 2], w = uvs[id * 2 + 1];
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (w < minV) minV = w;
+        if (w > maxV) maxV = w;
+      }
+      const du = maxU - minU || 1;
+      const dv = maxV - minV || 1;
+      for (const id of ids) {
+        uvs[id * 2] = (uvs[id * 2] - minU) / du;
+        uvs[id * 2 + 1] = (uvs[id * 2 + 1] - minV) / dv;
+      }
+    }
+  } else unfold(uvs, axes, owner, copies, pos.count, (t) => {
     const i = range.start + t * 3;
     const [a, b, c] = [scaled(pos, corners[i] < pos.count ? corners[i] : clones[corners[i] - pos.count], scale, new Vector3()), scaled(pos, corners[i + 1] < pos.count ? corners[i + 1] : clones[corners[i + 1] - pos.count], scale, new Vector3()), scaled(pos, corners[i + 2] < pos.count ? corners[i + 2] : clones[corners[i + 2] - pos.count], scale, new Vector3())];
     return b.sub(a).cross(c.sub(a)).length() / 2;

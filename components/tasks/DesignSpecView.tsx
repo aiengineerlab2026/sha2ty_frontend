@@ -10,6 +10,7 @@ import { isSoft, sized, type PartSize } from "@/lib/vendor/partSizes";
 import { cm } from "@/lib/designs/resize";
 import type { DesignSpec } from "@/lib/tasks";
 import { arabicName, isFitting, mainName } from "@/lib/designs/partNames";
+import type { MaterialEdit } from "@/lib/vendor/parts";
 
 const ModelViewer = dynamic(() => import("@/components/vendor/ModelViewer").then((mod) => mod.ModelViewer), {
   ssr: false,
@@ -51,6 +52,21 @@ export function DesignSpecView({ spec, download = false, camera = false, layout,
     setHistory((h) => h.slice(0, -1));
   };
   const partSizes = useMemo(() => ({ names, show: sizes, onSizes: setRows, lit, onLit: choose }), [names, sizes, lit]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The picture on a part is saved with the request. The file sometimes has only the colour underneath it
+  // (a rebuild put the previous finish back before the picture was written), so the viewer lays it on again.
+  const materialEdits = useMemo(() => {
+    const out: Record<string, MaterialEdit> = {};
+    for (const row of spec.materials) {
+      const { part_id, ...edit } = row;
+      delete (edit as { part?: string }).part;
+      out[part_id] = edit as MaterialEdit;
+    }
+    return out;
+  }, [spec.materials]);
+  const partDocument = useMemo(
+    () => spec.part_document ?? { components: spec.parts.map((p) => ({ id: p.id, name: p.name, editable: false as const })) },
+    [spec.part_document, spec.parts],
+  );
   /** Show one part alone (again: the whole model), bringing the model into view when it is scrolled away. */
   const light = (key: string | undefined) => {
     if (!key) return;
@@ -129,7 +145,9 @@ export function DesignSpecView({ spec, download = false, camera = false, layout,
               tall={layout === "page"}
               // The editor's movable parts, read-only: their hand icons open and close them; nothing is saved. Older
               // requests carry only part names: their doors and drawers are found from those.
-              parts={spec.part_document ?? { components: spec.parts.map((p) => ({ id: p.id, name: p.name, editable: false })) }}
+              parts={partDocument}
+              edits={materialEdits}
+              replay
             />
           </div>
           <div className={`absolute end-6 top-3 z-20 flex items-center gap-0.5 rounded-2xl p-1 ${glass}`} role="toolbar" aria-label={t("Model tools")}>

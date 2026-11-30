@@ -2,8 +2,10 @@
 
 const ARABIC = /[؀-ۿ]/;
 
-/** Hardware and small fittings (handles, locks, keys, hinges, slides…): not listed among the main parts. */
-export const FITTING = /\b(handles?|knobs?|pulls?|locks?|keys?|keyholes?|keyways?|rings?|blades?|tooth|teeth|escutcheons?|hinges?|screws?|bolts?|mounting|foot|feet|slides?|runners?|casters?|castors?)\b|(?:^|[\s\d_])(?:ال)?(?:مقبض|مقابض|قفل|أقفال|مفتاح|مفاتيح|مفصلة|مفصلات|برغي|حلقة|مجرى|مجاري)(?=$|[\s\d_])/i;
+/** Hardware and small fittings (handles, locks, keys, hinges, slides, hanging rails, sliding tracks, light strips…):
+ * not listed among the main parts. A frame's "rail" (its horizontal member) is a board: only a hanging / clothes rail
+ * is a fitting. */
+export const FITTING = /\b(handles?|knobs?|pulls?|locks?|keys?|keyholes?|keyways?|rings?|blades?|tooth|teeth|escutcheons?|hinges?|screws?|bolts?|mounting|foot|feet|slides?|runners?|casters?|castors?|rods?|tracks?|led|leds|lighting)\b|\b(hanging|clothes|wardrobe|garment)\s+rails?\b|\blight\s+strips?\b|(?:^|[\s\d_])(?:ال)?(?:مقبض|مقابض|قفل|أقفال|مفتاح|مفاتيح|مفصلة|مفصلات|برغي|حلقة|مجرى|مجاري|قضيب|إضاءة)(?=$|[\s\d_])/i;
 export const isFitting = (name: string) => FITTING.test(name.replace(/[_\-.]+/g, " "));
 
 /** Bedding, not built by the vendor (mattresses, blankets, pillows): kept out of the report's close-ups and parts list
@@ -36,6 +38,7 @@ const WORDS: Record<string, string> = {
   part: "جزء", component: "مكون", main: "رئيسي", unit: "وحدة", storage: "تخزين", open: "مفتوح", small: "صغير", large: "كبير",
   upholstery: "تنجيد", upholstered: "منجد", fabric: "قماش", support: "دعامة", beam: "عارضة", slat: "شريحة", slats: "شرائح",
   apron: "إطار سفلي", stretcher: "عارضة", sliding: "منزلق", hinged: "مفصلي", single: "مفرد", double: "مزدوج", glazed: "زجاجي",
+  track: "مجرى", inlay: "تطعيم", finish: "تشطيب", area: "منطقة", groove: "حز", grooves: "حزوز", geometric: "هندسي",
   edge: "حافة", corner: "ركن", counter: "سطح", worktop: "سطح عمل", sink: "حوض", oven: "فرن", tv: "تلفزيون", media: "وسائط",
   console: "كونسول", bookcase: "مكتبة", bookshelf: "مكتبة", nightstand: "كومود", dresser: "تسريحة", wall: "حائط", hood: "شفاط",
   "of": "", the: "", and: "و", with: "مع", for: "لـ",

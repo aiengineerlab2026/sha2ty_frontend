@@ -88,7 +88,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 15; // 15: each component is drawn in place on the model, highlighted, with only its own sizes
+export const WORK_ORDER_VERSION = 17; // 17: redraw so a picture saved on a part is on the mesh (16 stored drawings from before that draw)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];

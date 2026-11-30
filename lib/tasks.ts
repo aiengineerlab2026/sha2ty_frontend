@@ -22,7 +22,7 @@ export interface DesignSpec {
   /** `variant`: the vendor's part variant the customer picked (its own shape file and price difference). */
   parts: { id: string; name: string; requested?: boolean; variant?: { id: string; name: string; glb_url: string; price_delta?: number | null } }[];
   whole_model?: boolean;
-  materials: { part: string; part_id: string; color?: string; mapUrl?: string; tile?: number; mapping?: string; roughness?: number; metalness?: number; material?: PartMaterial }[];
+  materials: { part: string; part_id: string; color?: string; mapUrl?: string; tile?: number; fit?: "tile" | "stretch"; mapping?: string; roughness?: number; metalness?: number; material?: PartMaterial }[];
   /** Each part's id and names, the movable parts and added parts (the request viewer opens doors and drawers with
    * them); absent on requests from before. */
   part_document?: import("@/lib/vendor/parts").PartDocument;
