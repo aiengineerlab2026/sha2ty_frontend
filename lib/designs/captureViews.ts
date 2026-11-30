@@ -22,10 +22,10 @@ import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec }
 export type DrawnDim = Omit<Dim3, "edges"> & { a: [number, number]; b: [number, number]; n: [number, number]; visible: boolean };
 /** `blocks`: where hardware shows on the picture (px boxes): no label may cover a handle or a lock. */
 export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][] };
-export type ComponentRole = "context" | "isolated" | "section";
+export type ComponentRole = "context" | "detail" | "isolated" | "section";
 export type ComponentMeasure = { label: Dim3["label"]; value: number; unit: "cm" | "mm"; approximate?: boolean };
 /** One picture of a component: where it sits, the piece alone, or a section of that same piece. */
-export type ComponentView = { role: ComponentRole; image: Blob; width: number; height: number; dims: DrawnDim[]; summary: ComponentMeasure[] };
+export type ComponentView = { role: ComponentRole; image: Blob; width: number; height: number; dims: DrawnDim[]; summary: ComponentMeasure[]; mark?: [number, number] };
 /** One manufacturing component. Its pictures share this id: the furniture around it, then the piece itself. */
 export type CapturedComponent = {
   ref: string;
@@ -353,6 +353,7 @@ function orthographic(box: Box3, dir: V3, aspect: number, fill: number): Orthogr
   const half = Math.max(hx / aspect, hy) / fill;
   [camera.left, camera.right, camera.top, camera.bottom] = [-half * aspect, half * aspect, half, -half];
   camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
   return camera;
 }
 
@@ -404,14 +405,17 @@ function outline(scene: Scene, all: Mesh[], hidden: Set<Mesh>): () => void {
 }
 
 const COMP_LONG = 1100;
-const CONTEXT_LONG = 760;
+const CONTEXT_LONG = 1100;
+/** The report overview's three-quarter view: front-right, above, furniture upright. */
+const OVERVIEW_DIR = new Vector3(0.82, 0.78, 1.2);
 
 /** One card per cut piece. The small picture is the whole piece of furniture, this component orange, so its place
  * is obvious. The large picture is that component alone, measured on its own axes. A section, when one picture
  * cannot show a real rectangular end, stays on the same card. */
 async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[], rows: ScheduleRow[], meshesOf: Map<string, Mesh[]>, frontSet: Set<string>): Promise<CapturedComponent[]> {
-  const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.42, metalness: 0.04, side: DoubleSide });
-  const ghost = new MeshStandardMaterial({ color: "#6E6860", transparent: true, opacity: 0.32, roughness: 0.85, depthWrite: false, side: DoubleSide });
+  const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.38, metalness: 0.04, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const ghost = new MeshStandardMaterial({ color: "#8E8880", roughness: 0.72, metalness: 0.02, side: DoubleSide });
+  const veil = new MeshStandardMaterial({ color: "#C4BEB6", transparent: true, opacity: 0.2, roughness: 0.85, depthWrite: false, side: DoubleSide });
   const out: CapturedComponent[] = [];
   const whole = unionBox(all);
   try {
@@ -428,59 +432,108 @@ async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[]
       const alone = new Set(all.filter((m) => !own.has(m)));
       const doors = new Set<Mesh>();
       for (const id of frontSet) for (const m of meshesOf.get(id) ?? []) if (!shown.has(m)) doors.add(m);
-      const context = placeInFurniture(whole, frame, copies, all, doors);
+      const context = placeInFurniture(whole, copies, all, doors);
       const made = bestPieceView(frame, piece, all, alone, narrow);
-      if (!made) continue;
+      if (!made || !context) continue;
       const endOn = [1, 2].some((axis) => frame.extent[axis] > 0.012 && axisScreen(frame, axis, made.camera) < 0.08);
       // A section only when it is a real rectangle. A sculpted end stays an envelope in the summary.
       const section = endOn && leans(frame) && !frame.approximate[1] ? sectionView(frame, narrow) : null;
-      const room: CapturedComponent["room"] = section || frame.extent[0] >= 1.15 ? "full" : "half";
+      const share = projectedArea(unionBox(copies), context.camera) / Math.max(projectedArea(whole, context.camera), 1e-6);
+      const detail = share < 0.1 || frame.extent[0] < 0.22 || context.hidden.size > 0 ? installationDetail(whole, piece, context.dir) : null;
+      // A wide assembly, a zoom, or a section needs the page. A compact piece can share one.
+      const room: CapturedComponent["room"] = section || detail || context.aspect >= 1.15 || frame.extent[0] >= 1 ? "full" : "half";
       const views: ComponentView[] = [];
-      const take = async (role: ComponentRole, camera: OrthographicCamera, aspect: number, hidden: Set<Mesh>, highlight: Set<Mesh>, opacity: number, measure: boolean, long: number) => {
-        ghost.opacity = opacity;
-        const restore = showPiece(scene, all, highlight, hidden, orange, ghost);
+      const take = async (role: ComponentRole, camera: OrthographicCamera, aspect: number, hidden: Set<Mesh>, highlight: Set<Mesh>, measure: boolean, long: number, veiled: Set<Mesh> = new Set(), seen: boolean = false) => {
+        const restore = showPiece(scene, all, highlight, hidden, orange, ghost, veil, veiled);
         try {
           const [w, h] = aspect >= 1 ? [long, Math.round(long / aspect)] : [Math.round(long * aspect), long];
           const image = await shot(renderer, scene, camera, w, h);
           const projected = measure ? dims3.map((d) => project(d, camera, w, h, all, hidden, own, "piece")) : [];
           const dims = projected.filter((d): d is DrawnDim => d !== null && d.visible);
           const summary = measure ? dims3.filter((d) => !dims.some((x) => x.id === d.id)).map((d) => ({ label: d.label, value: d.value, unit: d.unit, approximate: d.approximate })) : [];
-          views.push({ role, image, width: w, height: h, dims, summary });
+          const mark = measure ? undefined : seen ? visiblePixel(highlight, camera, w, h, all, hidden) : screenPoint(piece, camera, w, h);
+          views.push({ role, image, width: w, height: h, dims, summary, ...(mark ? { mark } : {}) });
         } finally {
           restore();
         }
       };
-      if (context) await take("context", context.camera, context.aspect, context.hidden, shown, 0.32, false, CONTEXT_LONG);
-      await take("isolated", made.camera, made.aspect, alone, own, 0.15, true, COMP_LONG);
-      if (section) await take("section", section.camera, section.aspect, alone, own, 0.15, true, COMP_LONG);
+      await take("context", context.camera, context.aspect, context.hidden, shown, false, CONTEXT_LONG, new Set(), true);
+      if (detail) {
+        const covered = visibleShare(copies, detail.camera, all, context.hidden) < 0.4 ? occluders(copies, detail.camera, all, context.hidden) : new Set<Mesh>();
+        for (const m of context.hidden) covered.delete(m);
+        for (const m of shown) covered.delete(m);
+        await take("detail", detail.camera, detail.aspect, context.hidden, shown, false, CONTEXT_LONG, covered);
+      }
+      await take("isolated", made.camera, made.aspect, alone, own, true, COMP_LONG);
+      if (section) await take("section", section.camera, section.aspect, alone, own, true, COMP_LONG);
       const thin = views.find((v) => v.role === "isolated")?.summary.find((d) => d.label === "thickness" && d.unit === "mm");
       out.push({ ref: row.ref, views, room, detail: thin ? { label: "thickness", value: thin.value, unit: "mm" } : null });
     }
   } finally {
     orange.dispose();
     ghost.dispose();
+    veil.dispose();
   }
   return out;
 }
 
-/** A camera on the whole piece of furniture that still shows where this component is installed. */
-function placeInFurniture(whole: Box3, frame: ComponentFrame, copies: Mesh[], all: Mesh[], doors: Set<Mesh>): { camera: OrthographicCamera; aspect: number; hidden: Set<Mesh> } | null {
-  const rank = (hidden: Set<Mesh>) => {
-    let best: { score: number; camera: OrthographicCamera; aspect: number; hidden: Set<Mesh> } | null = null;
-    for (const dir of contextDirs(frame)) {
-      const probe = orthographic(whole, dir.toArray() as V3, 1, 0.9);
-      const aspect = modelAspect(cornersOfBox(whole), probe);
-      const camera = orthographic(whole, dir.toArray() as V3, aspect, 0.9);
-      const seen = visibleShare(copies, camera, all, hidden);
-      const long = Math.min(axisScreen(frame, 0, camera) / 0.12, 1);
-      const score = seen * (0.45 + 0.55 * long);
-      if (!best || score > best.score) best = { score, camera, aspect, hidden };
-    }
-    return best;
+/** The overview angle, furniture upright. Another three-quarter view, the doors taken off, or a lower angle,
+ * only when this component cannot be seen from that angle. */
+function placeInFurniture(whole: Box3, copies: Mesh[], all: Mesh[], doors: Set<Mesh>): { camera: OrthographicCamera; aspect: number; hidden: Set<Mesh>; dir: Vector3 } | null {
+  const upright = [OVERVIEW_DIR, new Vector3(-0.82, 0.78, 1.2), new Vector3(0.82, 0.78, -1.2), new Vector3(-0.82, 0.78, -1.2)];
+  // Still upright, but low enough to see a rail or stretcher the top hides.
+  const lower = [new Vector3(1.05, 0.24, 0.85), new Vector3(-1.05, 0.24, 0.85), new Vector3(0.7, 0.22, 1.15), new Vector3(-0.7, 0.22, -1.15)];
+  const aim = (dir: Vector3, hidden: Set<Mesh>) => {
+    const box = hidden.size ? unionBox(all.filter((m) => !hidden.has(m))) : whole;
+    const frame = box.isEmpty() ? whole : box;
+    const probe = orthographic(frame, dir.toArray() as V3, 1, 0.96);
+    const aspect = modelAspect(cornersOfBox(frame), probe);
+    const camera = orthographic(frame, dir.toArray() as V3, aspect, 0.96);
+    return { camera, aspect, hidden, dir, seen: visibleShare(copies, camera, all, hidden) };
   };
-  const open = rank(new Set());
-  if (open && visibleShare(copies, open.camera, all, open.hidden) >= 0.35) return open;
-  return (doors.size ? rank(doors) : null) ?? open;
+  const consider = (best: ReturnType<typeof aim>, dir: Vector3, hidden: Set<Mesh>) => {
+    const shot = aim(dir, hidden);
+    return shot.seen > best.seen ? shot : best;
+  };
+  const primary = aim(upright[0], new Set());
+  if (primary.seen >= 0.42) return primary;
+  // A door in the way: same upright angle, the front taken off, so the inside reads as an interior.
+  const opened = doors.size ? aim(upright[0], doors) : null;
+  if (opened && opened.seen >= 0.42) return opened;
+  let best = opened && opened.seen > primary.seen ? opened : primary;
+  for (const dir of upright.slice(1)) {
+    best = consider(best, dir, new Set());
+    if (doors.size) best = consider(best, dir, doors);
+    if (best.seen >= 0.42) return best;
+  }
+  for (const dir of lower) {
+    best = consider(best, dir, new Set());
+    if (doors.size) best = consider(best, dir, doors);
+  }
+  // A lower angle only when it actually reveals the piece. The whole piece of furniture stays in the drawing.
+  if (best.seen >= 0.3 && best.seen > primary.seen) return best;
+  return !opened || primary.seen >= opened.seen ? primary : opened;
+}
+
+/** Meshes the orthographic view hits before it reaches this component. */
+function occluders(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): Set<Mesh> {
+  const own = new Set(highlight);
+  const extra = new Set(hidden);
+  const box = unionBox(highlight);
+  if (box.isEmpty()) return extra;
+  const ndc = box.getCenter(new Vector3()).project(camera);
+  if (Math.abs(ndc.x) > 1.02 || Math.abs(ndc.y) > 1.02) return extra;
+  const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+  const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+  const dir = far.clone().sub(near);
+  if (dir.lengthSq() < 1e-10) return extra;
+  const hits = new Raycaster(near, dir.normalize()).intersectObjects(all.filter((m) => !extra.has(m)), false);
+  for (const hit of hits) {
+    if (own.has(hit.object as Mesh)) break;
+    extra.add(hit.object as Mesh);
+    if (extra.size > hidden.size + 3) break;
+  }
+  return extra;
 }
 
 /** The piece alone, filling its picture, on the view that shows its shape. */
@@ -509,19 +562,55 @@ function sectionView(frame: ComponentFrame, narrow: boolean): { camera: Orthogra
   return { camera: frameCamera(frame, dir, aspect, fill), aspect };
 }
 
-/** Three-quarter views around the component, then the furniture's own elevations, so a leg under a top is not
- * photographed only from above. */
-function contextDirs(frame: ComponentFrame): Vector3[] {
-  const [a, b, c] = frame.axes;
-  const around = [1, -1].flatMap((side) => [
-    c.clone().addScaledVector(b, side * 0.45).addScaledVector(a, 0.35),
-    b.clone().addScaledVector(c, side * 0.45).add(new Vector3(0, 0.35, 0)),
-  ]);
-  const elevations = [
-    new Vector3(0.9, 0.55, 1), new Vector3(-0.9, 0.55, 1), new Vector3(0.9, 0.55, -1), new Vector3(-0.9, 0.55, -1),
-    new Vector3(1, 0.4, 0.2), new Vector3(-1, 0.4, 0.2), new Vector3(0.15, 0.45, 1), new Vector3(0.15, 0.45, -1),
-  ];
-  return [...around, ...elevations].map((d) => d.normalize());
+/** The same upright angle as the whole drawing, framed on the component and the structure it meets. */
+function installationDetail(whole: Box3, piece: Mesh[], dir: Vector3): { camera: OrthographicCamera; aspect: number } | null {
+  const box = unionBox(piece);
+  if (box.isEmpty()) return null;
+  const pad = Math.max(0.05, Math.min(whole.getSize(new Vector3()).length() * 0.1, 0.28));
+  box.expandByScalar(pad);
+  const limit = whole.clone().expandByScalar(0.03);
+  box.min.max(limit.min);
+  box.max.min(limit.max);
+  if (box.isEmpty()) return null;
+  const v = dir.toArray() as V3;
+  const probe = orthographic(box, v, 1, 0.9);
+  // The closer view sits in a wide pane. A taller frame leaves empty sides, so widen it and keep the piece whole.
+  const aspect = Math.max(modelAspect(cornersOfBox(box), probe), 1.75);
+  return { camera: orthographic(box, v, aspect, 0.9), aspect };
+}
+
+function screenPoint(meshes: Mesh[], camera: OrthographicCamera, w: number, h: number): [number, number] {
+  const p = unionBox(meshes).getCenter(new Vector3()).project(camera);
+  return [((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h];
+}
+
+/** A pixel of this component the orthographic view actually reaches, so the ID marker is not left on whatever hides it. */
+function visiblePixel(highlight: Set<Mesh>, camera: OrthographicCamera, w: number, h: number, all: Mesh[], hidden: Set<Mesh>): [number, number] | undefined {
+  const own = highlight;
+  const open = all.filter((m) => !hidden.has(m));
+  for (const mesh of highlight) {
+    const box = new Box3().setFromObject(mesh);
+    if (box.isEmpty()) continue;
+    const c = box.getCenter(new Vector3());
+    const s = box.getSize(new Vector3());
+    const pts = [c.clone()];
+    for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
+      const p = c.clone();
+      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.35);
+      pts.push(p);
+    }
+    for (const p of pts) {
+      const ndc = p.clone().project(camera);
+      if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) continue;
+      const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+      const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+      const dir = far.clone().sub(near);
+      if (dir.lengthSq() < 1e-10) continue;
+      const hit = new Raycaster(near, dir.normalize()).intersectObjects(open, false)[0];
+      if (hit && own.has(hit.object as Mesh)) return [((ndc.x + 1) / 2) * w, ((1 - ndc.y) / 2) * h];
+    }
+  }
+  return undefined;
 }
 
 /** The model's own proportions, so the context picture letterboxes instead of cutting the furniture off. */
@@ -594,7 +683,8 @@ function nearPiece(all: Mesh[], own: Set<Mesh>, corners: Vector3[], pad: number)
 
 const unionBox = (meshes: Mesh[]) => meshes.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
 
-/** How much of the piece the camera actually reaches. Each copy is sampled on its own box, so two side panels are not judged by the empty space between them. */
+/** How much of the piece an orthographic camera actually sees. Rays run parallel to the view, through the
+ * picture, not from the camera's position (that is a perspective ray and misses what the drawing shows). */
 function visibleShare(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): number {
   const own = new Set(highlight);
   const open = all.filter((m) => !hidden.has(m));
@@ -608,14 +698,18 @@ function visibleShare(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[]
     const pts = [c.clone()];
     for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
       const p = c.clone();
-      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.3);
+      p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.35);
       pts.push(p);
     }
     for (const p of pts) {
-      const dir = p.clone().sub(camera.position);
-      if (dir.lengthSq() < 1e-8) continue;
+      const ndc = p.clone().project(camera);
+      if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 1.02 || Math.abs(ndc.y) > 1.02) continue;
       total++;
-      const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(open, false)[0];
+      const near = new Vector3(ndc.x, ndc.y, -1).unproject(camera);
+      const far = new Vector3(ndc.x, ndc.y, 1).unproject(camera);
+      const dir = far.clone().sub(near);
+      if (dir.lengthSq() < 1e-10) continue;
+      const hit = new Raycaster(near, dir.normalize()).intersectObjects(open, false)[0];
       if (hit && own.has(hit.object as Mesh)) hits++;
     }
   }
@@ -646,28 +740,6 @@ function longAxesShown(box: Box3, camera: OrthographicCamera): number {
   const s = box.getSize(new Vector3());
   const axes = [0, 1, 2].sort((a, b) => s.getComponent(b) - s.getComponent(a));
   return [axes[0], axes[1]].filter((axis) => axisSpan(box, camera, axis) > 0.045).length;
-}
-
-/** Meshes that stop the camera reaching the piece, so they can be lifted for this one drawing. */
-function occluders(highlight: Mesh[], camera: OrthographicCamera, all: Mesh[], hidden: Set<Mesh>): Set<Mesh> {
-  const box = unionBox(highlight);
-  const own = new Set(highlight);
-  const c = box.getCenter(new Vector3());
-  const s = box.getSize(new Vector3());
-  const pts = [c.clone()];
-  for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
-    const p = c.clone();
-    p.setComponent(axis, c.getComponent(axis) + sign * s.getComponent(axis) * 0.28);
-    pts.push(p);
-  }
-  const blocked = new Set<Mesh>();
-  for (const p of pts) {
-    const dir = p.clone().sub(camera.position);
-    if (dir.lengthSq() < 1e-8) continue;
-    const hit = new Raycaster(camera.position, dir.normalize()).intersectObjects(all.filter((m) => !hidden.has(m)), false)[0];
-    if (hit && !own.has(hit.object as Mesh)) blocked.add(hit.object as Mesh);
-  }
-  return blocked;
 }
 
 function projectedArea(box: Box3, camera: OrthographicCamera): number {
@@ -706,19 +778,21 @@ function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boole
   });
 }
 
-/** Orange on the piece, the rest of the model at 15% with its edges drawn so the assembly still reads. Puts the scene back afterwards. */
-function showPiece(scene: Scene, all: Mesh[], highlight: Set<Mesh>, hidden: Set<Mesh>, orange: MeshStandardMaterial, ghost: MeshStandardMaterial): () => void {
+/** The piece in solid orange with a dark outline. The rest of the furniture stays a readable neutral grey. */
+function showPiece(scene: Scene, all: Mesh[], highlight: Set<Mesh>, hidden: Set<Mesh>, orange: MeshStandardMaterial, ghost: MeshStandardMaterial, veil: MeshStandardMaterial, veiled: Set<Mesh>): () => void {
   const saved = all.map((m) => ({ m, visible: m.visible, material: m.material, order: m.renderOrder }));
   const lines: LineSegments[] = [];
   for (const m of all) {
     const on = highlight.has(m);
-    m.visible = on || !hidden.has(m);
+    const glassy = veiled.has(m);
+    m.visible = on || glassy || !hidden.has(m);
     if (!m.visible) continue;
-    m.material = on ? orange : ghost;
-    m.renderOrder = on ? 2 : 0;
+    m.material = on ? orange : glassy ? veil : ghost;
+    m.renderOrder = on ? 2 : glassy ? 5 : 0;
+    if (glassy) continue;
     const edges = new LineSegments(
       new EdgesGeometry(m.geometry, 28),
-      new LineBasicMaterial(on ? { color: "#7A2E0E" } : { color: "#3A342E", transparent: true, opacity: 0.85, depthWrite: false }),
+      new LineBasicMaterial({ color: on ? "#4A1808" : "#2A2622" }),
     );
     m.updateWorldMatrix(true, false);
     edges.matrixAutoUpdate = false;

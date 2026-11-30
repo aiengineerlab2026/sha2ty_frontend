@@ -39,7 +39,7 @@ export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "
   let at = wo.views.length;
   const components = pieces.map((c) => ({
     ref: c.ref, room: c.room, detail: c.detail,
-    views: c.views.map((v) => ({ role: v.role, width: v.width, height: v.height, dims: v.dims, summary: v.summary, url: urls[at++] })),
+    views: c.views.map((v) => ({ role: v.role, width: v.width, height: v.height, dims: v.dims, summary: v.summary, mark: v.mark, url: urls[at++] })),
   }));
   return {
     version: wo.version, closed_url: urls[0], open_url: urls[1] ?? urls[0], detail_urls: [], overall: wo.overall, scale_known: wo.scaleKnown,
