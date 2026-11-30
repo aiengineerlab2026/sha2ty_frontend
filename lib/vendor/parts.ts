@@ -14,7 +14,25 @@ export type AddablePart = { type: string; price_delta?: number | null };
 /** `nameAr`: the Arabic name the vision analysis gave the part (naming "vision"); `analysisId`: its component there. */
 export type PartInfo = { id: string; name: string; nameAr?: string | null; analysisId?: string; editable: boolean; naming?: "file" | "geometry" | "ai" | "unidentified" | "vendor" | "vision" | "estimated"; estimated?: boolean; variants?: PartVariant[];
   /** What it is for the carpenter (backend services/geometry_quality.py): decorative parts are not in the parts list by default. */
-  class?: "structural" | "upholstery" | "decorative" | "other" };
+  class?: "structural" | "upholstery" | "decorative" | "other";
+  /** Rebuilt models (backend services/geometry.py): the handler that built its shape, the layout compartment it is in,
+   * the part it is mounted on (it moves with it), its sliding-door track (0 = front) and, for a light strip, its glow. */
+  geometry?: string; compartment?: string; host?: string; track?: number;
+  light?: { color: string; optional: boolean; wiring: false } };
+/** What became of each component the photo reading listed (backend hybrid.coverage). */
+export type CoverageStatus = "reconstructed" | "approximate" | "inferred" | "unsupported" | "excluded";
+export type Coverage = {
+  version: number; detected: number; built: number; truncated: boolean; note?: string; inferredParts: string[];
+  counts: Record<CoverageStatus, number>;
+  components: { component: string; name?: string; kind?: string; status: CoverageStatus; reason?: string; parts: string[]; visibility: string }[];
+};
+/** The rebuilt furniture's spatial assembly graph (backend services/layout.py): boards with their joints, and the
+ * compartments they divide the interior into (logical: no mesh of their own). */
+export type LayoutGraph = {
+  version: number; boards: { id: string; orient: "v" | "h"; pos: number; from: number; to: number; ends: Record<string, { to: string; how: string } | null>; evidence: string }[];
+  compartments: { id: string; parent: string | null; bounds: { lo: number[]; hi: number[] }; contents: string[]; kind?: string; confidence?: number }[];
+  tracks?: { count: number; doors: string[] };
+};
 /** The generated model's geometry report (backend services/geometry_quality.py): measured, repaired and left as is. */
 export type GeometryQuality = { triangles?: { original: number; afterRepair: number; ar: number | null }; repairs?: string[]; warnings?: string[]; unresolved?: string[]; manufacturing?: string };
 /** The backend's check before saving (services/model_check.py): errors are visible damage, warnings worth a look. */
@@ -91,6 +109,10 @@ export type PartDocument = {
   added?: import("./parts3d").AddedSpec[];
   /** What customers may add (the vendor's choice; backend app/services/shopper_choices.py enforces it on save). */
   addable?: AddablePart[];
+  layout?: LayoutGraph;
+  coverage?: Coverage;
+  /** Integrated light strips: shown lit, optional, no wiring. */
+  lighting?: { strips: { component: string; color: string; mountedOn?: string | null }[]; optional: boolean; defaultOn: boolean; note?: string };
 };
 export type MaterialEdit = {
   color?: string;
@@ -102,6 +124,8 @@ export type MaterialEdit = {
   metalness?: number;
   /** Metres one pattern tile covers across (its height follows the image's aspect ratio). */
   tile?: number;
+  /** An uploaded image: "tile" repeats it, "stretch" covers each face once. Absent on a library fabric or wood. */
+  fit?: "tile" | "stretch";
   /** "box": projected UVs baked into the part (its own UVs were an atlas or broken); "uv": its UVs kept. */
   mapping?: "uv" | "box";
   /** A vendor's normal map for the pattern (woods); without one, a fine relief is made from the pattern itself. */

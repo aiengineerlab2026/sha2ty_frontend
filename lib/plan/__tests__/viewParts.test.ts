@@ -64,6 +64,8 @@ test("part names in Arabic, in Arabic word order; the vendor's own Arabic name f
   assert.equal(mainName(arabicName("Left wood grain door")), "باب خشبي");
   for (const hw of ["Center door lock key ring", "Left door handle mounting foot", "Drawer slide", "مقبض 1", "مفصلة الباب"]) assert.ok(isFitting(hw), hw);
   for (const part of ["Left wood grain door", "Mirror surround top", "رف 2", "زخرفة 1"]) assert.ok(!isFitting(part), part);
+  for (const fit of ["Central hanging rail", "rail_right_upper hanging rail", "Upper sliding track", "LED strip", "led_left_1", "Light strip", "قضيب تعليق", "شريط إضاءة"]) assert.ok(isFitting(fit), fit);
+  for (const part of ["Door frame top rail", "Geometric sliding door finish area 1"]) assert.ok(!isFitting(part), part); // a frame's rail is a board
   const { isSoft } = await import("../../designs/partNames");
   for (const soft of ["Mattress", "Bed_blanket_1", "Left pillow", "مرتبة", "مخدة 2", "البطانية"]) assert.ok(isSoft(soft), soft);
   for (const part of ["Headboard", "Bed frame", "Seat cushion", "مقعد"]) assert.ok(!isSoft(part), part);

@@ -22,6 +22,25 @@ test("a tufted headboard front is projected as one piece: its bumps do not becom
   for (let v = 0; v < uv.count; v++) assert.ok(Math.abs(uv.getX(v) - p.getX(v) / 0.3) < 1e-6);
 });
 
+test("stretch maps each face from 0 to 1, so one image covers it", () => {
+  const front = new PlaneGeometry(2, 1);
+  const out = boxProject(front, { start: 0, count: front.index!.count }, one, 1, 1, undefined, "stretch");
+  const uv = out.getAttribute("uv");
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (let v = 0; v < uv.count; v++) {
+    const [u, w] = [uv.getX(v), uv.getY(v)];
+    assert.ok(u >= -1e-6 && u <= 1 + 1e-6 && w >= -1e-6 && w <= 1 + 1e-6, `${u}, ${w} inside the image`);
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, w);
+    maxV = Math.max(maxV, w);
+  }
+  close(minU, 0);
+  close(maxU, 1);
+  close(minV, 0);
+  close(maxV, 1);
+});
+
 test("a cube keeps its six real faces, each with its own projection", () => {
   const cube = new BoxGeometry(1, 1, 1);
   cube.clearGroups();

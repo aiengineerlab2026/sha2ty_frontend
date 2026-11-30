@@ -313,7 +313,7 @@ export function PlacedItemEditor({
               onLibrary={(url, tile, picked) => {
                 const paint = paints.find((entry) => entry.url === url);
                 if (paint) rememberPaint(paint);
-                else patchEdit({ ...picked, mapUrl: url, color: "#ffffff", tile });
+                else patchEdit({ ...picked, mapUrl: url, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit });
               }}
               onRepeat={(repeat) => patchEdit({ repeat })}
               onTile={(tile) => patchEdit({ tile })}

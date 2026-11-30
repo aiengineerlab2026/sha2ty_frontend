@@ -223,36 +223,31 @@ function ModelFormBody() {
     setMeshyProgress(null);
     let createdId: string | null = null;
     try {
-      const row = await supabase()
-        .from(table)
-        .insert(mine ? {
-          title: title || t("Untitled model"),
-          description,
-          width_m: numberOrNull(width),
-          height_m: numberOrNull(height),
-          depth_m: numberOrNull(depth),
-          category,
-          status: "generating",
-        } : {
-          vendor_id: ownerId,
-          title: title || t("Untitled model"),
-          description,
-          width_m: numberOrNull(width),
-          height_m: numberOrNull(height),
-          depth_m: numberOrNull(depth),
-          price: priceOrNull(price),
-          price_unit: priceUnit,
-          category,
-          shape,
-          length2_m: shape === "straight" ? null : numberOrNull(length2),
-          // Only a chosen few are stored ("All woods" is the column's null default).
-          ...(woods !== null && category === "furniture" ? { woods } : {}),
-          source,
-          provider: source === "photo" ? provider : null,
-          status: "generating",
-        })
-        .select("id")
-        .single();
+      const base = {
+        title: title || t("Untitled model"),
+        description,
+        width_m: numberOrNull(width),
+        height_m: numberOrNull(height),
+        depth_m: numberOrNull(depth),
+        category,
+        status: "generating",
+      };
+      const fields = {
+        ...base,
+        price: priceOrNull(price),
+        price_unit: priceUnit,
+        shape,
+        length2_m: shape === "straight" ? null : numberOrNull(length2),
+        // Only a chosen few are stored ("All woods" is the column's null default).
+        ...(woods !== null && category === "furniture" ? { woods } : {}),
+        source,
+        provider: source === "photo" ? provider : null,
+      };
+      const insert = (values: Record<string, unknown>) => supabase().from(table).insert(values).select("id").single();
+      let row = await insert(mine ? fields : { vendor_id: ownerId, ...fields });
+      // PGRST204: a column the database does not have yet (supabase/user_models.sql not run): the private model is
+      // still made, without the extra fields.
+      if (mine && row.error?.code === "PGRST204") row = await insert(base);
       if (row.error || !row.data) throw new Error(row.error?.message ?? t("Could not save the model."));
       const id = row.data.id as string;
       createdId = id;
@@ -303,14 +298,17 @@ function ModelFormBody() {
       }
 
       const variantUrls: { model_id: string; image_url: string; sort_order: number }[] = [];
-      for (const [index, file] of (mine ? [] : variants).entries()) {
+      for (const [index, file] of variants.entries()) {
         setProgressLabel(t("Uploading variant images…"));
         setProgressPercent(Math.min(99, 90 + Math.round(((index + 1) / variants.length) * 8)));
         const url = await uploadPublicFile(ownerId, file, `${id}/variants`);
         variantUrls.push({ model_id: id, image_url: url, sort_order: index });
       }
       if (variantUrls.length) {
-        const inserted = await supabase().from("model_variants").insert(variantUrls);
+        // model_variants belongs to catalogue models: a private model keeps its photos on its own row.
+        const inserted = mine
+          ? await supabase().from("user_models").update({ variant_urls: variantUrls.map((v) => v.image_url) }).eq("id", id)
+          : await supabase().from("model_variants").insert(variantUrls);
         if (inserted.error) throw new Error(inserted.error.message);
       }
 
@@ -485,14 +483,15 @@ function ModelFormBody() {
           {source === "photo" && <p className="-mt-2 text-xs text-slate-500">{t("Optional: sizes left empty are estimated from the photo.")}</p>}
           <CategoryPicker value={category} onChange={setCategory} />
           {/* Sha2ty's models (admins) come in every wood: the customer picks one when customising. */}
-          {category === "furniture" && vendor && !vendor.platform && <WoodsField vendorId={vendor?.id} platform={vendor?.platform} value={woods} onChange={setWoods} />}
+          {/* A customer picks from every wood, like Sha2ty: they have no vendor wood list. */}
+          {category === "furniture" && (mine || (vendor && !vendor.platform)) && <WoodsField vendorId={ownerId} platform={mine} value={woods} onChange={setWoods} />}
           {category === "furniture" && source === "photo" && (
             <div className="space-y-1.5">
               <Label htmlFor="kind">{t("Furniture type")}</Label>
               <Input id="kind" value={kind} onChange={(event) => setKind(event.target.value)} placeholder={t("e.g. corner sofa, bunk bed, armchair")} maxLength={60} required />
             </div>
           )}
-          {!mine && <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />}
+          <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">{t("Source")}</legend>
             <label className="flex items-center gap-2 text-sm">
@@ -571,7 +570,7 @@ function ModelFormBody() {
               {glbMeasured && <p className="text-xs text-slate-500">{t("Size measured from the file: {size} m. Change it below if the model was not made at real size.", { size: glbMeasured })}</p>}
             </div>
           )}
-          {!mine && <VariantsEditor kind="model" pending={variants} onPending={setVariants} />}
+          <VariantsEditor kind="model" pending={variants} onPending={setVariants} />
           {busy && progressLabel && (
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div className="flex items-center justify-between gap-3 text-sm">

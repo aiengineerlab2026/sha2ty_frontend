@@ -7,7 +7,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
-import { Box3, BufferGeometry, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix4, Mesh, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
+import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix4, Mesh, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FILL_POSITION, KEY_POSITION, STUDIO_LIGHT } from "@/lib/vendor/studioLight";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
@@ -168,6 +168,18 @@ export function loadMap(url: string, edit: MaterialEdit) {
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => {
+      // An uploaded photo stretched over the part: the picture itself, once, with no tiling repair and no weave.
+      if (edit.fit === "stretch") {
+        const texture = new Texture(image);
+        texture.colorSpace = SRGBColorSpace;
+        texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+        texture.anisotropy = maxAnisotropy;
+        texture.center.set(0, 0);
+        texture.repeat.set(1, 1);
+        texture.needsUpdate = true;
+        resolve(texture);
+        return;
+      }
       // Prepared once per fabric: the seamless image and its weave relief (canvases, baked into the GLB on save).
       const prepared = fabrics.get(url) ?? (() => {
         const color = seamlessFabric(image);
@@ -361,6 +373,24 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   // Decided from the part's geometry every time (cached), not from the stored edit: a layout saved under an older,
   // looser rule is laid out again by the current one.
   const found = inspected(original, range, scale);
+  // An uploaded photo covering each face once: projected so the image runs from edge to edge, not repeated.
+  if (edit.fit === "stretch" && mat) {
+    const from = materials(mesh).length === 1 ? original : mesh.geometry;
+    const previous = mesh.geometry;
+    mesh.geometry = boxProject(from, range, scale, 1, 1, undefined, "stretch");
+    if (previous !== original) previous.dispose();
+    texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+    texture.repeat.set(1, 1);
+    delete texture.userData.base;
+    neutralise(mat);
+    mat.map = texture;
+    mat.metalness = 0;
+    mat.roughness = edit.roughness ?? 0.85;
+    mat.normalMap = null;
+    mat.normalScale.set(0, 0);
+    paint(mat, { ...edit, repeat: undefined });
+    return "box";
+  }
   // Wood is always projected from the part's own shape, its grain along the part's longest side (a leg's height, a
   // rail's length): a model's UVs (an atlas, or laid out for something else) say nothing about where grain runs.
   const wood = edit.material?.kind === "wood";
@@ -2381,7 +2411,8 @@ export function ModelViewer({
         onRedo={shopper && fill ? undefined : redo}
         onLibrary={(mapUrl, tile, picked) => {
           if (!slot) return;
-          const next = { ...picked, mapUrl, color: "#ffffff", tile };
+          // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
+          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit };
           // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
           void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
         }}
