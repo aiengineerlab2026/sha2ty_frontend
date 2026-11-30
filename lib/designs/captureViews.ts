@@ -5,7 +5,7 @@ import { replayEdits, type Slot } from "@/components/vendor/ModelViewer";
 import { fitScale, normalizeModel, reconcileCatalogSize } from "@/lib/plan/modelNormalization";
 import { applyAnimations, attachmentsFrom, enabledAnimations, refine } from "@/lib/vendor/animation";
 import type { ItemDesign } from "@/lib/designs/schema";
-import { checkMeasurements, orientedSize, partSize, type Check, type RestBox } from "@/lib/designs/measure";
+import { checkMeasurements, componentFrame, orientedSize, partSize, type Check, type ComponentFrame, type RestBox } from "@/lib/designs/measure";
 import { isFitting, isSoft } from "@/lib/designs/partNames";
 import { partsTable, type ViewPart } from "@/lib/designs/viewParts";
 import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
@@ -22,13 +22,19 @@ import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec }
 export type DrawnDim = Omit<Dim3, "edges"> & { a: [number, number]; b: [number, number]; n: [number, number]; visible: boolean };
 /** `blocks`: where hardware shows on the picture (px boxes): no label may cover a handle or a lock. */
 export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][] };
-/** One manufacturing component, drawn in its real place: the whole model, this piece highlighted. */
+/** One manufacturing component, framed on itself. A second orthographic view of the same part has `extra`. */
 export type CapturedComponent = {
   ref: string;
   image: Blob;
   width: number;
   height: number;
   dims: DrawnDim[];
+  /** Sizes this picture cannot draw as a line (end-on, or hidden). Named beside the drawing, never dropped. */
+  summary: { label: Dim3["label"]; value: number; unit: "cm" | "mm"; approximate?: boolean }[];
+  /** How many of these fit a landscape page and stay readable. */
+  room: "quarter" | "half" | "full";
+  /** A further view of a component that already has a drawing. */
+  extra?: boolean;
   /** A thickness the chosen view shows end-on, so it is named beside the drawing instead of as a line. */
   detail: { label: "thickness"; value: number; unit: "mm" } | null;
 };
@@ -150,10 +156,11 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const inputs: PartInput[] = [...meshesOf].map(([id, ms]) => {
     const box = ms.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
     const { size, quantity } = partSize(ms);
+    const frame = ms.length === 1 ? componentFrame(ms[0]) : null;
     const row = parts.find((p) => p.id === id);
     const name = names.get(id) ?? id;
     return {
-      id, name, nameAr: row?.name_ar ?? name, box: toBox(box), size: size.toArray() as V3, quantity,
+      id, name, nameAr: row?.name_ar ?? name, box: toBox(box), size: size.toArray() as V3, shape: frame ? [...frame.extent] as V3 : undefined, quantity,
       pieces: ms.length === 1 ? piecesOf(ms[0]) : null,
       moving: moving.get(id) ?? null, added: addedType.has(id), addedType: addedType.get(id), decorative: decorative.has(id),
       soft: isSoft(name) || isSoft(row?.name_ar ?? ""), fitting: isFitting(name) || isFitting(row?.name_ar ?? ""),
@@ -385,13 +392,11 @@ function outline(scene: Scene, all: Mesh[], hidden: Set<Mesh>): () => void {
   };
 }
 
-const COMP_W = 1200;
-const COMP_H = 640;
-/** Front and back three-quarter views. The front of the furniture stays the wide face, so a side panel reads as the side of the wardrobe. */
-const COMP_DIRS: V3[] = [[0.62, 0.2, 1], [-0.62, 0.2, 1], [0.62, 0.2, -1], [-0.62, 0.2, -1], [0.4, 0.72, 1]];
+const COMP_LONG = 1100;
 
-/** One shot per piece that is cut: the whole model stays in place, that piece (and its identical copies) in orange,
- * everything else at low opacity. Doors come off only when they hide the piece. Sizes are the piece's own edges. */
+/** One drawing per cut piece, framed on that piece (not on the whole model). The piece is orange; only the parts
+ * it actually meets stay, faint, so its place in the assembly still reads. A narrow, angled or curved piece gets a
+ * second orthographic view when one picture cannot show both its length and its section. */
 async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[], rows: ScheduleRow[], meshesOf: Map<string, Mesh[]>, frontSet: Set<string>): Promise<CapturedComponent[]> {
   const orange = new MeshStandardMaterial({ color: "#E36A12", roughness: 0.42, metalness: 0.04, side: DoubleSide });
   const ghost = new MeshStandardMaterial({ color: "#6E6860", transparent: true, opacity: 0.15, roughness: 0.85, depthWrite: false, side: DoubleSide });
@@ -400,47 +405,69 @@ async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[]
     for (const row of cutRows(rows)) {
       const ids = row.ids.filter((id) => (meshesOf.get(id) ?? []).length);
       const highlight = ids.flatMap((id) => meshesOf.get(id) ?? []);
-      if (!highlight.length) continue;
+      const rep = meshesOf.get(ids[0])?.[0];
+      if (!highlight.length || !rep) continue;
       const own = new Set(highlight);
+      const frame = componentFrame(rep);
+      const narrow = frame.extent[0] >= 2.8 * Math.max(frame.extent[1], 1e-4) && frame.extent[1] <= 0.16;
+      const small = frame.extent[0] < 0.28;
+      const dims3 = pieceDims(ids[0], row.ref, frame, narrow, row.envelope);
+      const neighbors = nearPiece(all, own, frame.corners, narrow || small ? 0.14 : 0.08);
       const doors = new Set<Mesh>();
       for (const id of frontSet) for (const m of meshesOf.get(id) ?? []) if (!own.has(m)) doors.add(m);
-      const rank = (hidden: Set<Mesh>) => {
-        let best: { score: number; camera: OrthographicCamera; hidden: Set<Mesh> } | null = null;
-        const frame = new Box3();
-        for (const m of all) if (!hidden.has(m)) frame.union(new Box3().setFromObject(m));
-        if (frame.isEmpty()) return null;
-        const piece = unionBox(meshesOf.get(ids[0]) ?? highlight);
-        for (const dir of COMP_DIRS) {
-          const camera = orthographic(frame, dir, COMP_W / COMP_H, 0.84);
+      const away = new Set(all.filter((m) => !neighbors.has(m)));
+      const rank = (hidden: Set<Mesh>, dirs: Vector3[]) => {
+        let best: { score: number; camera: OrthographicCamera; hidden: Set<Mesh>; aspect: number } | null = null;
+        for (const dir of dirs) {
+          const probe = frameCamera(frame, dir, 1, narrow ? 0.58 : 0.74);
+          const aspect = projectedAspect(frame.corners, probe);
+          const camera = frameCamera(frame, dir, aspect, narrow ? 0.58 : 0.74);
           const seen = visibleShare(highlight, camera, all, hidden);
-          const readable = Math.min(Math.sqrt(projectedArea(piece, camera)) / 0.45, 1);
-          const face = longAxesShown(piece, camera) >= 2 ? 1 : 0.82;
-          const score = seen * (0.6 + 0.4 * readable) * face;
-          if (!best || score > best.score) best = { score, camera, hidden };
+          const long = Math.min(axisScreen(frame, 0, camera) / 0.5, 1);
+          const mid = Math.min(axisScreen(frame, 1, camera) / 0.14, 1);
+          const score = seen * (0.3 + 0.5 * long + 0.2 * mid);
+          if (!best || score > best.score) best = { score, camera, hidden, aspect };
         }
         return best;
       };
-      let best = rank(new Set());
-      if (!best || visibleShare(highlight, best.camera, all, best.hidden) < 0.55) best = rank(doors) ?? best;
+      let best = rank(away, viewDirs(frame));
+      const blocked = new Set<Mesh>([...away]);
+      if (!best || visibleShare(highlight, best.camera, all, best.hidden) < 0.55) {
+        for (const m of doors) blocked.add(m);
+        best = rank(blocked, viewDirs(frame)) ?? best;
+      }
       if (best && visibleShare(highlight, best.camera, all, best.hidden) < 0.55) {
-        const blocked = occluders(highlight, best.camera, all, best.hidden);
-        if (blocked.size) best = rank(new Set([...best.hidden, ...blocked])) ?? best;
+        for (const m of occluders(highlight, best.camera, all, best.hidden)) blocked.add(m);
+        best = rank(blocked, viewDirs(frame)) ?? best;
       }
       if (!best) continue;
-      const rep = unionBox(meshesOf.get(ids[0]) ?? highlight);
-      const dims3 = pieceDims(ids[0], row.ref, rep);
-      const restore = showPiece(scene, all, own, best.hidden, orange, ghost);
-      try {
-        const image = await shot(renderer, scene, best.camera, COMP_W, COMP_H);
-        const drawn = dims3
-          .map((d) => project(d, best!.camera, COMP_W, COMP_H, all, best!.hidden, own))
-          .filter((d): d is DrawnDim => d !== null)
-          .map((d) => ({ ...d, visible: true }));
-        const thin = dims3.find((d) => d.label === "thickness");
-        const detail = thin && !drawn.some((d) => d.label === "thickness") ? { label: "thickness" as const, value: thin.value, unit: "mm" as const } : null;
-        out.push({ ref: row.ref, image, width: COMP_W, height: COMP_H, dims: drawn, detail });
-      } finally {
-        restore();
+      const endOn = [1, 2].some((axis) => frame.extent[axis] > 0.012 && axisScreen(frame, axis, best.camera) < 0.08);
+      // A second view only when it shows a real section. A sculpted or tapered end is an envelope: its sizes stay
+      // in the summary instead of a picture that does not match the edges.
+      const section = endOn && leans(frame) && !frame.approximate[1];
+      const shots: { camera: OrthographicCamera; aspect: number; hidden: Set<Mesh>; extra: boolean }[] = [{ ...best, extra: false }];
+      if (section) {
+        const dir = frame.axes[0].clone();
+        const fill = narrow ? 0.62 : 0.72;
+        const aspect = projectedAspect(frame.corners, frameCamera(frame, dir, 1, fill));
+        // The end view is the section, drawn on its own. Neighbours bury those short edges, so they stay off this picture.
+        const isolated = new Set(all.filter((m) => !own.has(m)));
+        shots.push({ camera: frameCamera(frame, dir, aspect, fill), aspect, hidden: isolated, extra: true });
+      }
+      const room: CapturedComponent["room"] = frame.extent[0] >= 1.4 ? "full" : narrow || small || section || frame.approximate.some(Boolean) || row.envelope || frame.extent[0] >= 0.5 ? "half" : "quarter";
+      for (const view of shots) {
+        const restore = showPiece(scene, all, own, view.hidden, orange, ghost);
+        try {
+          const [w, h] = view.aspect >= 1 ? [COMP_LONG, Math.round(COMP_LONG / view.aspect)] : [Math.round(COMP_LONG * view.aspect), COMP_LONG];
+          const image = await shot(renderer, scene, view.camera, w, h);
+          const projected = dims3.map((d) => project(d, view.camera, w, h, all, view.hidden, own, "piece"));
+          const drawn = projected.filter((d): d is DrawnDim => d !== null && d.visible);
+          const summary = dims3.filter((d) => !drawn.some((x) => x.id === d.id)).map((d) => ({ label: d.label, value: d.value, unit: d.unit, approximate: d.approximate }));
+          const thin = summary.find((d) => d.label === "thickness" && d.unit === "mm");
+          out.push({ ref: row.ref, image, width: w, height: h, dims: drawn, summary, room, extra: view.extra || undefined, detail: thin ? { label: "thickness", value: thin.value, unit: "mm" } : null });
+        } finally {
+          restore();
+        }
       }
     }
   } finally {
@@ -448,6 +475,66 @@ async function componentShots(renderer: WebGLRenderer, scene: Scene, all: Mesh[]
     ghost.dispose();
   }
   return out;
+}
+
+/** Directions that show the part's own faces, plus one three-quarter view along those same axes. */
+function viewDirs(frame: ComponentFrame): Vector3[] {
+  const [a, b, c] = frame.axes;
+  const three = (side: number) => c.clone().addScaledVector(b, side * 0.55).addScaledVector(a, 0.28).normalize();
+  return [c.clone(), c.clone().negate(), b.clone(), b.clone().negate(), three(1), three(-1)];
+}
+
+function leans(frame: ComponentFrame): boolean {
+  const long = frame.axes[0];
+  const world = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+  return world.every((axis) => Math.abs(long.dot(axis)) < 0.97);
+}
+
+/** The camera looks along `dir` with the part's long edge upright, and the part filling `fill` of the picture. */
+function frameCamera(frame: ComponentFrame, dir: Vector3, aspect: number, fill: number): OrthographicCamera {
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+  const center = frame.center.clone();
+  const reach = Math.max(...frame.extent, 0.05);
+  const d = dir.clone().normalize();
+  const up = Math.abs(frame.axes[0].dot(d)) < 0.92 ? frame.axes[0].clone() : frame.axes[1].clone();
+  camera.up.copy(up);
+  camera.position.copy(center).addScaledVector(d, reach * 4);
+  camera.lookAt(center);
+  camera.near = reach * 0.05;
+  camera.far = reach * 20;
+  camera.updateMatrixWorld(true);
+  const local = frame.corners.map((p) => p.clone().applyMatrix4(camera.matrixWorldInverse));
+  const hx = Math.max(...local.map((c) => Math.abs(c.x)), 1e-4);
+  const hy = Math.max(...local.map((c) => Math.abs(c.y)), 1e-4);
+  const half = Math.max(hx / aspect, hy) / fill;
+  camera.left = -half * aspect;
+  camera.right = half * aspect;
+  camera.top = half;
+  camera.bottom = -half;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+  return camera;
+}
+
+function projectedAspect(points: Vector3[], camera: OrthographicCamera): number {
+  const ps = points.map((p) => p.clone().project(camera));
+  const w = Math.max(...ps.map((p) => p.x)) - Math.min(...ps.map((p) => p.x));
+  const h = Math.max(...ps.map((p) => p.y)) - Math.min(...ps.map((p) => p.y));
+  return Math.min(1.7, Math.max(0.62, w / (h || 1)));
+}
+
+function axisScreen(frame: ComponentFrame, axis: number, camera: OrthographicCamera): number {
+  const half = frame.extent[axis] / 2;
+  const a = frame.center.clone().addScaledVector(frame.axes[axis], -half).project(camera);
+  const b = frame.center.clone().addScaledVector(frame.axes[axis], half).project(camera);
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function nearPiece(all: Mesh[], own: Set<Mesh>, corners: Vector3[], pad: number): Set<Mesh> {
+  const box = new Box3().setFromPoints(corners).expandByScalar(pad);
+  const keep = new Set<Mesh>(own);
+  for (const m of all) if (!own.has(m) && new Box3().setFromObject(m).intersectsBox(box)) keep.add(m);
+  return keep;
 }
 
 const unionBox = (meshes: Mesh[]) => meshes.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
@@ -535,18 +622,32 @@ function projectedArea(box: Box3, camera: OrthographicCamera): number {
   return Math.max(0, Math.max(...xs) - Math.min(...xs)) * Math.max(0, Math.max(...ys) - Math.min(...ys));
 }
 
-/** The piece's own three edges, from its saved box. The thin one is a thickness. */
-function pieceDims(id: string, ref: string, box: Box3): Dim3[] {
-  if (box.isEmpty()) return [];
-  const size = box.getSize(new Vector3());
-  const corners: V3[] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z]);
-  const thin = ([0, 1, 2] as const).reduce((a, b) => (size.getComponent(a) <= size.getComponent(b) ? a : b));
+/** The piece's three edges on its own axes. A narrow piece (a leg, a bar) is measured outside the part. A thin
+ * board's smallest edge is its thickness. An envelope axis is labelled as one, not as a cutting size. */
+function pieceDims(id: string, ref: string, frame: ComponentFrame, narrow: boolean, envelope: boolean): Dim3[] {
+  const corners: V3[] = frame.corners.map((p) => p.toArray() as V3);
+  const [e0, e1, e2] = frame.extent;
+  // A sheet is thin against both other edges. A leg is long and slim on both, so it is not a board.
+  const sheet = !narrow && e2 <= 0.09 && e1 >= Math.max(e2 * 3, 0.08) && e0 >= e2 * 4;
+  const rail = narrow && e2 <= Math.min(e1 * 0.55, 0.045);
+  const labels: Dim3["label"][] = sheet ? ["length", "width", "thickness"] : narrow ? ["length", "cross", rail ? "thickness" : "cross"] : ["length", "width", "depth"];
+  const chains: Dim3["chain"][] = ["y:left", "x:bottom", "z:side"];
   return ([0, 1, 2] as const).flatMap((axis) => {
-    const metres = size.getComponent(axis);
+    const metres = frame.extent[axis];
     if (metres < 1e-4) return [];
-    const isThin = axis === thin && metres <= 0.06;
-    const label = isThin ? "thickness" : (["width", "height", "depth"] as const)[axis];
-    return [{ id: `${id}:${label}:${axis}`, ref, label, value: isThin ? Math.round(metres * 1000) : Math.round(metres * 1000) / 10, unit: isThin ? "mm" as const : "cm" as const, edges: edgesAlong(corners, axis), priority: isThin ? 2 as const : 1 as const, chain: "inside" as const, rank: 0, placement: "inside" as const }];
+    const label = labels[axis];
+    const thin = label === "thickness";
+    const approximate = envelope || frame.approximate[axis];
+    return [{
+      id: `${id}:${label}:${axis}`, ref, label,
+      value: thin ? Math.round(metres * 1000) : Math.round(metres * 1000) / 10,
+      unit: thin ? "mm" as const : "cm" as const,
+      edges: edgesAlong(corners, axis),
+      priority: thin ? 2 as const : 1 as const,
+      chain: narrow ? chains[axis] : "inside" as const,
+      rank: axis, placement: narrow ? "outside" as const : "inside" as const,
+      approximate,
+    }];
   });
 }
 
@@ -600,13 +701,14 @@ async function shot(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCa
 /** A dimension on one picture (`own`: the measured part's meshes): the candidate edge that suits its lane (the outer side of its chain; for a size on
  * the part itself, the edge nearest the camera that is not hidden), its two ends in picture pixels and the outward
  * normal its lanes step along. An edge seen end-on (the axis toward the camera) is not drawn on this view (null). */
-function project(d: Dim3, camera: PerspectiveCamera | OrthographicCamera, w: number, h: number, all: Mesh[], hidden: Set<Mesh>, own: Set<Mesh>): DrawnDim | null {
+function project(d: Dim3, camera: PerspectiveCamera | OrthographicCamera, w: number, h: number, all: Mesh[], hidden: Set<Mesh>, own: Set<Mesh>, outward: "piece" | "scene" = "scene"): DrawnDim | null {
   const px = (p: V3): [number, number] => {
     const v = new Vector3(...p).project(camera);
     return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
   };
   const centre = new Box3();
-  for (const m of all) if (!hidden.has(m) && m.visible !== false) centre.union(new Box3().setFromObject(m));
+  const basis = outward === "piece" && own.size ? [...own] : all.filter((m) => !hidden.has(m) && m.visible !== false);
+  for (const m of basis) centre.union(new Box3().setFromObject(m));
   const c = px(centre.getCenter(new Vector3()).toArray() as V3);
   const edges = d.edges.map(([a, b]) => ({ a: px(a), b: px(b), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] as V3 }))
     .filter((e) => Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) >= 0.012 * Math.max(w, h));
@@ -631,12 +733,12 @@ function project(d: Dim3, camera: PerspectiveCamera | OrthographicCamera, w: num
     const hit = ray.intersectObjects(all.filter((m) => !hidden.has(m) && !own.has(m)), false)[0];
     return !hit || hit.distance >= from.distanceTo(target) - 0.012;
   };
-  const best = d.placement === "inside" ? ranked.find(seen) ?? ranked[0] : ranked[0];
+  const best = ranked.find(seen) ?? ranked[0];
   const len = Math.hypot(best.b[0] - best.a[0], best.b[1] - best.a[1]) || 1;
   let n: [number, number] = [-(best.b[1] - best.a[1]) / len, (best.b[0] - best.a[0]) / len];
   const mx = (best.a[0] + best.b[0]) / 2, my = (best.a[1] + best.b[1]) / 2;
   if (n[0] * (mx - c[0]) + n[1] * (my - c[1]) < 0) n = [-n[0], -n[1]];
   const { edges: _edges, ...rest } = d;
   void _edges;
-  return { ...rest, a: best.a, b: best.b, n, visible: d.placement === "outside" || seen(best) };
+  return { ...rest, a: best.a, b: best.b, n, visible: seen(best) };
 }

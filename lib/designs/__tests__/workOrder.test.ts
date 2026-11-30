@@ -61,6 +61,17 @@ test("a fused group that cannot be told apart is an assembly envelope to verify,
   assert.equal(kindOf(mixed), "assembly"); // a seat frame fused with its legs: not separable
 });
 
+test("an angled leg is measured along itself, not by the box it leans in", () => {
+  const lean = part("leg", "Leg 1", box([0, 0, 0], [0.29, 0.65, 0.08]), { shape: [0.7, 0.04, 0.04] });
+  assert.equal(kindOf(lean), "leg");
+  const [row] = schedule([lean]);
+  assert.equal(row.envelope, false);
+  assert.deepEqual(row.dims, { length: 70, cross_a: 4, cross_b: 4 });
+  const top = part("top", "Tabletop", box([0, 0.63, 0], [1.9, 0.697, 0.6]), { shape: [1.9, 0.6, 0.067] });
+  assert.equal(kindOf(top), "board");
+  assert.equal(schedule([top])[0].dims.thickness, 67);
+});
+
 test("only identical parts share a schedule row; different shelves are separate rows", () => {
   const shelf = (id: string, w: number) => part(id, "Shelf", box([0, 0.5, 0], [w, 0.518, 0.45]));
   const rows = schedule([shelf("s1", 0.6), shelf("s2", 0.6), shelf("s3", 0.55)]);

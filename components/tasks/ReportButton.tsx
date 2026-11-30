@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FileDown, Loader2 } from "lucide-react";
+import { FileDown, Loader2, Printer } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useLocale, useT } from "@/lib/i18n";
 import { itemOfSpec, makeRequestViews, outdatedViews } from "@/lib/designs/requestViews";
@@ -13,7 +13,7 @@ import type { DesignSpec, RequestViews } from "@/lib/tasks";
 /** `spec`: the request's model: when its pictures are older than this app's (no part pictures…), they are made again
  * here, in the browser, before the report is asked for, and sent with it (whoever downloads gets every picture).
  * `before`: how the customer's own page makes them (it also stores them on the request). */
-export function ReportButton({ taskId, className = "", spec, before }: { taskId: string; className?: string; spec?: DesignSpec; before?: () => Promise<RequestViews | null> }) {
+export function ReportButton({ taskId, className = "", spec, before, compact = false }: { taskId: string; className?: string; spec?: DesignSpec; before?: () => Promise<RequestViews | null>; compact?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [busy, setBusy] = useState<false | "pictures" | "report">(false);
@@ -58,14 +58,16 @@ export function ReportButton({ taskId, className = "", spec, before }: { taskId:
   };
 
   return (
-    <span className={`inline-flex flex-col items-end gap-1 ${className}`}>
+    <span className={`inline-flex flex-col gap-1 ${compact ? "items-stretch" : "items-end"} ${className}`}>
       <button
         type="button"
         disabled={Boolean(busy)}
         onClick={() => void download()}
-        className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-brand-navy shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+        className={compact
+          ? "inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-brand-navy shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+          : "inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-brand-navy shadow-sm transition hover:bg-slate-50 disabled:opacity-60"}
       >
-        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <FileDown className="size-4" aria-hidden />} {busy === "pictures" ? t("Preparing the model pictures…") : t("Download report (PDF)")}
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : compact ? <Printer className="size-4" aria-hidden /> : <FileDown className="size-4" aria-hidden />} {busy === "pictures" ? t("Preparing the model pictures…") : compact ? t("Print request") : t("Download report (PDF)")}
       </button>
       {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
     </span>

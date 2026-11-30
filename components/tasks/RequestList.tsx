@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ArrowRight, CalendarDays, Gavel, Loader2, MapPin, Package, Plus, Ruler, Trash2, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/shatably/Header";
+import { ReportButton } from "@/components/tasks/ReportButton";
 import { authSession } from "@/lib/auth/client";
 import { reconcileMetres } from "@/lib/plan/modelNormalization";
 import { formatPrice } from "@/lib/plan/pricing";
@@ -156,7 +157,7 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
               { icon: MapPin, label: "Location", value: task.location || "—" },
             ];
             return (
-              <li key={task.id} className="relative">
+              <li key={task.id} className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-200 hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/5">
                 {as === "customer" && (
                   <button
                     type="button"
@@ -171,7 +172,7 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
                 )}
                 <Link
                   href={`/tasks/${task.id}`}
-                  className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-200 hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber"
+                  className="flex flex-1 flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-amber"
                 >
                   {/* The model on a soft studio backdrop, status on the image. */}
                   <span className="relative block h-52 w-full bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_60%,#e2e8f0_100%)]">
@@ -217,13 +218,17 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
                     </span>
                   </span>
 
-                  <span className="border-t border-slate-100 bg-slate-50/50 p-4">
-                    <span className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors group-hover:bg-slate-800">
-                      {as === "customer" ? t("View bids & chat") : mine ? t("View your bid") : t("View & bid")}
-                      <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden />
-                    </span>
-                  </span>
                 </Link>
+                <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/50 p-4">
+                  <ReportButton compact taskId={task.id} spec={design} />
+                  <Link
+                    href={`/tasks/${task.id}`}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors group-hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber"
+                  >
+                    {as === "customer" ? t("View bids & chat") : mine ? t("View your bid") : t("View & bid")}
+                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden />
+                  </Link>
+                </div>
               </li>
             );
           })}
