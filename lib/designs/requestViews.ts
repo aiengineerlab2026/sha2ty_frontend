@@ -23,13 +23,24 @@ export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "
     }
   };
   const pieces = wo.components;
+  const seen = new Map<string, number>();
+  const names = pieces.flatMap((c) => c.views.map((v) => {
+    const key = `${c.ref}-${v.role}`;
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    return n ? `${key}-${n}.png` : `${key}.png`;
+  }));
   const [appearance_url, ...urls] = await Promise.all([
     up(wo.appearance, "appearance.png"),
     ...wo.views.map((v) => up(v.image, `${v.key}.png`)),
-    ...pieces.map((c, i) => up(c.image, `${c.ref}-${i}.png`)),
+    ...pieces.flatMap((c) => c.views.map((v) => v.image)).map((image, i) => up(image, names[i])),
   ]);
   const views = wo.views.map((v, i) => ({ key: v.key, width: v.width, height: v.height, camera: v.camera, title: v.title, technical: v.technical, dims: v.dims, blocks: v.blocks, url: urls[i] }));
-  const components = pieces.map((c, i) => ({ ref: c.ref, width: c.width, height: c.height, dims: c.dims, detail: c.detail, summary: c.summary, room: c.room, extra: c.extra, url: urls[wo.views.length + i] }));
+  let at = wo.views.length;
+  const components = pieces.map((c) => ({
+    ref: c.ref, room: c.room, detail: c.detail,
+    views: c.views.map((v) => ({ role: v.role, width: v.width, height: v.height, dims: v.dims, summary: v.summary, url: urls[at++] })),
+  }));
   return {
     version: wo.version, closed_url: urls[0], open_url: urls[1] ?? urls[0], detail_urls: [], overall: wo.overall, scale_known: wo.scaleKnown,
     opened: wo.opened, parts: wo.parts, checks: wo.checks,

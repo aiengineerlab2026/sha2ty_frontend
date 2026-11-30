@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Box3, BoxGeometry, ConeGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
-import { axisTexts, checkMeasurements, componentFrame, orientedSize, partSize, tableRows, type RestBox } from "../measure";
+import { axisTexts, checkMeasurements, componentFrame, componentFrameOf, orientedSize, partSize, tableRows, type RestBox } from "../measure";
 import type { ViewPart } from "../viewParts";
 
 const box = (w: number, h: number, d: number) => new Mesh(new BoxGeometry(w, h, d), new MeshStandardMaterial());
@@ -82,6 +82,18 @@ test("a splayed leg is measured along itself, whether the lean is a rotation or 
 
   const straight = componentFrame(box(1.9, 0.04, 0.7));
   assert.ok(Math.abs(straight.extent[0] - 1.9) < 0.01 && Math.abs(straight.extent[2] - 0.04) < 0.005);
+});
+
+test("several meshes of one component are measured together, not from the first mesh", () => {
+  const shaft = box(0.04, 0.4, 0.04);
+  shaft.position.y = 0.2;
+  const foot = box(0.04, 0.3, 0.04);
+  foot.position.y = 0.55;
+  shaft.updateMatrixWorld(true);
+  foot.updateMatrixWorld(true);
+  const frame = componentFrameOf([shaft, foot]);
+  assert.ok(Math.abs(frame.extent[0] - 0.7) < 0.02, `combined length ${frame.extent[0]}`);
+  assert.ok(componentFrame(shaft).extent[0] < 0.45, "the shaft alone is not the whole piece");
 });
 
 test("a foot wider than its shaft keeps the length and marks the section as an envelope", () => {
