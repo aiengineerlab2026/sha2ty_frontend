@@ -95,7 +95,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 19; // 19: a component is measured and framed on its own axes (18: every physical component, at its real size)
+export const WORK_ORDER_VERSION = 20; // 20: each component card shows where it sits and the piece alone (19: measured on its own axes)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -271,8 +271,8 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
 /** Every physical component the report draws. Not hardware, upholstery or bedding. An assembly or a fused
  * piece is included with its envelope, which is not a cutting size. The backend `manufacturing_rows` matches this. */
 /** Refs of the reportable components that have no picture drawn in place on the model (captured or uploaded). */
-export function missingComponents(schedule: ScheduleRow[], components: { ref: string; url?: string; image?: unknown }[] | undefined): string[] {
-  const drawn = new Set((components ?? []).filter((c) => c.url || c.image).map((c) => c.ref));
+export function missingComponents(schedule: ScheduleRow[], components: { ref: string; url?: string; image?: unknown; views?: { url?: string; image?: unknown }[] }[] | undefined): string[] {
+  const drawn = new Set((components ?? []).filter((c) => c.url || c.image || c.views?.some((v) => v.url || v.image)).map((c) => c.ref));
   return cutRows(schedule).map((r) => r.ref).filter((ref) => !drawn.has(ref));
 }
 

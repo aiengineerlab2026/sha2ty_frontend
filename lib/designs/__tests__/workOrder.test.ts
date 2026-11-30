@@ -203,4 +203,6 @@ test("drawings stored without every cut component's picture in place are made ag
   assert.deepEqual(missingComponents(rows, [{ ref: refs[0], url: "https://files/P1.png" }]), [refs[1]]);
   assert.deepEqual(missingComponents(rows, [{ ref: refs[0], url: "" }, { ref: refs[1], url: "https://files/P2.png" }]), [refs[0]], "an upload that never finished");
   assert.deepEqual(missingComponents(rows, refs.map((ref) => ({ ref, url: `https://files/${ref}.png` }))), []);
+  assert.deepEqual(missingComponents(rows, [{ ref: refs[0], views: [{ url: "https://files/P1-context.png" }, { url: "https://files/P1-isolated.png" }] }]), [refs[1]]);
+  assert.deepEqual(missingComponents(rows, [{ ref: refs[0], views: [] }]), refs, "a card with no picture is not drawn");
 });

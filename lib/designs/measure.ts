@@ -43,10 +43,8 @@ export type ComponentFrame = {
 
 /** The part's own measurement frame. A rotation stored on the node and a rotation baked into the vertices both
  * come out on the piece's edges: the tighter of the node's own axes and the axes of the vertices themselves. */
-export function componentFrame(mesh: Mesh): ComponentFrame {
-  const points = worldPoints(mesh);
-  if (points.length < 4) return frameFromBox(new Box3().setFromObject(mesh));
-  const local = localAxes(mesh);
+function frameFromPoints(points: Vector3[], local: [Vector3, Vector3, Vector3] | null, fallback: Box3): ComponentFrame {
+  if (points.length < 4) return frameFromBox(fallback);
   const localFrame = local ? extentsAlong(points, local) : null;
   const pca = extentsAlong(points, principalAxes(points));
   const useLocal = localFrame && localFrame.volume <= pca.volume * 1.08;
@@ -56,6 +54,22 @@ export function componentFrame(mesh: Mesh): ComponentFrame {
   const extent = order.map((i) => chosen.extent[i]) as [number, number, number];
   const { center, corners } = boxOf(axes, chosen.bounds, order);
   return { center, axes, extent, corners, approximate: approximateAxes(points, axes, extent) };
+}
+
+export function componentFrame(mesh: Mesh): ComponentFrame {
+  return frameFromPoints(worldPoints(mesh), localAxes(mesh), new Box3().setFromObject(mesh));
+}
+
+/** Every mesh of one physical component, not whichever mesh happens to be first. Meshes that share an
+ * orientation keep that orientation; ones that do not are measured from the shape of all of them together. */
+export function componentFrameOf(meshes: Mesh[]): ComponentFrame {
+  if (!meshes.length) return frameFromBox(new Box3(new Vector3(), new Vector3()));
+  if (meshes.length === 1) return componentFrame(meshes[0]);
+  const box = meshes.reduce((b, m) => b.union(new Box3().setFromObject(m)), new Box3());
+  const locals = meshes.map(localAxes);
+  const first = locals[0];
+  const aligned = Boolean(first && locals.every((axes) => axes && axes.every((axis, i) => Math.abs(axis.dot(first[i])) > 0.98)));
+  return frameFromPoints(meshes.flatMap((m) => worldPoints(m)), aligned && first ? first : null, box);
 }
 
 function worldPoints(mesh: Mesh): Vector3[] {
