@@ -28,6 +28,9 @@ export type PartInput = {
   box: Box;
   /** Its size along its own axes, put on the furniture's axes (orientedSize), and how many alike pieces it holds. */
   size: V3;
+  /** The same piece measured on the axes of its geometry (a leaned leg's real length and section). Shape tests use
+   * this; `size` stays the furniture's width, height and depth for an envelope. */
+  shape?: V3;
   quantity: number;
   /** The connected pieces of its geometry (a fused "legs" mesh is four legs), each measured along its own principal
    * axis; null when it is one piece or could not be split. */
@@ -83,6 +86,8 @@ export type Dim3 = {
   chain: "x:bottom" | "x:top" | "y:left" | "y:right" | "z:side" | "inside";
   rank: number;
   placement: "outside" | "inside";
+  /** The straight envelope of a bend or a changing section, not a size to cut. */
+  approximate?: boolean;
   /** A component number on the assembly (P3), not a cutting size. The size is on that component's own drawing. */
   marker?: boolean;
 };
@@ -90,7 +95,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 18; // 18: every physical component is drawn, at its real size (17: a saved picture on the mesh)
+export const WORK_ORDER_VERSION = 19; // 19: a component is measured and framed on its own axes (18: every physical component, at its real size)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -109,26 +114,30 @@ const ROD = /\b(rods?|rails?|hanging)\b|ماسورة|شماعة/i;
 const PLINTH = /\b(plinth|kick|skirting|base ?rail)\b|وزرة/i; // (قاعدة is also a chair's seat base: never a plinth)
 const words = (p: PartInput) => `${p.name.replace(/[_\-.]+/g, " ")} ${p.nameAr}`;
 
-/** A board: one side thin (≤ 6 cm), the next at least 2× it and the longest at least 4× it (a plinth strip
- * 118 × 8.7 × 3.8 cm is a 38 mm board; a 4 × 4 × 44 cm leg is not). */
+/** A board: one side thin (≤ 9 cm), the next at least 2× it and the longest at least 4× it (a plinth strip
+ * 118 × 8.7 × 3.8 cm is a 38 mm board; a 6.7 cm tabletop is a board; a 4 × 4 × 44 cm leg is not). */
 export function isBoard(s: V3): boolean {
   const [a, b, c] = [...s].sort((x, y) => x - y);
-  return a <= 0.06 && b >= 2 * a && c >= 4 * a;
+  return a <= 0.09 && b >= 2 * a && c >= 4 * a;
 }
 
 /** What a part is for the carpenter, from its shape, its name and the material chosen for it. */
+/** The size a carpenter cuts: the piece's own axes when they differ from the box it leans inside. */
+const cutSize = (p: PartInput): V3 => p.shape ?? p.size;
+
 export function kindOf(p: PartInput): Kind {
   const w = words(p);
+  const shape = cutSize(p);
   if (p.fitting) return "hardware";
   if (p.decorative || p.soft) return "decorative";
   if (p.material === "glass" || p.material === "mirror" || (GLASS.test(w) && !SUPPORT.test(w))) return "glass";
   if (p.material === "fabric" || p.material === "leather") return "upholstery";
   if (p.addedType === "leg") return "leg"; // the customer added it as a leg
-  if (LEG.test(w)) return legPieces(p) || isLegShape(p.size) ? "leg" : "assembly";
-  if (p.pieces && p.pieces.length > 1 && !isBoard(p.size)) return "assembly";
-  if (isBoard(p.size)) return "board";
+  if (LEG.test(w)) return legPieces(p) || isLegShape(shape) ? "leg" : "assembly";
+  if (p.pieces && p.pieces.length > 1 && !isBoard(shape)) return "assembly";
+  if (isBoard(shape)) return "board";
   // an unnamed post is a leg only when it stands upright (a horizontal rail is not)
-  return isLegShape(p.size) && p.size[1] >= Math.max(p.size[0], p.size[2]) ? "leg" : "assembly";
+  return isLegShape(shape) && p.size[1] >= Math.max(p.size[0], p.size[2]) ? "leg" : "assembly";
 }
 
 /** One elongated post: its longest side at least 3× the next, the cross-section at most 15 cm. */
@@ -217,16 +226,17 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
       continue;
     }
     const [w, h, d] = p.size;
+    const cut = cutSize(p);
     if (kind === "leg") {
       const legs = legPieces(p);
       if (legs) {
         for (const { piece, count } of alike(legs)) put(p, "leg", { length: cm(piece.length), cross_a: cm(piece.cross[0]), cross_b: cm(piece.cross[1]) }, count, false, false);
       } else {
-        const [a, b, c] = [...p.size].sort((x, y) => x - y);
+        const [a, b, c] = [...cut].sort((x, y) => x - y);
         put(p, "leg", { length: cm(c), cross_a: cm(b), cross_b: cm(a) }, p.quantity, false, false);
       }
     } else if (kind === "board") {
-      const [t, b, c] = [...p.size].sort((x, y) => x - y);
+      const [t, b, c] = [...cut].sort((x, y) => x - y);
       put(p, "board", { length: cm(c), width: cm(b), thickness: mm(t) }, p.quantity, false, false);
     } else if (kind === "glass") {
       // its thin side the thickness; of the other two, the upright one (or the longer) its height

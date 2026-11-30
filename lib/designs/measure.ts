@@ -29,6 +29,192 @@ export function orientedSize(mesh: Mesh): { size: Vector3; axes: [Axis, Axis, Ax
   return { size, axes: best };
 }
 
+/** One part measured on its own axes, not the world box around it. `axes[0]` is the long direction (a splayed leg's
+ * real length, not the vertical height of the box it leans in). `extent` is the full size along each axis, metres.
+ * `approximate` is set per axis when that size is only the straight envelope (the piece bends, or its section
+ * changes along the length) and must not be cut as an exact size. */
+export type ComponentFrame = {
+  center: Vector3;
+  axes: [Vector3, Vector3, Vector3];
+  extent: [number, number, number];
+  corners: Vector3[];
+  approximate: [boolean, boolean, boolean];
+};
+
+/** The part's own measurement frame. A rotation stored on the node and a rotation baked into the vertices both
+ * come out on the piece's edges: the tighter of the node's own axes and the axes of the vertices themselves. */
+export function componentFrame(mesh: Mesh): ComponentFrame {
+  const points = worldPoints(mesh);
+  if (points.length < 4) return frameFromBox(new Box3().setFromObject(mesh));
+  const local = localAxes(mesh);
+  const localFrame = local ? extentsAlong(points, local) : null;
+  const pca = extentsAlong(points, principalAxes(points));
+  const useLocal = localFrame && localFrame.volume <= pca.volume * 1.08;
+  const chosen = useLocal && localFrame ? localFrame : pca;
+  const order = [0, 1, 2].sort((i, j) => chosen.extent[j] - chosen.extent[i] || i - j);
+  const axes = order.map((i) => chosen.axes[i]) as [Vector3, Vector3, Vector3];
+  const extent = order.map((i) => chosen.extent[i]) as [number, number, number];
+  const { center, corners } = boxOf(axes, chosen.bounds, order);
+  return { center, axes, extent, corners, approximate: approximateAxes(points, axes, extent) };
+}
+
+function worldPoints(mesh: Mesh): Vector3[] {
+  const pos = mesh.geometry.getAttribute("position");
+  if (!pos) return [];
+  mesh.updateWorldMatrix(true, false);
+  const step = Math.max(1, Math.floor(pos.count / 2500));
+  const out: Vector3[] = [];
+  for (let i = 0; i < pos.count; i += step) out.push(new Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+  return out;
+}
+
+function localAxes(mesh: Mesh): [Vector3, Vector3, Vector3] | null {
+  mesh.updateWorldMatrix(true, false);
+  const e = mesh.matrixWorld.elements;
+  const cols = [0, 1, 2].map((i) => new Vector3(e[4 * i], e[4 * i + 1], e[4 * i + 2]));
+  if (cols.some((c) => c.lengthSq() < 1e-10)) return null;
+  return cols.map((c) => c.normalize()) as [Vector3, Vector3, Vector3];
+}
+
+/** Eigenvectors of the point cloud, longest spread first. */
+function principalAxes(points: Vector3[]): [Vector3, Vector3, Vector3] {
+  const n = points.length;
+  const mean = points.reduce((s, p) => s.add(p), new Vector3()).multiplyScalar(1 / n);
+  const c = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const p of points) {
+    const d = [p.x - mean.x, p.y - mean.y, p.z - mean.z];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) c[i][j] += d[i] * d[j];
+  }
+  const v = jacobi(c);
+  const axes = [0, 1, 2].map((i) => v[i].lengthSq() > 1e-12 ? v[i].normalize() : new Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0));
+  // Right-handed, so a corner walk stays consistent.
+  if (axes[0].clone().cross(axes[1]).dot(axes[2]) < 0) axes[2].negate();
+  return axes as [Vector3, Vector3, Vector3];
+}
+
+/** Symmetric 3×3 Jacobi. Returns the three eigenvectors. */
+function jacobi(m: number[][]): [Vector3, Vector3, Vector3] {
+  const a = m.map((row) => row.slice());
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let n = 0; n < 32; n++) {
+    let p = 0, q = 1, max = 0;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (Math.abs(a[i][j]) > max) { max = Math.abs(a[i][j]); p = i; q = j; }
+    if (max < 1e-12) break;
+    const apq = a[p][q];
+    const tau = (a[q][q] - a[p][p]) / (2 * apq);
+    const t = Math.sign(tau || 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+    const c = 1 / Math.sqrt(1 + t * t);
+    const s = t * c;
+    a[p][p] -= t * apq;
+    a[q][q] += t * apq;
+    a[p][q] = a[q][p] = 0;
+    for (let k = 0; k < 3; k++) {
+      if (k === p || k === q) continue;
+      const aik = a[k][p], aiq = a[k][q];
+      a[k][p] = a[p][k] = c * aik - s * aiq;
+      a[k][q] = a[q][k] = s * aik + c * aiq;
+    }
+    for (let k = 0; k < 3; k++) {
+      const vip = v[k][p], viq = v[k][q];
+      v[k][p] = c * vip - s * viq;
+      v[k][q] = s * vip + c * viq;
+    }
+  }
+  return [0, 1, 2].map((col) => new Vector3(v[0][col], v[1][col], v[2][col])) as [Vector3, Vector3, Vector3];
+}
+
+function extentsAlong(points: Vector3[], axes: [Vector3, Vector3, Vector3]) {
+  const bounds = axes.map((axis) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of points) {
+      const t = p.dot(axis);
+      if (t < lo) lo = t;
+      if (t > hi) hi = t;
+    }
+    return { lo, hi };
+  });
+  const extent = bounds.map((b) => Math.max(0, b.hi - b.lo)) as [number, number, number];
+  return { axes, bounds, extent, volume: extent[0] * extent[1] * extent[2] };
+}
+
+function boxOf(axes: [Vector3, Vector3, Vector3], bounds: { lo: number; hi: number }[], order: number[]) {
+  const ordered = order.map((i) => bounds[i]);
+  const center = new Vector3();
+  axes.forEach((axis, i) => center.addScaledVector(axis, (ordered[i].lo + ordered[i].hi) / 2));
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => {
+    const p = center.clone();
+    axes.forEach((axis, i) => p.addScaledVector(axis, (bits & (1 << i) ? ordered[i].hi : ordered[i].lo) - (ordered[i].lo + ordered[i].hi) / 2));
+    return p;
+  });
+  return { center, corners };
+}
+
+function frameFromBox(box: Box3): ComponentFrame {
+  const size = box.getSize(new Vector3());
+  const axes: [Vector3, Vector3, Vector3] = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+  const extent: [number, number, number] = [size.x, size.y, size.z];
+  const center = box.getCenter(new Vector3());
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+  return { center, axes, extent, corners, approximate: [false, false, false] };
+}
+
+/** A straight prism has one section. A bend makes the long axis only a chord; a changing section makes the
+ * cross-section the outer envelope, not the size to cut. */
+function approximateAxes(points: Vector3[], axes: [Vector3, Vector3, Vector3], extent: [number, number, number]): [boolean, boolean, boolean] {
+  if (extent[0] < 1e-4) return [false, false, false];
+  let lo = Infinity;
+  const along = points.map((p) => p.dot(axes[0]));
+  for (const t of along) if (t < lo) lo = t;
+  const bands: number[][] = [[], [], []];
+  const off: Vector3[][] = [[], [], []];
+  for (let i = 0; i < points.length; i++) {
+    const u = (along[i] - lo) / extent[0];
+    const band = u < 0.2 ? 0 : u > 0.8 ? 2 : 1;
+    const radial = points[i].clone().addScaledVector(axes[0], -along[i]);
+    bands[band].push(Math.hypot(radial.dot(axes[1]), radial.dot(axes[2])));
+    off[band].push(radial);
+  }
+  const radius = (xs: number[]) => (xs.length ? Math.max(...xs) : 0);
+  const [r0, r1, r2] = bands.map(radius);
+  const taper = r1 > 1e-4 && (r0 > 1e-4 || r2 > 1e-4) && Math.max(r0, r1, r2) / Math.max(1e-6, Math.min(...[r0, r1, r2].filter((r) => r > 1e-4))) > 1.35;
+  const mean = (vs: Vector3[]) => vs.reduce((s, v) => s.add(v), new Vector3()).multiplyScalar(1 / Math.max(1, vs.length));
+  const bow = off[1].length && (off[0].length || off[2].length) ? mean(off[1]).distanceTo(mean([...off[0], ...off[2]])) : 0;
+  const bend = bow > Math.max(extent[1], extent[2], 0.01) * 0.75;
+  // A rectangular bar has all four corners of its section along its middle. A foot, a taper or a round
+  // section does not: those two sizes are the box around the section, not a rectangle to cut.
+  const square = sectionFills(points, axes, along, lo, extent[0]);
+  const section = taper || bend || !square;
+  return [bend, section, section];
+}
+
+/** All four corners of the section run along the piece. A box does; a foot wider than its shaft, or a round
+ * section, does not, so that section is only the box around it. */
+function sectionFills(points: Vector3[], axes: [Vector3, Vector3, Vector3], along: number[], lo: number, length: number): boolean {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const coords: [number, number, number][] = [];
+  for (let i = 0; i < points.length; i++) {
+    const x = points[i].dot(axes[1]);
+    const y = points[i].dot(axes[2]);
+    coords.push([x, y, (along[i] - lo) / length]);
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  const mx = (x1 - x0) * 0.2, my = (y1 - y0) * 0.2;
+  if (mx < 1e-4 || my < 1e-4) return false;
+  const span = [[Infinity, -Infinity], [Infinity, -Infinity], [Infinity, -Infinity], [Infinity, -Infinity]];
+  for (const [x, y, u] of coords) {
+    const cx = x <= x0 + mx ? 0 : x >= x1 - mx ? 1 : -1;
+    const cy = y <= y0 + my ? 0 : y >= y1 - my ? 1 : -1;
+    if (cx < 0 || cy < 0) continue;
+    const bin = span[cx + cy * 2];
+    if (u < bin[0]) bin[0] = u;
+    if (u > bin[1]) bin[1] = u;
+  }
+  return span.every(([a, b]) => b - a > 0.4);
+}
+
 /** The sizes of a part's pieces on the furniture's axes and how many: alike pieces (within 1 %) one size × n; else
  * the box around them all (`axes` the world's own). */
 export function partSize(meshes: Mesh[]): { size: Vector3; quantity: number; axes: [Axis, Axis, Axis] } {

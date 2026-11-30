@@ -1722,6 +1722,7 @@ export const AR: Record<string, string> = {
   "The photos show an earlier version of the model. Regenerate them to match.": "الصور تُظهر نسخة سابقة من الموديل. أعد إنشاءها لتطابقه.",
   "Original design": "التصميم الأصلي",
   "Download report (PDF)": "تنزيل التقرير (PDF)",
+  "Print request": "طباعة الطلب",
   "Implementation requests": "طلبات التنفيذ",
   "Customers' requests to have a model made. Download a one-page report of any of them.": "طلبات العملاء لتنفيذ موديل. نزّل تقريرًا من صفحة واحدة لأي منها.",
   "No requests yet.": "لا توجد طلبات بعد.",

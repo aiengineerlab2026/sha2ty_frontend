@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
-import { axisTexts, checkMeasurements, orientedSize, partSize, tableRows, type RestBox } from "../measure";
+import { Box3, BoxGeometry, ConeGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
+import { axisTexts, checkMeasurements, componentFrame, orientedSize, partSize, tableRows, type RestBox } from "../measure";
 import type { ViewPart } from "../viewParts";
 
 const box = (w: number, h: number, d: number) => new Mesh(new BoxGeometry(w, h, d), new MeshStandardMaterial());
@@ -59,6 +59,38 @@ const part = (id: string, over: Partial<ViewPart>): ViewPart => ({
   n: 1, id, name: id, added: false, quantity: 1, material: null, color: null, width: 50, height: 50, depth: 50, thickness: 0, offsets: null, shown: true,
   name_ar: id, main_name: id, main_name_ar: id, main: true, kind: null, finish: null, board: null, board_mm: null, surface: null, surface_type: null,
   paint: null, texture: null, group: "structure", pic: null, ...over,
+});
+
+test("a splayed leg is measured along itself, whether the lean is a rotation or baked into the vertices", () => {
+  const lean = box(0.04, 0.7, 0.04);
+  lean.rotation.z = Math.PI / 9; // 20°: the world box is shorter than the leg
+  lean.updateMatrixWorld(true);
+  const turned = componentFrame(lean);
+  assert.ok(Math.abs(turned.extent[0] - 0.7) < 0.01, `length ${turned.extent[0]}`);
+  assert.ok(Math.abs(turned.extent[1] - 0.04) < 0.008 && Math.abs(turned.extent[2] - 0.04) < 0.008, `section ${turned.extent.slice(1)}`);
+  const upright = new Vector3(0, 1, 0).applyAxisAngle(new Vector3(0, 0, 1), Math.PI / 9);
+  assert.ok(Math.abs(Math.abs(turned.axes[0].dot(upright)) - 1) < 0.04, "the long axis follows the leg");
+  assert.deepEqual(turned.approximate, [false, false, false]);
+
+  const baked = box(0.04, 0.7, 0.04);
+  baked.geometry = baked.geometry.clone();
+  baked.geometry.rotateZ(Math.PI / 9);
+  baked.geometry.computeBoundingBox();
+  const fused = componentFrame(baked);
+  assert.ok(Math.abs(fused.extent[0] - 0.7) < 0.01, `baked length ${fused.extent[0]}`);
+  assert.ok(Math.abs(fused.axes[0].dot(upright)) > 0.96, "baked rotation still finds the leg");
+
+  const straight = componentFrame(box(1.9, 0.04, 0.7));
+  assert.ok(Math.abs(straight.extent[0] - 1.9) < 0.01 && Math.abs(straight.extent[2] - 0.04) < 0.005);
+});
+
+test("a foot wider than its shaft keeps the length and marks the section as an envelope", () => {
+  const foot = new Mesh(new ConeGeometry(0.05, 0.7, 4));
+  const frame = componentFrame(foot);
+  assert.ok(Math.abs(frame.extent[0] - 0.7) < 0.02, `length ${frame.extent[0]}`);
+  assert.equal(frame.approximate[0], false);
+  assert.equal(frame.approximate[1], true);
+  assert.equal(frame.approximate[2], true);
 });
 
 test("a close-up shows its table row's own numbers: identical parts once, different sizes their own rows, thickness named, each line labelled by its world axis", () => {
