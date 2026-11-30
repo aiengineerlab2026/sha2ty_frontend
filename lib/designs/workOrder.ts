@@ -49,7 +49,16 @@ export type PartInput = {
   carried: boolean;
 };
 
-export type Piece = { length: number; cross: [number, number]; center: V3; axis?: V3 };
+export type Piece = {
+  length: number;
+  cross: [number, number];
+  center: V3;
+  axis?: V3;
+  /** Triangle corners: indices into the position array this piece was split from. The piece's own surface, not the group. */
+  faces?: number[];
+  /** Diametres in metres at the two ends of the long axis, when that end is round enough to call a diameter. */
+  ends?: { upper: number; lower: number } | null;
+};
 
 export type ScheduleRow = {
   ref: string;
@@ -95,7 +104,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 21; // 21: the context view matches the overview and sits beside the piece (20: both on one card)
+export const WORK_ORDER_VERSION = 23; // 23: a permanent upholstered part is drawn too (22: a grouped mesh is split before it is measured)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -133,7 +142,9 @@ export function kindOf(p: PartInput): Kind {
   if (p.material === "glass" || p.material === "mirror" || (GLASS.test(w) && !SUPPORT.test(w))) return "glass";
   if (p.material === "fabric" || p.material === "leather") return "upholstery";
   if (p.addedType === "leg") return "leg"; // the customer added it as a leg
-  if (LEG.test(w)) return legPieces(p) || isLegShape(shape) ? "leg" : "assembly";
+  // Disconnected pieces of one mesh are legs even when the mesh is not named "leg".
+  if (legPieces(p)) return "leg";
+  if (LEG.test(w)) return isLegShape(shape) ? "leg" : "assembly";
   if (p.pieces && p.pieces.length > 1 && !isBoard(shape)) return "assembly";
   if (isBoard(shape)) return "board";
   // an unnamed post is a leg only when it stands upright (a horizontal rail is not)
@@ -153,6 +164,21 @@ export function legPieces(p: PartInput): Piece[] | null {
   const legs = ps.filter((x) => x.length >= 3 * Math.max(...x.cross) && Math.max(...x.cross) <= 0.15);
   if (legs.length < 2 || legs.length !== ps.length) return null; // rails or a seat frame fused in: not separable
   return legs;
+}
+
+/** Disconnected pieces of one mesh that are all the same kind of thing. Each is measured on its own.
+ * A seat fused with its legs, or any mix of different pieces, stays one assembly. */
+function repeatedPieces(p: PartInput): { piece: Piece; count: number; kind: Kind }[] | null {
+  const ps = p.pieces;
+  if (!ps || ps.length < 2) return null;
+  const shapeOf = (x: Piece): V3 => [x.length, x.cross[0], x.cross[1]];
+  const kindOfPiece = (x: Piece): "leg" | "board" | null => (isLegShape(shapeOf(x)) ? "leg" : isBoard(shapeOf(x)) ? "board" : null);
+  const kinds = ps.map(kindOfPiece);
+  const groups = alike(ps);
+  if (kinds.every((k) => k === "leg")) return groups.map((g) => ({ ...g, kind: "leg" }));
+  if (kinds.every((k) => k === "board")) return groups.map((g) => ({ ...g, kind: "board" }));
+  if (groups.length === 1) return [{ piece: ps[0], count: ps.length, kind: kinds[0] ?? "assembly" }];
+  return null;
 }
 
 /** Alike pieces (to 5 mm) as one row each: four legs of one length, four rails of another. */
@@ -225,6 +251,17 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
       hardware.set(family[0], f);
       continue;
     }
+    const split = repeatedPieces(p);
+    if (split) {
+      for (const { piece, count, kind: pieceKind } of split) {
+        if (pieceKind === "leg") put(p, "leg", { length: cm(piece.length), cross_a: cm(piece.cross[0]), cross_b: cm(piece.cross[1]) }, count, false, false);
+        else if (pieceKind === "board") {
+          const [t, b, c] = [piece.length, piece.cross[0], piece.cross[1]].sort((x, y) => x - y);
+          put(p, "board", { length: cm(c), width: cm(b), thickness: mm(t) }, count, false, false);
+        } else put(p, "assembly", { length: cm(piece.length), width: cm(piece.cross[0]), depth: cm(piece.cross[1]) }, count, false, false);
+      }
+      continue;
+    }
     const [w, h, d] = p.size;
     const cut = cutSize(p);
     if (kind === "leg") {
@@ -246,6 +283,9 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
       put(p, "glass", { width: cm(p.size[across]), height: cm(p.size[up]), thickness: mm(p.size[axes[0]]) }, p.quantity, false, false);
     } else if (kind === "hardware") {
       put(p, "hardware", { length: cm(Math.max(w, h, d)), diameter: mm(Math.min(w, h, d)) }, p.quantity, false, false);
+    } else if (kind === "upholstery") {
+      // The padded part's own width, height and depth. A thin side is its thickness, in centimetres, never a board to cut.
+      put(p, "upholstery", upholsteryDimsOf(p.size), p.quantity, false, false);
     } else {
       // An assembly or upholstery: its envelope (W × H × D), never a cutting size; a fused one is checked first. A
       // customer's custom solid piece is exactly its own W × H × D (not an envelope).
@@ -268,8 +308,23 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   return rows;
 }
 
-/** Every physical component the report draws. Not hardware, upholstery or bedding. An assembly or a fused
- * piece is included with its envelope, which is not a cutting size. The backend `manufacturing_rows` matches this. */
+/** The upholstered part's own sides (cm). The thin side, when it is padding rather than a span, is its thickness. */
+export function upholsteryDimsOf(size: V3): ScheduleRow["dims"] {
+  const named = ([["width", size[0]], ["height", size[1]], ["depth", size[2]]] as const).filter(([, metres]) => metres > 1e-4);
+  const dims: ScheduleRow["dims"] = {};
+  for (const [key, metres] of named) dims[key] = cm(metres);
+  const sorted = [...named].sort((a, b) => a[1] - b[1]);
+  const thin = sorted[0], mid = sorted[1];
+  if (thin && mid && thin[1] <= 0.12 && thin[1] <= mid[1] * 0.5) {
+    delete dims[thin[0]];
+    dims.thickness = cm(thin[1]);
+  }
+  return dims;
+}
+
+/** Every permanent physical component the report draws, whatever it is made of. Not hardware, and not soft
+ * bedding (that never reaches the schedule). An assembly is included with its envelope, which is not a cutting
+ * size. Upholstery is included with its own width, height, depth and thickness. The backend `manufacturing_rows` matches this. */
 /** Refs of the reportable components that have no picture drawn in place on the model (captured or uploaded). */
 export function missingComponents(schedule: ScheduleRow[], components: { ref: string; url?: string; image?: unknown; views?: { url?: string; image?: unknown }[] }[] | undefined): string[] {
   const drawn = new Set((components ?? []).filter((c) => c.url || c.image || c.views?.some((v) => v.url || v.image)).map((c) => c.ref));
@@ -278,8 +333,8 @@ export function missingComponents(schedule: ScheduleRow[], components: { ref: st
 
 export function cutRows(rows: ScheduleRow[]): ScheduleRow[] {
   return rows.filter((r) => {
-    if (r.kind === "hardware" || r.kind === "upholstery" || r.group === "fittings") return false;
-    return r.kind === "board" || r.kind === "glass" || r.kind === "leg" || r.kind === "assembly" || r.kind === "decorative";
+    if (r.kind === "hardware" || r.group === "fittings") return false;
+    return r.kind === "board" || r.kind === "glass" || r.kind === "leg" || r.kind === "assembly" || r.kind === "decorative" || r.kind === "upholstery";
   });
 }
 
@@ -473,9 +528,10 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
 
 // ---- connected pieces of a mesh (pure: positions and triangle indices) ----
 
-/** The connected pieces of a triangle mesh (vertices welded to 0.1 mm, so split UV seams stay one piece), each
- * measured along its own principal axis (its length) and the two across it (its cross-section), in the units of
- * `positions` (already in world space). At most `max` pieces; more, or one, is null (not separable). */
+/** The connected pieces of a triangle mesh (vertices welded to 0.1 mm, so split UV seams stay one piece). Pieces
+ * that merely touch are one physical piece. Each one carries its own triangles (`faces`, indices into `positions`)
+ * and is measured along its own axis, never from the box around the whole group. At most `max` pieces; more, or
+ * one, is null (not separable). */
 export function connectedPieces(positions: ArrayLike<number>, index: ArrayLike<number> | null, max = 24): Piece[] | null {
   const n = positions.length / 3;
   const key = (i: number) => `${Math.round(positions[3 * i] * 1e4)},${Math.round(positions[3 * i + 1] * 1e4)},${Math.round(positions[3 * i + 2] * 1e4)}`;
@@ -495,14 +551,66 @@ export function connectedPieces(positions: ArrayLike<number>, index: ArrayLike<n
     parent[find(c)] = a;
   }
   const groups = new Map<number, number[]>();
+  const faces = new Map<number, number[]>();
   for (let i = 0; i < n; i++) {
     const r = find(id[i]);
     const g = groups.get(r);
     if (g) g.push(i);
     else groups.set(r, [i]);
   }
+  for (let t = 0; t + 2 < tri.length; t += 3) {
+    const r = find(id[tri[t]]);
+    const f = faces.get(r);
+    const tri3 = [tri[t], tri[t + 1], tri[t + 2]];
+    if (f) f.push(...tri3);
+    else faces.set(r, [...tri3]);
+  }
   if (groups.size < 2 || groups.size > max) return null;
-  return [...groups.values()].map((vs) => principal(vs.map((i) => [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]] as V3)));
+  const raw = [...groups.keys()].map((r) => ({
+    ...principal((groups.get(r) ?? []).map((i) => [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]] as V3)),
+    faces: faces.get(r) ?? [],
+  }));
+  const merged = mergeTouching(raw, positions);
+  return merged.length >= 2 && merged.length <= max ? merged : null;
+}
+
+/** Shells that touch or overlap are one piece (a foot on its shaft). Shells with a gap between them stay separate. */
+function mergeTouching(pieces: Piece[], positions: ArrayLike<number>, gap = 0.003): Piece[] {
+  const bounds = pieces.map((p) => faceBounds(positions, p.faces ?? []));
+  const parent = pieces.map((_, i) => i);
+  const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  const near = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }) => [0, 1, 2].every((k) => a.min[k] - gap <= b.max[k] && b.min[k] - gap <= a.max[k]);
+  for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) if (near(bounds[i], bounds[j])) parent[find(j)] = find(i);
+  const groups = new Map<number, Piece[]>();
+  pieces.forEach((p, i) => {
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(p);
+    else groups.set(r, [p]);
+  });
+  return [...groups.values()].map((ps) => {
+    if (ps.length === 1) return ps[0];
+    const faces = ps.flatMap((p) => p.faces ?? []);
+    const seen = new Set<number>();
+    const points: V3[] = [];
+    for (const i of faces) {
+      if (seen.has(i)) continue;
+      seen.add(i);
+      points.push([positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]]);
+    }
+    return { ...principal(points), faces };
+  });
+}
+
+function faceBounds(positions: ArrayLike<number>, faces: number[]): { min: V3; max: V3 } {
+  const min: V3 = [Infinity, Infinity, Infinity];
+  const max: V3 = [-Infinity, -Infinity, -Infinity];
+  for (const i of faces) for (let k = 0; k < 3; k++) {
+    const v = positions[3 * i + k];
+    if (v < min[k]) min[k] = v;
+    if (v > max[k]) max[k] = v;
+  }
+  return { min, max };
 }
 
 /** A piece's length along its principal axis and its two cross sizes (extents along the axes perpendicular to it). */
@@ -530,7 +638,48 @@ export function principal(points: V3[]): Piece {
     return Math.max(...t) - Math.min(...t);
   };
   const [x, y] = [extent(b), extent(d)].sort((p, q) => q - p);
-  return { length: extent(a), cross: [x, y], center: c, axis: a };
+  const length = extent(a);
+  return { length, cross: [x, y], center: c, axis: a, ends: endDiameters(points, a, c, length, b, d) };
+}
+
+/** A diameter at each end of the long axis, when that end is round. A square or rectangular end is not a diameter. */
+export function endDiameters(points: V3[], axis: V3, center: V3, length: number, across: V3, other: V3): { upper: number; lower: number } | null {
+  if (length < 1e-4) return null;
+  const ends: { x: number; y: number }[][] = [[], []];
+  for (const p of points) {
+    const dx = p[0] - center[0], dy = p[1] - center[1], dz = p[2] - center[2];
+    const t = dx * axis[0] + dy * axis[1] + dz * axis[2];
+    const u = t / (length / 2);
+    if (Math.abs(u) < 0.72) continue;
+    const rx = dx - t * axis[0], ry = dy - t * axis[1], rz = dz - t * axis[2];
+    ends[u > 0 ? 1 : 0].push({ x: rx * across[0] + ry * across[1] + rz * across[2], y: rx * other[0] + ry * other[1] + rz * other[2] });
+  }
+  const dia = (samples: { x: number; y: number }[]) => {
+    if (samples.length < 8) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const s of samples) {
+      if (s.x < x0) x0 = s.x;
+      if (s.x > x1) x1 = s.x;
+      if (s.y < y0) y0 = s.y;
+      if (s.y > y1) y1 = s.y;
+    }
+    const wx = x1 - x0, wy = y1 - y0;
+    if (wx < 1e-4 || wy < 1e-4 || wx / wy > 1.18 || wy / wx > 1.18) return null;
+    // A square's corners sit in the box corners. A circle's nearest point is only about 0.7 of the way there.
+    const mx = wx * 0.08, my = wy * 0.08;
+    let corners = 0;
+    for (const s of samples) if ((s.x <= x0 + mx || s.x >= x1 - mx) && (s.y <= y0 + my || s.y >= y1 - my)) corners++;
+    if (corners >= 2) return null;
+    let r = 0;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (const s of samples) r = Math.max(r, Math.hypot(s.x - cx, s.y - cy));
+    return 2 * r;
+  };
+  const low = dia(ends[0]), high = dia(ends[1]);
+  if (low == null || high == null) return null;
+  const highEnd = center[1] + axis[1] * length / 2;
+  const lowEnd = center[1] - axis[1] * length / 2;
+  return highEnd >= lowEnd ? { upper: high, lower: low } : { upper: low, lower: high };
 }
 
 // ---- construction facts (only what the saved design states; the rest "to be specified" on the page) ----
