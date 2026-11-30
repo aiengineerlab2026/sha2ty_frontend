@@ -12,6 +12,7 @@ import { authSession } from "@/lib/auth/client";
 import { proposalBase, sendProposal } from "@/lib/tasks";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { stretch } from "@/lib/designs/resize";
+import { physicalDimensions } from "@/lib/plan/modelNormalization";
 import type { Dimensions, ItemDesign } from "@/lib/designs/schema";
 import type { PartEditorApi } from "@/lib/vendor/parts";
 
@@ -57,7 +58,7 @@ export function ProposalEditor({ taskId }: { taskId: string }) {
         setItem(base.item);
         setTitle(base.title);
         setCurrent(base.glb_url ?? base.item.base_glb_url ?? base.item.source.glb_url);
-        setDims(base.item.dimensions ?? sizeOf(base.item));
+        setDims(physicalDimensions(base.item.dimensions ?? sizeOf(base.item)));
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught));
       }
@@ -85,7 +86,7 @@ export function ProposalEditor({ taskId }: { taskId: string }) {
         // sent without a picture; the customer still sees it in 3D
       }
       const doc = api.document();
-      const original = sizeOf(item);
+      const original = physicalDimensions(sizeOf(item));
       const resizedFromSource = Boolean(dims && original && JSON.stringify(dims) !== JSON.stringify(original));
       await sendProposal(taskId, {
         item: {
@@ -128,7 +129,7 @@ export function ProposalEditor({ taskId }: { taskId: string }) {
     }
   };
 
-  const original = item ? sizeOf(item) : null;
+  const original = item ? physicalDimensions(sizeOf(item)) : null;
   return (
     <div className={`min-h-full bg-slate-50 ${item ? "lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden" : ""}`}>
       <Header />

@@ -7,6 +7,7 @@ import { ArrowRight, CalendarDays, Gavel, Loader2, MapPin, Package, Plus, Ruler,
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/shatably/Header";
 import { authSession } from "@/lib/auth/client";
+import { reconcileMetres } from "@/lib/plan/modelNormalization";
 import { formatPrice } from "@/lib/plan/pricing";
 import { supabase } from "@/lib/supabase/client";
 import { inServiceArea } from "@/lib/serviceArea";
@@ -148,7 +149,7 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
             const size = design?.dimensions;
             const count = taskBids.length;
             const facts: { icon: typeof Ruler; label: string; value: string; strong?: boolean }[] = [
-              { icon: Ruler, label: "Size", value: size ? `${(["width", "height", "depth"] as const).map((k) => Math.round(size[k] * 100)).join(" × ")} cm` : brief ? `${brief.dimensions.width} × ${brief.dimensions.height} × ${brief.dimensions.depth} cm` : "—" },
+              { icon: Ruler, label: "Size", value: size ? `${(["width", "height", "depth"] as const).map((k) => Math.round(reconcileMetres(size[k]) * 100)).join(" × ")} cm` : brief ? `${brief.dimensions.width} × ${brief.dimensions.height} × ${brief.dimensions.depth} cm` : "—" },
               ...(design || brief ? [{ icon: Package, label: "Pieces", value: String(task.spec.quantity ?? 1), strong: (task.spec.quantity ?? 1) > 1 }] : []),
               { icon: Wallet, label: "Budget", value: task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : t("Open budget"), strong: task.budget_max != null },
               { icon: CalendarDays, label: "Wanted by", value: task.deadline ? new Date(task.deadline).toLocaleDateString() : t("Flexible") },

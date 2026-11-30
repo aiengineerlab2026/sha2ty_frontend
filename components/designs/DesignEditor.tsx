@@ -17,6 +17,7 @@ import { resized, sizeCm, stretch } from "@/lib/designs/resize";
 import { draftName, hasUnsavedChanges } from "@/lib/designs/unsaved";
 import type { Design, DesignData, DesignVersion, Dimensions, ItemDesign, ItemEdits, SourceModel } from "@/lib/designs/schema";
 import { fetchCatalogModel } from "@/lib/plan/api";
+import { physicalDimensions } from "@/lib/plan/modelNormalization";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { MaterialEdit, PartDocument } from "@/lib/vendor/parts";
 import { uploadPublicFile } from "@/lib/vendor/storage";
@@ -65,7 +66,7 @@ function designSummary(item: ItemDesign, parts: PartDocument | null, visible: st
     return `${partName(a.id)}${delta ? ` (${delta > 0 ? "+" : "−"}${formatPrice(Math.abs(delta))})` : ""}`;
   });
   const made = visible && visible.length < all.length ? visible : null;
-  const d = item.dimensions ?? sourceSize(item.source);
+  const d = physicalDimensions(item.dimensions ?? sourceSize(item.source));
   return [
     { label: "Size", value: d ? `${sizeCm(d)} ${t("cm")} (${t("W × H × D")})${item.resize_mode === "independent" ? ` · ${t("sides changed separately")}` : ""}` : t("Catalogue size") },
     { label: "Wood", value: wood ? `${wood.name}${wood.finish ? ` · ${wood.finish.name}` : ""}` : t("As in the catalogue model") },
@@ -147,7 +148,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
 
   const show = useCallback((version: Shown) => {
     setShown(version);
-    setDims(version.data.item?.dimensions ?? (version.data.item ? sourceSize(version.data.item.source) : null));
+    setDims(physicalDimensions(version.data.item?.dimensions ?? (version.data.item ? sourceSize(version.data.item.source) : null)));
     setProportional(version.data.item?.resize_mode !== "independent");
     setViewKey((k) => k + 1);
     editor.current = null;
@@ -216,7 +217,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     const item = shown?.data.item;
     if (!api || !item) throw new Error(t("The model is still loading."));
     const doc = snap?.document ?? api.document();
-    const original = sourceSize(item.source);
+    const original = physicalDimensions(sourceSize(item.source));
     const resizedFromSource = Boolean(dims && original && stable(dims) !== stable(original));
     const removed = snap?.removed ?? api.removedParts?.() ?? [];
     return {
@@ -444,7 +445,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   const plan = shown?.data.plan;
   const kind = design?.kind ?? "item";
   const roomCount = Array.isArray(plan?.geometry.rooms) ? plan.geometry.rooms.length : 0;
-  const original = item ? sourceSize(item.source) : null;
+  const original = item ? physicalDimensions(sourceSize(item.source)) : null;
 
   const askBids = () =>
     unsaved()

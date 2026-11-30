@@ -29,6 +29,38 @@ export interface NormalizationReport {
 
 /** Per-axis stretch (max/min factor − 1) beyond which the GLB's own shape is reported as off. */
 export const STRETCH_TOLERANCE = 0.25;
+/** No single piece of furniture is longer than this. A stored "metre" above it, whose centimetre reading is a real piece, was entered in centimetres. */
+export const FURNITURE_MAX_M = 30;
+
+/** Metres for one stated length. Compared with the model's own size (glTF, metres) when that is known: a value about
+ * 100× the model was centimetres written into a metres field. Without a model, only a length no piece can be is read
+ * as centimetres. A real metre value is never divided. */
+export function reconcileMetres(stated: number, natural?: number | null): number {
+  if (!(stated > 0) || !Number.isFinite(stated)) return stated;
+  if (natural && natural > 0.02 && natural < FURNITURE_MAX_M) {
+    const ratio = stated / natural;
+    if (ratio > 50 && ratio < 150) return stated / 100;
+  }
+  if (stated > FURNITURE_MAX_M && stated / 100 >= 0.05 && stated / 100 <= FURNITURE_MAX_M) return stated / 100;
+  return stated;
+}
+
+/** A saved width/height/depth, in metres, after centimetres-stored-as-metres are read back. */
+export function physicalDimensions(stated: { width: number; height: number; depth: number } | null | undefined): { width: number; height: number; depth: number } | null {
+  if (!stated) return null;
+  const next = reconcileCatalogSize(stated);
+  return { width: next.width, height: next.height, depth: next.depth ?? stated.depth };
+}
+
+/** The same reading on every side of a catalogue or request size. */
+export function reconcileCatalogSize<T extends { width: number; height: number; depth?: number }>(stated: T, natural?: { width: number; height: number; depth?: number } | null): T {
+  return {
+    ...stated,
+    width: reconcileMetres(stated.width, natural?.width),
+    height: reconcileMetres(stated.height, natural?.height),
+    ...(stated.depth ? { depth: reconcileMetres(stated.depth, natural?.depth) } : {}),
+  };
+}
 const ORIENTATIONS: { name: Orientation; matrix: Matrix4 }[] = [
   { name: "as-authored", matrix: new Matrix4() },
   { name: "z-up→y-up", matrix: new Matrix4().makeRotationX(-Math.PI / 2) },
@@ -93,8 +125,10 @@ export function normalizeModel(source: Object3D, target: CatalogSize | null, mod
   orient.quaternion.setFromRotationMatrix(orientation.matrix);
   const orientedSize = measure(wrapper);
   assertFinite(orientedSize);
+  // Centimetres saved in the metres field (a 190 cm table stored as 190) are read back before anything is scaled.
+  const physical = target ? reconcileCatalogSize(target, orientedSize) : null;
 
-  const { scale, finalSize, distortion, heightError, depthError, warnings } = place(wrapper, fit, orientedSize, target);
+  const { scale, finalSize, distortion, heightError, depthError, warnings } = place(wrapper, fit, orientedSize, physical);
 
   let nestedTransforms = 0;
   source.traverse((node) => {
@@ -107,7 +141,7 @@ export function normalizeModel(source: Object3D, target: CatalogSize | null, mod
     originalSize,
     orientedSize,
     orientation: orientation.name,
-    target,
+    target: physical,
     scale,
     finalSize,
     distortion,

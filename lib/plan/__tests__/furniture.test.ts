@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Box3, BoxGeometry, Group, Mesh, Object3D, Vector3 } from "three";
-import { catalogDimensions, measure, normalizeModel, sizeLabel, worldBox, type Dimensions } from "../modelNormalization";
+import { catalogDimensions, measure, normalizeModel, reconcileCatalogSize, reconcileMetres, sizeLabel, worldBox, type Dimensions } from "../modelNormalization";
 import { clearSpan, footprintCorners, localWarnings } from "../placementValidation";
 import type { PlacedItem, PlanGeometry } from "../types";
 
@@ -403,4 +403,14 @@ test("furniture slides along a wall instead of going through it", async () => {
   assert.ok(insideWalls({ ...sofa, ...corner }, room));
   // Inside the room it simply follows the cursor.
   assert.deepEqual(slideInsideWalls(sofa, { x: 2.5, z: 1.2 }, room), { x: 2.5, z: 1.2 });
+});
+
+test("centimetres stored as metres are read against the model's own size, and a real metre value is kept", () => {
+  assert.equal(reconcileMetres(1.9), 1.9);
+  assert.equal(reconcileMetres(190), 1.9);
+  assert.equal(reconcileMetres(190, 1.88), 1.9);
+  assert.equal(reconcileMetres(2.1, 1.9), 2.1, "a real resize stays in metres");
+  const fitted = normalizeModel(box(1.9, 0.72, 0.6), { width: 190, height: 70, depth: 60 }).report;
+  close(fitted.finalSize, { width: 1.9, height: 0.7, depth: 0.6 }, 0.05);
+  assert.deepEqual(reconcileCatalogSize({ width: 0.5, height: 0.8, depth: 0.5 }, { width: 0.5, height: 0.8, depth: 0.5 }), { width: 0.5, height: 0.8, depth: 0.5 });
 });
