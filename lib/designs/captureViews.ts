@@ -174,7 +174,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     const name = names.get(id) ?? id;
     if (split) separated.set(id, split);
     const one = split?.[0];
-    const cloth = item.material_edits?.[id]?.material?.kind === "fabric" || item.material_edits?.[id]?.material?.kind === "leather";
+    const cloth = item.material_edits?.[id]?.material?.kind === "fabric";
     const measured = cloth && groupFrame && !split ? frameWorldSize(groupFrame) : size.toArray() as V3;
     return {
       id, name, nameAr: row?.name_ar ?? name, box: toBox(box), size: measured,
