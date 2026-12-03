@@ -382,8 +382,7 @@ export function PartControls({
       return (
         <div className="flex flex-col items-center px-4 py-6 text-center">
           <span className="flex size-12 items-center justify-center rounded-2xl bg-brand-amber-soft text-brand-amber"><MousePointerClick className="size-6" aria-hidden /></span>
-          <p className="mt-3 text-[15px] font-semibold text-brand-navy">{t("Pick a part to customise")}</p>
-          <p className="mt-1 text-sm text-slate-500">{t("Tap it on the model, or choose it from the list.")}</p>
+          <p className="mt-3 text-[15px] font-semibold text-brand-navy">{t("Tap any part of the model to edit its colour and material")}</p>
           {onBrowse && <button type="button" onClick={onBrowse} className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-brand-navy transition hover:border-slate-300 hover:bg-slate-50">{t("Choose a part")}</button>}
         </div>
       );
