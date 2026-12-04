@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, LayoutGrid, Paintbrush, ShoppingCart } from "lucide-react";
+import { ArrowLeft, Box, Check, ChevronLeft, Images, Info, LayoutGrid, Paintbrush, PencilRuler, ShoppingCart, Tag } from "lucide-react";
 import { addToCart, type CartLine } from "@/lib/cart";
 import { Header } from "@/components/shatably/Header";
 import { safeHtml } from "@/components/plan/ModelDetails";
@@ -65,12 +65,10 @@ export function CatalogDetail({ kind, id }: { kind: CatalogKind; id: string }) {
   }, [kind, id]);
 
   return (
-    <div className="min-h-full bg-slate-50">
+    <div className="min-h-full bg-[#F8F9FA]">
       <Header vendor={vendor} />
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-brand-navy">
-          <ArrowLeft className="rtl:-scale-x-100 size-4" aria-hidden /> {t("Back to catalogue")}
-        </Link>
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">
+        <BackLink />
         {error && <p className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
         {!item && !error && <p className="mt-6 text-sm text-slate-500">{t("Loading…")}</p>}
         {item?.kind === "models" && <ModelView model={item.data} signedIn={signedIn} />}
@@ -106,29 +104,32 @@ function ModelView({ model, signedIn }: { model: CatalogModel; signedIn: boolean
               dimensions={dims}
               parts={view.legacy ? null : model.components ?? null}
               pose={view.interactive ? pose : null}
+              studio
             />
           ) : (
-            <ImageCarousel images={photos} alt={model.title} className="aspect-4/3 bg-white" />
+            <ImageCarousel images={photos} alt={model.title} className="aspect-4/3 rounded-2xl bg-[#F7F8FA] ring-gray-200/80" />
           )}
           {shown === "3d" && view.legacy && (
             <p className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600 ring-1 ring-slate-200">{t("This open view is a fixed preview, so these doors cannot be opened or closed.")}</p>
           )}
-          {shown === "3d" && (view.interactive || model.open_glb_url) && (
-            <StateToggle value={state} allowReselect={view.interactive} onChange={(next) => { setState(next); if (view.interactive) setPose(next); }} />
-          )}
-          {/* Tabs only when there is a choice: photo-only models (no GLB) show just the photos. */}
-          {model.glb_url && photos.length > 0 && (
-            <div className="flex gap-2" role="tablist" aria-label={t("View")}>
-              <button type="button" role="tab" aria-selected={shown !== "3d"} onClick={() => setShown(0)} className={VIEW_TAB(shown !== "3d")}>
-                {t("Photos · {n}", { n: photos.length })}
-              </button>
-              <button type="button" role="tab" aria-selected={shown === "3d"} onClick={() => setShown("3d")} className={VIEW_TAB(shown === "3d")}>
-                {t("3D view")}
-              </button>
+          {/* One toolbar under the viewer: photos / 3D (only when there is a choice), open / closed, and "see it with others". */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/70 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {model.glb_url && photos.length > 0 && (
+                <div className="inline-flex rounded-full bg-white p-1 shadow-xs ring-1 ring-gray-200/80" role="tablist" aria-label={t("View")}>
+                  <button type="button" role="tab" aria-selected={shown !== "3d"} onClick={() => setShown(0)} className={VIEW_TAB(shown !== "3d")}>
+                    <Images className="size-4" aria-hidden /> {t("Photos · {n}", { n: photos.length })}
+                  </button>
+                  <button type="button" role="tab" aria-selected={shown === "3d"} onClick={() => setShown("3d")} className={VIEW_TAB(shown === "3d")}>
+                    <Box className="size-4" aria-hidden /> {t("3D view")}
+                  </button>
+                </div>
+              )}
+              {shown === "3d" && (view.interactive || model.open_glb_url) && (
+                <StateToggle value={state} allowReselect={view.interactive} onChange={(next) => { setState(next); if (view.interactive) setPose(next); }} />
+              )}
             </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <MatchButton model={model} />
+            <span className="[&_button]:h-9 [&_button]:rounded-full [&_button]:px-3.5 [&_button]:text-[13px]"><MatchButton model={model} /></span>
           </div>
         </div>
       }
@@ -137,15 +138,22 @@ function ModelView({ model, signedIn }: { model: CatalogModel; signedIn: boolean
       tagHref={model.company_id && model.company_id !== "unknown" ? `/vendors/${model.company_id}` : undefined}
       tagPlace={model.company_location}
       after={
-        <div className="space-y-2">
+        <div className="space-y-3">
           {model.glb_url && (
-            <p className="rounded-xl bg-amber-50 px-3.5 py-3 text-sm leading-relaxed text-amber-950 ring-1 ring-amber-200">
-              {t("Customising lets you change the size, the wood and fabric of each part, and the parts this vendor allows. Nothing is ordered: your request goes to vendors, they send offers, and you choose one.")}
-            </p>
+            <div className="flex gap-2.5 rounded-xl bg-gray-100/70 px-4 py-3">
+              <Info className="mt-1 size-4 shrink-0 text-gray-400" aria-hidden />
+              <p className="text-[13px] leading-6 text-gray-600">
+                {t("Customising lets you change the size, the wood and fabric of each part, and the parts this vendor allows. Nothing is ordered: your request goes to vendors, they send offers, and you choose one.")}
+              </p>
+            </div>
           )}
-          <p className="text-sm text-slate-600">
-            {t("Need something different?")} <RequestCustomLink type={furnitureType(model)} size={model} />
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-gray-200/80 pt-4">
+            <span className="flex items-center gap-2 text-sm text-gray-600">
+              <PencilRuler className="size-4 text-gray-400" aria-hidden />
+              {t("Need something different?")}
+            </span>
+            <RequestCustomLink type={furnitureType(model)} size={model} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand-navy/5 px-4 text-sm font-semibold text-brand-navy transition hover:bg-brand-navy hover:text-white" />
+          </div>
         </div>
       }
       price={model.price == null ? null : formatPrice(model.price, model.price_unit ?? "item")}
@@ -234,7 +242,7 @@ function WindowView({ win, signedIn }: { win: WindowItem; signedIn: boolean }) {
 }
 
 const VIEW_TAB = (on: boolean) =>
-  `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${on ? "bg-brand-navy text-white" : "border border-slate-200 bg-white text-slate-600 hover:text-brand-navy"}`;
+  `inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors ${on ? "bg-brand-navy text-white shadow-sm" : "text-gray-600 hover:bg-gray-100 hover:text-brand-navy"}`;
 
 /** Paint: the swatch / texture, then any variant photos in a carousel. */
 function PaintMedia({ paint }: { paint: Paint }) {
@@ -294,57 +302,80 @@ function Layout({
 }) {
   const t = useT();
   return (
-    <div className="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-      <div>{media}</div>
-      <div className="space-y-5">
+    <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-12">
+      <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">{media}</div>
+      <div className="flex min-w-0 flex-col gap-6">
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200/70 py-0.5 pe-2.5 ps-1 text-xs font-medium text-slate-700">
+          {/* Who makes it, then the name and the price cue. */}
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500">
             {tagLogo ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={tagLogo} alt="" className="size-5 rounded-full bg-white object-contain ring-1 ring-slate-200" />
-            ) : (
-              <span className="ps-1.5" />
-            )}
-            {tagHref ? <Link href={tagHref} className="underline-offset-2 hover:underline">{tag}</Link> : tag}
-            {tagPlace && <span className="text-slate-500">· {tagPlace}</span>}
+              <img src={tagLogo} alt="" className="size-6 rounded-full bg-white object-contain ring-1 ring-gray-200" />
+            ) : null}
+            {tagHref ? <Link href={tagHref} className="font-semibold text-gray-800 underline-offset-2 hover:underline"><bdi>{tag}</bdi></Link> : <bdi className="font-semibold text-gray-800">{tag}</bdi>}
+            {tagPlace && <span>· {tagPlace}</span>}
           </span>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-brand-navy">{title}</h1>
-          <p className={`mt-2 text-2xl tabular-nums ${price ? "font-semibold text-brand-navy" : "text-base text-slate-400"}`}>{price ?? t("Request a quote")}</p>
+          <h1 className="mt-2 text-[28px] font-bold leading-tight tracking-tight text-[#111827] sm:text-3xl"><bdi>{title}</bdi></h1>
+          {price ? (
+            <p className="mt-3 text-2xl font-bold tabular-nums text-[#111827]"><bdi>{price}</bdi></p>
+          ) : (
+            <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-800 ring-1 ring-amber-200/70">
+              <Tag className="size-4" aria-hidden /> {t("Price determined by vendor bids")}
+            </p>
+          )}
+          <div className="mt-4 text-[15px] leading-7 text-gray-600">{children}</div>
         </div>
-        <dl className="grid grid-cols-3 gap-3">
+
+        {/* Specs: one strip, cells divided by hairlines (wraps to two rows on narrow screens). */}
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-gray-200/80 bg-gray-200/80 sm:grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))]">
           {facts.map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
-              <dt className="text-[11px] text-slate-500">{t(label)}</dt>
-              <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-brand-navy">{value}</dd>
+            <div key={label} className="bg-white px-4 py-3">
+              <dt className="text-[11px] font-medium text-gray-500">{t(label)}</dt>
+              <dd className="mt-0.5 truncate text-sm font-bold tabular-nums text-[#111827]"><bdi>{value}</bdi></dd>
             </div>
           ))}
         </dl>
-        {children}
+
         {primary && (
-          // How made-to-order works, in four steps, beside the action that starts it.
-          <ol className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            {["Customise", "Publish a request", "Receive bids", "Choose a vendor"].map((step, i) => (
-              <li key={step} className="flex items-center gap-2 rounded-xl bg-white px-2.5 py-2 ring-1 ring-slate-200">
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-amber/20 text-[11px] font-bold text-[#9a5b0b]">{i + 1}</span>
-                <span className="font-medium text-slate-700">{t(step)}</span>
+          // How made-to-order works: one slim bar, each step a number and a word.
+          <ol className="flex items-center justify-between gap-1 rounded-xl bg-gray-100/80 px-2 py-2" aria-label={t("How it works")}>
+            {["Customise", "Publish a request", "Receive bids", "Choose a vendor"].map((step, i, all) => (
+              <li key={step} className="flex min-w-0 items-center gap-1">
+                <span className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-semibold text-gray-700 max-[400px]:text-[11px]">
+                  <span className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${i === 0 ? "bg-brand-amber text-brand-navy" : "bg-white text-gray-600 ring-1 ring-gray-200"}`}>{i + 1}</span>
+                  {t(step)}
+                </span>
+                {i < all.length - 1 && <ChevronLeft className="size-3.5 shrink-0 text-gray-300 ltr:rotate-180 max-[400px]:hidden" aria-hidden />}
               </li>
             ))}
           </ol>
         )}
-        <div className="flex flex-wrap gap-3">
-          {primary ?? <AddToCart line={cart} />}
-          {primary && secondaryCart && <AddToCart line={cart} secondary />}
-          {/* Anyone can design; saving the plan asks guests to log in. */}
-          <Link
-            href="/plan"
-            className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-brand-navy shadow-sm transition-colors hover:bg-slate-50"
-          >
-            <LayoutGrid className="size-4" aria-hidden /> {t("Use it in the plan builder")}
-          </Link>
+
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {primary ?? <AddToCart line={cart} />}
+            {/* Anyone can design; saving the plan asks guests to log in. */}
+            <Link
+              href="/plan"
+              className="inline-flex h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-5 text-sm font-semibold text-brand-navy shadow-xs transition hover:border-gray-300 hover:bg-gray-50"
+            >
+              <LayoutGrid className="size-4" aria-hidden /> {t("Use it in the plan builder")}
+            </Link>
+            {primary && secondaryCart && <div className="sm:col-span-2"><AddToCart line={cart} secondary /></div>}
+          </div>
+          {after}
         </div>
-        {after}
       </div>
     </div>
+  );
+}
+
+function BackLink() {
+  const t = useT();
+  return (
+    <Link href="/" className="group inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 transition hover:text-brand-navy">
+      <ArrowLeft className="size-4 transition-transform rtl:-scale-x-100 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" aria-hidden /> {t("Back to catalogue")}
+    </Link>
   );
 }
 
@@ -360,7 +391,7 @@ function CustomiseButton({ modelId }: { modelId: string }) {
       onClick={() =>
         void authSession().then(({ data }) => router.push(data.session ? target : `/vendor/login?next=${encodeURIComponent(target)}`))
       }
-      className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand-amber px-5 text-sm font-semibold text-brand-navy shadow-sm transition hover:-translate-y-px hover:bg-[#e8952a] hover:shadow-md"
+      className="inline-flex h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-amber px-6 text-[15px] font-bold text-brand-navy shadow-[0_6px_18px_rgba(242,163,58,0.4)] transition hover:-translate-y-px hover:bg-[#e8952a] hover:shadow-[0_10px_24px_rgba(242,163,58,0.45)]"
     >
       <Paintbrush className="size-4" aria-hidden /> {t("Customise and request bids")}
     </button>
@@ -379,7 +410,7 @@ function AddToCart({ line, secondary = false }: { line: CartLine; secondary?: bo
           setTimeout(() => setAdded(false), 1500);
         });
       }}
-      className={secondary ? "inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-brand-navy shadow-sm transition-colors hover:bg-slate-50" : "inline-flex h-11 items-center gap-2 rounded-xl bg-brand-amber px-5 text-sm font-semibold text-brand-navy shadow-sm transition hover:-translate-y-px hover:bg-[#e8952a] hover:shadow-md"}
+      className={secondary ? "inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-5 text-sm font-semibold text-brand-navy shadow-xs transition-colors hover:bg-gray-50" : "inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-brand-amber px-6 text-[15px] font-bold text-brand-navy shadow-[0_6px_18px_rgba(242,163,58,0.4)] transition hover:-translate-y-px hover:bg-[#e8952a]"}
     >
       {added ? <Check className="size-4" aria-hidden /> : <ShoppingCart className="size-4" aria-hidden />}
       {added ? t("Added to cart") : secondary ? t("Add to cart as listed") : t("Add to cart")}

@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { vendorBrands } from "@/lib/tasks";
 import { formatPrice } from "@/lib/plan/pricing";
@@ -180,11 +180,16 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
       onClick={onClick}
       aria-pressed={active}
       title={`${t(m.name)}${m.price == null ? "" : ` · ${formatPrice(m.price)} / ${t(UNIT_LABEL[m.unit])}`}`}
-      className="group min-w-0 text-center disabled:opacity-40"
+      className="group relative min-w-0 text-center disabled:opacity-40"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={m.url} alt="" loading="lazy" className={`aspect-square w-full rounded-xl object-cover transition ${active ? "ring-2 ring-brand-amber ring-offset-2" : "ring-1 ring-slate-200 group-hover:ring-slate-300 group-hover:shadow-sm"}`} />
-      <span className={`mt-1 block truncate text-[11px] leading-tight ${active ? "font-semibold text-brand-navy" : "text-slate-600"}`}>{t(m.name)}</span>
+      <img src={m.url} alt="" loading="lazy" className={`aspect-square w-full rounded-xl object-cover transition ${active ? "ring-[2.5px] ring-brand-amber ring-offset-2" : "ring-1 ring-slate-200 group-hover:ring-slate-300 group-hover:shadow-md"}`} />
+      {active && (
+        <span className="absolute end-1 top-1 flex size-5 items-center justify-center rounded-full bg-brand-amber text-brand-navy shadow" aria-hidden>
+          <Check className="size-3" strokeWidth={3} />
+        </span>
+      )}
+      <span className={`mt-1.5 block truncate text-xs leading-tight ${active ? "font-semibold text-brand-navy" : "text-slate-600"}`}>{t(m.name)}</span>
     </button>
   );
   const detail = (m: PartMaterialOption | undefined) =>
@@ -304,15 +309,15 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
 
       {mode === "wood" && <Section title={t("Wood type")}>
         <p className="text-xs leading-snug text-slate-500">{t("Changes the frame and every wooden part.")}</p>
-        {(search || structural.length > 8) && <label className="relative block">
-          <Search className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search oak, MDF, veneer…")} aria-label={t("Search woods")} className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/60 ps-7 pe-2 text-xs outline-none transition focus:border-brand-amber focus:bg-white" />
-        </label>}
+        <label className="relative block">
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search oak, MDF, veneer…")} aria-label={t("Search woods")} className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] ps-9 pe-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-amber focus:bg-white focus:ring-2 focus:ring-brand-amber/20" />
+        </label>
         {library === null && <p className="text-xs text-slate-500">{t("Loading…")}</p>}
         {library && !structural.length && <p className="text-xs text-slate-500">{search ? t("No woods match.") : woodVendor || woodModel ? t("No woods are offered for this model yet.") : t("No woods yet.")}</p>}
         {!!structural.length && (
           <div className="space-y-1.5">
-            <div className="grid grid-cols-4 gap-2">{structural.map((m) => swatch(m, base?.id === m.id, () => pickWood(m)))}</div>
+            <div className="grid grid-cols-4 gap-x-3 gap-y-4 p-1">{structural.map((m) => swatch(m, base?.id === m.id, () => pickWood(m)))}</div>
             {detail(base)}
           </div>
         )}

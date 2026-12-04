@@ -135,7 +135,7 @@ export function VendorPublicProfile({ id }: { id: string }) {
                       </div>
                       <div className="p-3">
                         <p className="truncate text-sm font-semibold text-brand-navy">{m.title}</p>
-                        <p className="text-xs text-slate-500">{m.price == null ? t("Request a quote") : formatPrice(m.price, (m.price_unit ?? "item") as PriceUnit)}</p>
+                        <p className="text-xs text-slate-500">{m.price == null ? t("Details") : formatPrice(m.price, (m.price_unit ?? "item") as PriceUnit)}</p>
                       </div>
                     </Link>
                   </li>

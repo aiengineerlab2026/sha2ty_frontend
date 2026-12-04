@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Box, Camera, ChevronDown, Hammer, Loader2, Save, Trash2 } from "lucide-react";
-import { Header } from "@/components/shatably/Header";
+import { ArrowLeft, Box, Camera, ChevronDown, CloudCheck, Hammer, Loader2, Save, Tag, Trash2 } from "lucide-react";
+import { AccountMenu, Header } from "@/components/shatably/Header";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { appView, useInApp } from "@/lib/app";
 import { authSession } from "@/lib/auth/client";
@@ -481,6 +481,19 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     />
   ) : null;
 
+  // Mobile app only: AR shows the model as it is now. Saved: the design itself. Unsaved edits (or a new model):
+  // the editor's model is exported and uploaded as a preview, opened at its current size.
+  // ponytail: previews stay in storage (designs/previews); clean them up if storage use matters.
+  const viewInCamera = () =>
+    design && !unsaved()
+      ? appView()?.postMessage(JSON.stringify({ type: "ar", model: shown!.data.item!.source.model_id, design: design.id }))
+      : void run(async () => {
+          const blob = await editor.current?.exportGlb();
+          if (!blob || !userId) return t("Could not prepare the model for the camera. Try again.");
+          const glb = await uploadPublicFile(userId, new File([blob], "preview.glb", { type: "model/gltf-binary" }), "designs/previews");
+          appView()?.postMessage(JSON.stringify({ type: "ar", glb, title: design?.title ?? title, w: dims?.width, h: dims?.height, d: dims?.depth }));
+        });
+
   const deleteButton = design && (
     <button
       type="button"
@@ -495,16 +508,45 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     </button>
   );
 
+  // An item's title: back to My designs, the name (rename in place), the draft badge and the save state.
+  const titleBar = item ? (
+      <>
+        <Link href="/designs" aria-label={t("Back to My designs")} title={t("Back to My designs")} className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-brand-navy transition hover:bg-slate-200">
+          <ArrowLeft className="size-[18px] rtl:-scale-x-100" aria-hidden />
+        </Link>
+        {design ? (
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => void rename()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            maxLength={200}
+            aria-label={t("Design name")}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-[15px] font-semibold text-brand-navy outline-none transition hover:border-slate-200 focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20 sm:w-64 sm:flex-none"
+          />
+        ) : (
+          <p className="min-w-0 truncate px-2 text-[15px] font-semibold text-brand-navy">{t("Customising “{title}”", { title })}</p>
+        )}
+        {design?.draft && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" title={t("Saved without a name. Rename it here, or name it when you request bids.")}>{t("Draft")}</span>}
+        <span className={`flex shrink-0 items-center gap-1.5 px-1.5 text-xs max-sm:hidden ${busy ? "text-slate-600" : design ? "text-emerald-700" : "text-slate-500"}`} title={design ? t("Saved {date}", { date: new Date(design.updated_at).toLocaleString() }) : undefined}>
+          {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : design ? <CloudCheck className="size-4 text-emerald-600" aria-hidden /> : null}
+          <span className="max-w-56 truncate lg:max-xl:sr-only">{busy && stage ? stage : design ? t("Saved") : t("Not saved yet")}</span>
+        </span>
+        {inApp && match && <MatchButton {...match.props} compact />}
+      </>
+  ) : null;
+
   return (
     // Editing a model: a fixed workspace the height of the window. The page never scrolls; on desktop each side
     // panel scrolls on its own, on phones the panels are a bottom sheet over the 3D view (ModelViewer `fill`).
     // In the app the native screen has its own header, so the site's is left out.
+    // An item: a full-screen studio (ModelViewer `shopper` + `fill`) with one top bar of its own: the title, the view
+    // tools, Save / Get offers and a compact account menu (no site header above it).
     <div className={`min-h-full overflow-x-hidden bg-slate-50 ${item ? "flex h-dvh flex-col overflow-hidden" : ""}`}>
-      {!inApp && <Header />}
-      <main className={item ? "flex min-h-0 w-full flex-1 flex-col" : "mx-auto w-full max-w-[1600px] space-y-4 px-3 py-4 sm:px-6"}>
-        {/* Workspace header: back, the name (edit in place), its version, and Save (always in reach). Phones: one
-            compact bar, icons for the secondary actions. */}
-        <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${item ? "shrink-0 flex-nowrap border-b border-slate-200 bg-white px-3 py-2 max-lg:gap-2 lg:px-6" : ""}`}>
+      {!inApp && !item && <Header />}
+      <main className={item ? "relative flex min-h-0 w-full flex-1 flex-col" : "mx-auto w-full max-w-[1600px] space-y-4 px-3 py-4 sm:px-6"}>
+        {/* Workspace header (plans): back, the name (edit in place), its version, and Save. */}
+        <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${item ? "hidden" : ""}`}>
           <Link href="/designs" aria-label={t("My designs")} className="inline-flex shrink-0 items-center gap-1.5 text-sm text-slate-500 transition hover:text-brand-navy max-lg:size-10 max-lg:justify-center max-lg:rounded-full max-lg:hover:bg-slate-100">
             <ArrowLeft className="size-4 rtl:-scale-x-100" aria-hidden /> <span className="max-lg:hidden">{t("My designs")}</span>
           </Link>
@@ -538,16 +580,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() =>
-                    design && !unsaved()
-                      ? appView()?.postMessage(JSON.stringify({ type: "ar", model: shown.data.item!.source.model_id, design: design.id }))
-                      : void run(async () => {
-                          const blob = await editor.current?.exportGlb();
-                          if (!blob || !userId) return t("Could not prepare the model for the camera. Try again.");
-                          const glb = await uploadPublicFile(userId, new File([blob], "preview.glb", { type: "model/gltf-binary" }), "designs/previews");
-                          appView()?.postMessage(JSON.stringify({ type: "ar", glb, title: design?.title ?? title, w: dims?.width, h: dims?.height, d: dims?.depth }));
-                        })
-                  }
+                  onClick={viewInCamera}
                   aria-label={t("View in camera")}
                   className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy shadow-sm transition hover:bg-slate-50 disabled:opacity-60 max-lg:h-10 max-lg:px-3"
                 >
@@ -589,8 +622,9 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             </>
           )}
         </div>
-        {error && <p className={`shrink-0 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 ${item ? "mx-3 mt-2 lg:mx-6" : ""}`}>{error}</p>}
-        {notice && <p role="status" onClick={() => setNotice(null)} className={`shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 ${item ? "mx-3 mt-2 lg:mx-6" : ""}`}>{notice}</p>}
+        {/* The editor: floating under the top pills, so the 3D view never moves. */}
+        {error && <p className={`shrink-0 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 ${item ? "absolute inset-x-4 top-20 z-40 mx-auto max-w-xl shadow-lg max-lg:top-32" : ""}`}>{error}</p>}
+        {notice && <p role="status" onClick={() => setNotice(null)} className={`shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 ${item ? "absolute inset-x-4 top-20 z-40 mx-auto max-w-xl cursor-pointer shadow-lg max-lg:top-32" : ""}`}>{notice}</p>}
         {!shown && !error && <p className="text-sm text-slate-500">{t("Loading…")}</p>}
         {shown && item && (!listingId || liveParts !== undefined) && (
           // The catalogue original plus every saved edit: reset and undo always go back to the vendor's model.
@@ -610,19 +644,23 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             proportional={proportional}
             onProportional={setProportional}
             priceGuide={listingId ? guide : null}
-            // Phones: Save, then Request bids, at the bottom of the screen (one hand).
+            // The top bar's end: Save (secondary), Get offers (primary), then the account menu.
             phoneAction={
-              <div className="flex gap-2">
-                <button type="button" disabled={busy} onClick={save} title={design ? t("Saves your changes to this design.") : t("Saves a draft in My designs. You can name it later.")} className={`inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-semibold transition disabled:opacity-60 ${design && kind === "item" ? "border border-slate-200 bg-white text-brand-navy hover:bg-slate-50" : "bg-brand-amber text-brand-navy shadow-sm hover:bg-[#e8952a]"}`}>
-                  {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} {busy && stage ? <span className="truncate text-xs">{stage}</span> : design ? t("Save") : t("Save draft")}
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={busy} onClick={save} title={design ? t("Saves your changes to this design.") : t("Saves a draft in My designs. You can name it later.")} className="inline-flex h-10 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-sm font-semibold text-brand-navy transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60 max-sm:w-10 max-sm:justify-center max-sm:px-0">
+                  {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} <span className="max-sm:sr-only">{design ? t("Save") : t("Save draft")}</span>
                 </button>
                 {design && (
-                  <button type="button" disabled={busy || (exclusive && target?.available === false)} onClick={askBids} title={t("Vendors reply with a price and a timeline. Free, with no commitment.")} className="inline-flex h-12 flex-[1.4] items-center justify-center gap-2 rounded-2xl bg-brand-amber text-sm font-semibold text-brand-navy shadow-sm shadow-brand-amber/30 transition hover:bg-[#e8952a] disabled:opacity-60">
-                    <Hammer className="size-4 shrink-0" aria-hidden /> <span className="truncate sm:hidden">{exclusive ? requestLabel : t("Request bids")}</span><span className="truncate max-sm:hidden">{requestLabel}</span>
+                  <button type="button" disabled={busy || (exclusive && target?.available === false)} onClick={askBids} title={t("Send this design to vendors for quotes. Free, with no commitment.")} className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-amber px-4 text-sm font-bold text-brand-navy shadow-[0_4px_14px_rgba(242,163,58,0.35)] transition hover:bg-[#e8952a] disabled:opacity-60">
+                    <Tag className="size-4 shrink-0 max-sm:hidden" aria-hidden /> <span className="truncate max-sm:hidden">{exclusive ? requestLabel : t("Get offers")}</span><span className="sm:hidden">{t("Offers")}</span>
                   </button>
                 )}
+                {!inApp && <AccountMenu />}
               </div>
             }
+            // "See how it looks with other items": floating under the model (the app has it in the title pill).
+            dockAside={inApp ? undefined : match}
+            dockTitle={titleBar}
             removedParts={base ? [] : item.removed_parts ?? []}
             removal="yours"
             onApi={(api) => { editor.current = api; }}
@@ -633,7 +671,16 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             actions={
               <div className="space-y-3">
                 <DimensionFields flat dims={dims} original={original} unit={unit} proportional={proportional} onProportional={setProportional} onUnit={setUnit} onChange={setDims} />
-                {match}
+                {inApp && (
+                  <button type="button" disabled={busy} onClick={viewInCamera} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-brand-navy transition hover:bg-slate-50 disabled:opacity-60">
+                    <Camera className="size-4" aria-hidden /> {t("View in camera")}
+                  </button>
+                )}
+                {design && !inApp && ( // the planner is web-only
+                  <button type="button" disabled={busy} onClick={() => (unsaved() ? setNotice(t("Save your changes first, so the planner shows the model as it is now.")) : router.push(`/plan?design=${design.id}`))} title={t("Place this model in your room in the 3D planner.")} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-brand-navy transition hover:bg-slate-50 disabled:opacity-60">
+                    <Box className="size-4" aria-hidden /> {t("View in 3D planner")}
+                  </button>
+                )}
                 {/* Rarely needed: tucked away until asked for. */}
                 <details className="group">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-1 text-[13px] font-semibold text-brand-navy [&::-webkit-details-marker]:hidden">
