@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Box, Camera, ChevronDown, CloudCheck, Hammer, Loader2, Save, Tag, Trash2 } from "lucide-react";
-import { Header } from "@/components/shatably/Header";
+import { AccountMenu, Header } from "@/components/shatably/Header";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { appView, useInApp } from "@/lib/app";
 import { authSession } from "@/lib/auth/client";
@@ -508,12 +508,40 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     </button>
   );
 
+  // An item's title: back to My designs, the name (rename in place), the draft badge and the save state.
+  const titleBar = item ? (
+      <>
+        <Link href="/designs" aria-label={t("Back to My designs")} title={t("Back to My designs")} className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-brand-navy transition hover:bg-slate-200">
+          <ArrowLeft className="size-[18px] rtl:-scale-x-100" aria-hidden />
+        </Link>
+        {design ? (
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => void rename()}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            maxLength={200}
+            aria-label={t("Design name")}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-[15px] font-semibold text-brand-navy outline-none transition hover:border-slate-200 focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20 sm:w-64 sm:flex-none"
+          />
+        ) : (
+          <p className="min-w-0 truncate px-2 text-[15px] font-semibold text-brand-navy">{t("Customising “{title}”", { title })}</p>
+        )}
+        {design?.draft && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" title={t("Saved without a name. Rename it here, or name it when you request bids.")}>{t("Draft")}</span>}
+        <span className={`flex shrink-0 items-center gap-1.5 px-1.5 text-xs max-sm:hidden ${busy ? "text-slate-600" : design ? "text-emerald-700" : "text-slate-500"}`} title={design ? t("Saved {date}", { date: new Date(design.updated_at).toLocaleString() }) : undefined}>
+          {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : design ? <CloudCheck className="size-4 text-emerald-600" aria-hidden /> : null}
+          <span className="max-w-56 truncate lg:max-xl:sr-only">{busy && stage ? stage : design ? t("Saved") : t("Not saved yet")}</span>
+        </span>
+        {inApp && match && <MatchButton {...match.props} compact />}
+      </>
+  ) : null;
+
   return (
     // Editing a model: a fixed workspace the height of the window. The page never scrolls; on desktop each side
     // panel scrolls on its own, on phones the panels are a bottom sheet over the 3D view (ModelViewer `fill`).
     // In the app the native screen has its own header, so the site's is left out.
-    // An item: the Focus Dock editor (ModelViewer `shopper` + `fill`) is the whole screen; the site header's place is
-    // its title pill (back to My designs, the name, the save state).
+    // An item: a full-screen studio (ModelViewer `shopper` + `fill`) with one top bar of its own: the title, the view
+    // tools, Save / Get offers and a compact account menu (no site header above it).
     <div className={`min-h-full overflow-x-hidden bg-slate-50 ${item ? "flex h-dvh flex-col overflow-hidden" : ""}`}>
       {!inApp && !item && <Header />}
       <main className={item ? "relative flex min-h-0 w-full flex-1 flex-col" : "mx-auto w-full max-w-[1600px] space-y-4 px-3 py-4 sm:px-6"}>
@@ -616,47 +644,23 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             proportional={proportional}
             onProportional={setProportional}
             priceGuide={listingId ? guide : null}
-            // Focus Dock's top-end pill: Save, then Get offers.
+            // The top bar's end: Save (secondary), Get offers (primary), then the account menu.
             phoneAction={
               <div className="flex items-center gap-2">
-                <button type="button" disabled={busy} onClick={save} title={design ? t("Saves your changes to this design.") : t("Saves a draft in My designs. You can name it later.")} className="inline-flex h-10 items-center gap-2 rounded-full bg-slate-100 px-4 text-sm max-sm:px-3 font-semibold text-brand-navy transition hover:bg-slate-200 disabled:opacity-60">
+                <button type="button" disabled={busy} onClick={save} title={design ? t("Saves your changes to this design.") : t("Saves a draft in My designs. You can name it later.")} className="inline-flex h-10 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-sm font-semibold text-brand-navy transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60 max-sm:w-10 max-sm:justify-center max-sm:px-0">
                   {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} <span className="max-sm:sr-only">{design ? t("Save") : t("Save draft")}</span>
                 </button>
                 {design && (
-                  <button type="button" disabled={busy || (exclusive && target?.available === false)} onClick={askBids} title={t("Send this design to vendors for quotes. Free, with no commitment.")} className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-amber px-4 text-sm font-bold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-60">
+                  <button type="button" disabled={busy || (exclusive && target?.available === false)} onClick={askBids} title={t("Send this design to vendors for quotes. Free, with no commitment.")} className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-amber px-4 text-sm font-bold text-brand-navy shadow-[0_4px_14px_rgba(242,163,58,0.35)] transition hover:bg-[#e8952a] disabled:opacity-60">
                     <Tag className="size-4 shrink-0 max-sm:hidden" aria-hidden /> <span className="truncate max-sm:hidden">{exclusive ? requestLabel : t("Get offers")}</span><span className="sm:hidden">{t("Offers")}</span>
                   </button>
                 )}
+                {!inApp && <AccountMenu />}
               </div>
             }
             // "See how it looks with other items": floating under the model (the app has it in the title pill).
             dockAside={inApp ? undefined : match}
-            dockTitle={
-              <>
-                <Link href="/designs" aria-label={t("Back to My designs")} title={t("Back to My designs")} className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-brand-navy transition hover:bg-slate-200">
-                  <ArrowLeft className="size-[18px] rtl:-scale-x-100" aria-hidden />
-                </Link>
-                {design ? (
-                  <input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    onBlur={() => void rename()}
-                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                    maxLength={200}
-                    aria-label={t("Design name")}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-[15px] font-semibold text-brand-navy outline-none transition hover:border-slate-200 focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20 sm:w-64 sm:flex-none"
-                  />
-                ) : (
-                  <p className="min-w-0 truncate px-2 text-[15px] font-semibold text-brand-navy">{t("Customising “{title}”", { title })}</p>
-                )}
-                {design?.draft && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" title={t("Saved without a name. Rename it here, or name it when you request bids.")}>{t("Draft")}</span>}
-                <span className={`flex shrink-0 items-center gap-1.5 px-1.5 text-xs max-sm:hidden ${busy ? "text-slate-600" : design ? "text-emerald-700" : "text-slate-500"}`} title={design ? t("Saved {date}", { date: new Date(design.updated_at).toLocaleString() }) : undefined}>
-                  {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : design ? <CloudCheck className="size-4 text-emerald-600" aria-hidden /> : null}
-                  <span className="max-w-56 truncate">{busy && stage ? stage : design ? t("Saved") : t("Not saved yet")}</span>
-                </span>
-                {inApp && match && <MatchButton {...match.props} compact />}
-              </>
-            }
+            dockTitle={titleBar}
             removedParts={base ? [] : item.removed_parts ?? []}
             removal="yours"
             onApi={(api) => { editor.current = api; }}

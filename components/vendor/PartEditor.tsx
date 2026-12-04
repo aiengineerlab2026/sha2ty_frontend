@@ -3,7 +3,7 @@
 import { useT, type T } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
-import { ChevronDown, ClipboardPaste, Eye, EyeOff, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { MaterialEdit, PartInfo } from "@/lib/vendor/parts";
 import { meshNameAr } from "@/lib/vendor/meshNames";
@@ -19,6 +19,17 @@ export function partLabel(t: T, name: string, nameAr?: string | null): string {
   // Names the dictionary does not know are translated word by word (as on the request page: "Chair Base" → "قاعدة كرسي").
   return label === name && t("Part") === "جزء" ? (meshNameAr(name) ?? arabicName(name)) : label;
 }
+
+// ponytail: name-based (English and Arabic words); a part type field in the model data is the upgrade path.
+export type PartKind = "body" | "doors" | "drawers";
+const DRAWER_NAME = /drawer|درج|أدراج/i;
+const DOOR_NAME = /door|باب|أبواب/i;
+export const kindOf = (item: { name: string; nameAr?: string | null }): PartKind => {
+  const name = `${item.name} ${item.nameAr ?? ""}`;
+  return DRAWER_NAME.test(name) ? "drawers" : DOOR_NAME.test(name) ? "doors" : "body";
+};
+const KIND_ICON = { body: Box, doors: DoorClosed, drawers: Archive } as const;
+const KIND_LABEL = { body: "Structure", doors: "Door", drawers: "Drawer" } as const;
 
 
 export function PartList({
@@ -78,11 +89,20 @@ export function PartList({
         </div>
       )}
       {several !== undefined && onSeveral && (
-        <label className={`mb-2 flex cursor-pointer items-center gap-2 text-xs text-slate-600 ${flat ? "px-1" : "mx-4"}`}>
-          <input type="checkbox" checked={several} onChange={(e) => onSeveral(e.target.checked)} className="size-3.5 rounded accent-[#f2a33a]" />
-          {t("Select several")}
+        // A toggle button (not a bare checkbox): while on, every tap adds or removes a part, and each row shows a tick box.
+        <div className={`mb-3 flex items-center gap-2 ${flat ? "" : "mx-4"}`}>
+          <button
+            type="button"
+            aria-pressed={several}
+            onClick={() => onSeveral(!several)}
+            className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold transition ${several ? "border-brand-amber bg-brand-amber-soft text-brand-navy" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-brand-navy"}`}
+          >
+            <CheckSquare className={`size-4 ${several ? "text-brand-amber" : ""}`} aria-hidden />
+            {t("Select several")}
+            {several && also && <span className="rounded-full bg-brand-amber px-1.5 text-[11px] tabular-nums text-brand-navy">{(selected ? 1 : 0) + also.size}</span>}
+          </button>
           <span className="ms-auto text-[11px] text-slate-400 max-lg:hidden">{t("or shift-click")}</span>
-        </label>
+        </div>
       )}
       {(!flat || parts.length > 6) && (
         <div className={`relative ${flat ? "mb-2" : "px-3"}`}>
@@ -95,14 +115,15 @@ export function PartList({
           />
         </div>
       )}
-      <ul className={`min-h-0 flex-1 space-y-1 ${flat ? "" : "mt-2 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:thin]"}`}>
+      <ul className={`min-h-0 flex-1 space-y-1.5 ${flat ? "" : "mt-2 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-width:thin]"}`}>
         {shown.map((part) => {
           const active = selected === part.id || Boolean(also?.has(part.id));
           const off = hidden?.has(part.id);
           const label = partLabel(t, part.name, part.nameAr);
+          const kind = kindOf(part);
+          const KindIcon = KIND_ICON[kind];
           return (
-            <li key={part.id} className={`group relative flex items-center gap-1 rounded-xl pe-1 transition-colors ${active ? "bg-brand-amber-soft/70" : "hover:bg-slate-50"}`}>
-              {active && <span className="absolute inset-y-2 start-0 w-1 rounded-full bg-brand-amber" aria-hidden />}
+            <li key={part.id} className={`group relative flex items-center gap-1 rounded-xl border pe-1.5 transition-colors ${active ? "border-brand-amber bg-brand-amber-soft/60 shadow-[0_1px_2px_rgba(27,34,48,0.06)]" : "border-transparent hover:border-slate-200 hover:bg-slate-50"}`}>
               {editing === part.id ? (
                 <input
                   autoFocus
@@ -125,10 +146,25 @@ export function PartList({
                   onDoubleClick={() => onRename && setEditing(part.id)}
                   aria-current={active}
                   title={off ? t("Hidden: not shown and not requested") : t("Select to customise")}
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2.5 ps-3.5 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 ps-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40"
                 >
-                  <span className={`size-2 shrink-0 rounded-full transition-colors ${active ? "bg-brand-amber" : off ? "bg-slate-200" : "bg-slate-300 group-hover:bg-slate-400"}`} aria-hidden />
-                  <span className={`truncate ${active ? "font-semibold text-brand-navy" : off ? "text-slate-400 line-through" : "text-slate-700"}`}>{label}</span>
+                  {several && (
+                    <span className={`flex size-5 shrink-0 items-center justify-center rounded-md border-2 transition ${active ? "border-brand-amber bg-brand-amber text-brand-navy" : "border-slate-300 bg-white"}`} aria-hidden>
+                      {active && <Check className="size-3.5" strokeWidth={3} />}
+                    </span>
+                  )}
+                  {/* The part's type: body, door or drawer. */}
+                  <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors ${active ? "bg-brand-amber text-brand-navy" : off ? "bg-slate-100 text-slate-300" : "bg-slate-100 text-slate-500 group-hover:bg-white"}`} title={t(KIND_LABEL[kind])} aria-hidden>
+                    <KindIcon className="size-[18px]" />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className={`truncate ${active ? "font-semibold text-brand-navy" : off ? "text-slate-400 line-through" : "font-medium text-slate-700"}`}>{label}</span>
+                    <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      {t(KIND_LABEL[kind])}
+                      {off && <span className="rounded-full bg-slate-200 px-1.5 font-semibold text-slate-600">{t("Hidden")}</span>}
+                      {active && !several && <span className="rounded-full bg-brand-amber px-1.5 font-semibold text-brand-navy">{t("Editing")}</span>}
+                    </span>
+                  </span>
                 </button>
               )}
               {editing !== part.id && (
@@ -158,7 +194,7 @@ export function PartList({
                       aria-pressed={!off}
                       title={off ? t("Show it again") : onRename ? t("Hide in the 3D view") : t("Hide it: it is left out of your request")}
                       aria-label={t(off ? "Show {name}" : "Hide {name}", { name: label })}
-                      className={`rounded-lg p-1.5 transition hover:bg-white ${off ? "text-brand-amber" : "text-slate-400 hover:text-brand-navy"}`}
+                      className={`flex size-9 items-center justify-center rounded-lg border transition ${off ? "border-slate-300 bg-slate-100 text-slate-500 hover:text-brand-navy" : "border-transparent text-slate-400 hover:border-slate-200 hover:bg-white hover:text-brand-navy"}`}
                     >
                       {off ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
                     </button>
@@ -185,12 +221,12 @@ export function PartList({
 /** A collapsible panel section (native <details>, so keyboard and screen readers work without extra code). */
 export function Section({ title, defaultOpen = true, children }: { title: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
-    <details open={defaultOpen} className="group border-t border-slate-100 pt-3 first:border-t-0 first:pt-0">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg py-1 text-[13px] font-semibold text-brand-navy transition-colors hover:text-brand-navy/80 [&::-webkit-details-marker]:hidden">
+    <details open={defaultOpen} className="group border-t border-[#E5E7EB] pt-3 first:border-t-0 first:pt-0">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg py-1.5 text-sm font-bold text-[#111827] transition-colors hover:text-brand-navy/80 [&::-webkit-details-marker]:hidden">
         {title}
-        <ChevronDown className="size-4 text-slate-400 transition-transform duration-200 group-open:rotate-180" aria-hidden />
+        <span className="flex size-7 items-center justify-center rounded-full bg-[#F3F4F6] text-slate-500 transition group-open:bg-brand-amber-soft group-open:text-brand-navy"><ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" aria-hidden /></span>
       </summary>
-      <div className="space-y-3 pt-3">{children}</div>
+      <div className="space-y-3.5 pt-3">{children}</div>
     </details>
   );
 }
@@ -380,24 +416,42 @@ export function PartControls({
   if (flat) {
     if (!name)
       return (
-        <div className="flex flex-col items-center px-4 py-6 text-center">
-          <span className="flex size-12 items-center justify-center rounded-2xl bg-brand-amber-soft text-brand-amber"><MousePointerClick className="size-6" aria-hidden /></span>
-          <p className="mt-3 text-[15px] font-semibold text-brand-navy">{t("Tap any part of the model to edit its colour and material")}</p>
-          {onBrowse && <button type="button" onClick={onBrowse} className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-brand-navy transition hover:border-slate-300 hover:bg-slate-50">{t("Choose a part")}</button>}
+        // Nothing selected yet: an intentional start card, with the parts list one click away.
+        <div className="flex flex-col items-center rounded-2xl border border-[#E5E7EB] bg-[radial-gradient(ellipse_at_50%_0%,#fff7ed_0%,#ffffff_70%)] px-5 pb-5 pt-6 text-center">
+          <span className="relative flex size-14 items-center justify-center rounded-2xl bg-white text-brand-amber shadow-[0_6px_20px_rgba(234,88,12,0.15)] ring-1 ring-brand-amber/30">
+            <MousePointerClick className="size-7" aria-hidden />
+            <span className="absolute -end-1 -top-1 size-3 rounded-full bg-brand-amber motion-safe:animate-ping" aria-hidden />
+          </span>
+          <p className="mt-4 text-[15px] font-bold leading-snug text-[#111827]">{t("Tap any part of the model to edit its colour and material")}</p>
+          <p className="mt-1 text-xs text-slate-500">{t("Or pick it from the list of parts.")}</p>
+          {onBrowse && (
+            <button type="button" onClick={onBrowse} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white shadow-[0_6px_16px_rgba(27,34,48,0.18)] transition hover:bg-brand-navy-hover">
+              <Layers className="size-4" aria-hidden /> {t("Choose a part")}
+            </button>
+          )}
         </div>
       );
     return (
       <div className="space-y-4">
-        <div className="flex items-center gap-3">
-          <span className="size-11 shrink-0 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200" style={look?.color && !look.url ? { background: look.color } : undefined} aria-hidden>
+        {/* The active part: what every control below changes. */}
+        <div className="flex items-center gap-3 rounded-2xl border border-brand-amber/40 bg-brand-amber-soft/50 p-3">
+          <span className="size-14 shrink-0 overflow-hidden rounded-xl bg-white shadow-[inset_0_0_0_1px_rgba(27,34,48,0.08)]" style={look?.color && !look.url ? { background: look.color } : undefined} aria-hidden>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {look?.url && <img src={look.url} alt="" className="size-full object-cover" />}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs text-slate-500">{t("Customising")}</p>
-            <p className="truncate text-base font-bold tracking-tight text-brand-navy">{name}</p>
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+              <span className="size-1.5 rounded-full bg-brand-amber" aria-hidden />
+              {t("Now editing")}
+              <span className="rounded-full bg-white px-1.5 py-px text-[10px] text-slate-600 ring-1 ring-slate-200">{t(KIND_LABEL[kindOf({ name })])}</span>
+            </p>
+            <p className="mt-0.5 truncate text-base font-bold tracking-tight text-brand-navy">{name}</p>
           </div>
-          {onBrowse && <button type="button" onClick={onBrowse} className="shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-brand-navy">{t("Change part")}</button>}
+          {onBrowse && (
+            <button type="button" onClick={onBrowse} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 text-xs font-semibold text-brand-navy shadow-sm transition hover:border-brand-amber hover:bg-brand-amber-soft">
+              <Layers className="size-3.5" aria-hidden /> {t("Change part")}
+            </button>
+          )}
         </div>
         <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} />
         <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />

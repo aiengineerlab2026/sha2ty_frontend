@@ -14,18 +14,22 @@ import {
 } from "react";
 import Link from "next/link";
 import {
+  ArrowLeft,
   ArrowRight,
   Box,
+  Eye,
   ChevronLeft,
   ChevronRight,
   LayoutGrid,
   PencilRuler,
   Plus,
+  Ruler,
   Sofa,
   Settings,
   Trash2,
 } from "lucide-react";
 import { customisedModels, deleteDesign } from "@/lib/designs/api";
+import { DesignThumb } from "@/components/designs/DesignThumb";
 import { vendorBrands } from "@/lib/tasks";
 import { Header } from "@/components/shatably/Header";
 import { PaintSwatch } from "@/components/vendor/PaintLibrary";
@@ -343,6 +347,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                   grid={grid}
                   key={g.id}
                   id={i === 0 ? "models" : undefined}
+                  href={only ? undefined : "/catalog/models"}
                   title={t(g.label)}
                   subtitle={t(g.hint)}
                   count={g.items.length}
@@ -382,6 +387,8 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
               <Carousel
                 loading={!loaded}
                 grid={grid}
+                href={only ? undefined : "/catalog/paints"}
+                compact
                 title={t("Paint colours")}
                 subtitle={t("Wall finishes")}
                 count={colours.length}
@@ -413,7 +420,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
               </Carousel>
             )}
             {!only && (
-              <Carousel loading={!loaded} grid={grid} title={t("Fabrics")} subtitle={t("Upholstery fabrics from our vendors")} count={fabrics.length} empty={t("No upholstery fabrics yet.")}>
+              <Carousel loading={!loaded} grid={grid} compact title={t("Fabrics")} subtitle={t("Upholstery fabrics from our vendors")} count={fabrics.length} empty={t("No upholstery fabrics yet.")}>
                 {fabrics.map((f) => (
                   <Card
                     key={f.id}
@@ -515,15 +522,21 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
  */
 function Carousel({
   id,
+  href,
   title,
   subtitle,
   count,
   empty,
   grid = false,
   loading = false,
+  compact = false,
   children,
 }: {
   id?: string;
+  /** Swatch cards (paints, fabrics): more per row. */
+  compact?: boolean;
+  /** "View all": the section's own catalogue page. */
+  href?: string;
   title: string;
   subtitle: string;
   count: number;
@@ -532,11 +545,10 @@ function Carousel({
   loading?: boolean;
   children: ReactNode;
 }) {
+  const t = useT();
   const track = useRef<HTMLDivElement>(null);
   const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
-  const fadeStart = useRef<HTMLDivElement>(null);
-  const fadeEnd = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   // Arrow state is written on the DOM. A React update here would repaint every card on each scroll tick.
   useEffect(() => {
@@ -550,8 +562,6 @@ function Carousel({
       const atEnd = x + el.clientWidth >= el.scrollWidth - 2;
       if (prev.current) prev.current.disabled = atStart;
       if (next.current) next.current.disabled = atEnd;
-      if (fadeStart.current) fadeStart.current.style.opacity = atStart ? "0" : "1";
-      if (fadeEnd.current) fadeEnd.current.style.opacity = atEnd ? "0" : "1";
       if (controls.current) controls.current.style.display = atStart && atEnd ? "none" : "flex";
     };
     const onScroll = () => {
@@ -571,35 +581,46 @@ function Carousel({
     const el = track.current;
     if (!el) return;
     const rtl = getComputedStyle(el).direction === "rtl" ? -1 : 1;
-    el.scrollBy({ left: rtl * dir * el.clientWidth * 0.85, behavior: "smooth" });
+    // One page: the visible cards plus the gap after them (the track's 4px side padding is not part of a page).
+    el.scrollBy({ left: rtl * dir * (el.clientWidth + 8), behavior: "smooth" });
   };
 
   return (
     <section id={id} aria-label={title} className="scroll-mt-20 [content-visibility:auto] [contain-intrinsic-size:auto_22rem]">
-      <div className="mb-3 flex items-end justify-between gap-4">
+      {/* Header row: title, count and subtitle at the start; "View all" and the arrows grouped at the end, centred on it. */}
+      <div className="mb-4 flex items-center justify-between gap-4 border-b border-[#EEF0F3] pb-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-brand-navy">
+          <h2 className="flex items-center gap-2 whitespace-nowrap text-xl font-bold tracking-tight text-[#111827] max-sm:text-lg">
             {title}
             {!loading && (
-              <span className="rounded-full bg-brand-navy/5 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600">
+              <span className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-500">
                 {count}
               </span>
             )}
           </h2>
-          <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>
+          <p className="mt-0.5 truncate text-sm text-slate-500">{subtitle}</p>
         </div>
-        {!grid && !loading && count > 0 && (
-          <div ref={controls} className="flex shrink-0 gap-2">
-            <PageButton buttonRef={prev} dir={-1} title={title} onClick={() => page(-1)} />
-            <PageButton buttonRef={next} dir={1} title={title} onClick={() => page(1)} />
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {href && count > 0 && (
+            <Link href={href} className="group/all inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 text-sm max-sm:px-2 font-semibold text-brand-navy transition hover:bg-brand-amber-soft hover:text-amber-800">
+              {t("View all")}
+              <ArrowLeft className="size-4 transition-transform group-hover/all:-translate-x-0.5 ltr:rotate-180 ltr:group-hover/all:translate-x-0.5" aria-hidden />
+            </Link>
+          )}
+          {!grid && !loading && count > 0 && (
+            <div ref={controls} className="flex items-center gap-0.5 rounded-full border border-[#E5E7EB] bg-white p-0.5 shadow-[0_1px_2px_rgba(27,34,48,0.05)]">
+              <PageButton buttonRef={prev} dir={-1} title={title} onClick={() => page(-1)} />
+              <span className="h-5 w-px bg-[#E5E7EB]" aria-hidden />
+              <PageButton buttonRef={next} dir={1} title={title} onClick={() => page(1)} />
+            </div>
+          )}
+        </div>
       </div>
       {loading ? (
-        <div className="flex gap-4 overflow-hidden pb-5 pt-2" aria-busy="true">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="w-60 shrink-0 animate-pulse overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
-              <div className="aspect-4/3 bg-slate-100" />
+        <div className="flex gap-4 overflow-hidden pb-5 pt-2 *:shrink-0 *:w-[calc((100%-1rem)/2)] md:*:w-[calc((100%-2rem)/3)] lg:*:w-[calc((100%-3rem)/4)] 2xl:*:w-[calc((100%-4rem)/5)]" aria-busy="true">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="animate-pulse overflow-hidden rounded-2xl border border-gray-200/80 bg-white">
+              <div className="aspect-4/3 bg-[#F7F8FA]" />
               <div className="space-y-2 p-3.5">
                 <div className="h-3 w-1/3 rounded bg-slate-100" />
                 <div className="h-4 w-2/3 rounded bg-slate-100" />
@@ -611,17 +632,19 @@ function Carousel({
       ) : count === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-sm text-slate-500">{empty}</p>
       ) : grid ? (
-        <div className="flex flex-wrap gap-4 pb-5 pt-2">{children}</div>
+        <div className={`grid gap-4 pb-5 pt-2 ${compact ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6" : "grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5"}`}>{children}</div>
       ) : (
-        <div className="relative">
-          <div
-            ref={track}
-            className="-mx-1 flex snap-x snap-mandatory scroll-px-1 gap-4 overflow-x-auto px-1 pb-5 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {children}
-          </div>
-          <div ref={fadeStart} aria-hidden className="pointer-events-none absolute inset-y-2 start-0 z-10 w-10 bg-gradient-to-r from-slate-50 to-transparent opacity-0 rtl:bg-gradient-to-l" />
-          <div ref={fadeEnd} aria-hidden className="pointer-events-none absolute inset-y-2 end-0 z-10 w-10 bg-gradient-to-l from-slate-50 to-transparent opacity-0 rtl:bg-gradient-to-r" />
+        // Every card is sized so a whole number fit the row (gap-4 = 1rem), and each snaps to the start: the visible
+        // cards are always whole, never cut at either edge; the arrows move exactly one page.
+        <div
+          ref={track}
+          className={`-mx-1 flex snap-x snap-mandatory scroll-px-1 gap-4 overflow-x-auto px-1 pb-5 pt-2 [scrollbar-width:none] *:shrink-0 [&::-webkit-scrollbar]:hidden ${
+            compact
+              ? "*:w-[calc((100%-1rem)/2)] sm:*:w-[calc((100%-2rem)/3)] md:*:w-[calc((100%-3rem)/4)] lg:*:w-[calc((100%-4rem)/5)] xl:*:w-[calc((100%-5rem)/6)]"
+              : "*:w-[calc((100%-1rem)/2)] md:*:w-[calc((100%-2rem)/3)] lg:*:w-[calc((100%-3rem)/4)] 2xl:*:w-[calc((100%-4rem)/5)]"
+          }`}
+        >
+          {children}
         </div>
       )}
     </section>
@@ -646,7 +669,7 @@ function PageButton({
       type="button"
       aria-label={t(dir < 0 ? "Previous: {title}" : "Next: {title}", { title })}
       onClick={onClick}
-      className="flex size-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm transition duration-150 hover:-translate-y-px hover:border-brand-navy hover:bg-brand-navy hover:text-white hover:shadow-md active:translate-y-0 active:scale-95 disabled:pointer-events-none disabled:opacity-35 disabled:shadow-none"
+      className="flex size-8 items-center justify-center rounded-full text-slate-700 transition duration-150 hover:bg-brand-navy hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-30"
     >
       {dir < 0 ? (
         <ChevronLeft className="rtl:-scale-x-100 size-4" />
@@ -819,15 +842,10 @@ function MyCustomisedRow({ grid }: { grid: boolean }) {
       {(rows ?? []).map((d) => {
         const size = d.current?.data.item?.dimensions;
         return (
-          <div key={d.id} className="group relative w-60 shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+          <div key={d.id} className="group relative snap-start overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
             <Link href={`/designs/${d.id}`} className="block outline-none focus-visible:ring-2 focus-visible:ring-brand-amber">
-              <div className="aspect-4/3 overflow-hidden bg-slate-100">
-                {d.thumbnail_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={d.thumbnail_url} alt="" loading="lazy" decoding="async" className="size-full object-contain" />
-                ) : (
-                  <span className="flex size-full items-center justify-center text-xs text-slate-400">{t("No preview")}</span>
-                )}
+              <div className="aspect-4/3 overflow-hidden">
+                <DesignThumb src={d.thumbnail_url} />
               </div>
               <div className="space-y-1 p-3.5">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-brand-navy">
@@ -862,6 +880,9 @@ function MyCustomisedRow({ grid }: { grid: boolean }) {
 type Owner = { name: string; logo_url: string | null };
 type FabricItem = { id: string; name: string; texture_url: string | null; price_per_m: number | null; vendor_id: string | null };
 
+/** A catalogue card (its width comes from the row or grid around it). Default (furniture, carpets, windows): a 4:3
+ * picture, the title, the seller and the size on one line, then a full-width "Details" / price button.
+ * `compact` (paints, fabrics): a smaller swatch card with its kind as a chip. */
 function Card({
   href,
   tag,
@@ -873,11 +894,11 @@ function Card({
   children,
 }: {
   href: string;
-  /** Type chip on the image (models skip it: their row already says the type). */
+  /** Type chip (models skip it: their row already says the type). */
   tag?: string;
   title: string;
   meta: string;
-  /** Formatted price, null for "Price on request", or left out (private models: no price line). */
+  /** Formatted price, null for "Details" (no price yet), or left out (private models: no price line). */
   price?: string | null;
   /** The vendor who sells it: logo and name under the title. */
   owner?: Owner | null;
@@ -885,44 +906,64 @@ function Card({
   children: ReactNode;
 }) {
   const t = useT();
+  const seller = owner && (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-white text-[9px] font-semibold text-brand-navy">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {owner.logo_url ? <img src={owner.logo_url} alt="" className="size-full object-cover" loading="lazy" /> : owner.name.slice(0, 1).toUpperCase()}
+      </span>
+      <bdi className="truncate font-medium text-gray-600">{owner.name}</bdi>
+    </span>
+  );
+  // Sizes and hex codes are Latin: isolated so RTL never moves "cm" before the numbers; kept on one line.
+  const size = (
+    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+      {!compact && <Ruler className="size-3.5 text-gray-400" aria-hidden />}
+      <bdi dir="auto">{meta}</bdi>
+    </span>
+  );
   return (
     <Link
       href={href}
-      className={`group flex shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm outline-none hover:border-slate-300 focus-visible:ring-2 focus-visible:ring-brand-amber ${compact ? "w-44" : "w-60"}`}
+      className="group @container flex snap-start flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-xs outline-none transition-all duration-200 hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-amber"
     >
-      <div
-        className={`relative overflow-hidden bg-slate-100 ${compact ? "aspect-square" : "aspect-4/3"}`}
-      >
-        {children}
-        {tag && (
-          <span className="absolute start-2.5 top-2.5 max-w-[80%] truncate rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-medium text-slate-700 shadow-sm">
-            {tag}
-          </span>
+      <div className={`relative overflow-hidden bg-[#F7F8FA] ${compact ? "aspect-[5/4]" : "aspect-[4/3]"}`}>
+        <div className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.04]">{children}</div>
+        {tag && !compact && (
+          <span className="absolute start-3 top-3 max-w-[80%] truncate rounded-md border border-white/70 bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-gray-700 backdrop-blur">{tag}</span>
         )}
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-3.5">
-        <h3 className="truncate text-sm font-semibold text-brand-navy">
-          {title}
-        </h3>
-        {owner && (
-          <p className="flex min-w-0 items-center gap-1.5 text-xs text-slate-600">
-            <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-white text-[9px] font-semibold text-brand-navy">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {owner.logo_url ? <img src={owner.logo_url} alt="" className="size-full object-cover" loading="lazy" /> : owner.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="truncate">{owner.name}</span>
+      {/* Narrow cards (two across a phone): container queries tighten the padding and stack the seller and size. */}
+      <div className={`flex flex-1 flex-col ${compact ? "gap-1.5 p-3" : "gap-2.5 p-4 @max-[13rem]:gap-2 @max-[13rem]:p-3"}`}>
+        {tag && compact && <span className="w-fit rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200/70">{tag}</span>}
+        {/* bdi: an English title ("dining table") keeps its own word order and still lines up with the Arabic ones. */}
+        <h3 className={`line-clamp-1 text-start font-bold text-gray-900 ${compact ? "text-[13px]" : "text-[15px]"}`} title={title}><bdi>{title}</bdi></h3>
+        {compact ? (
+          <div className="space-y-1 text-xs text-gray-500">
+            {seller}
+            {size}
+          </div>
+        ) : (
+          <p className="flex min-w-0 items-center justify-between gap-3 text-xs text-gray-500 @max-[13rem]:flex-col @max-[13rem]:items-start @max-[13rem]:gap-1">
+            {seller ?? <span />}
+            {size}
           </p>
         )}
-        <p className="truncate text-xs tabular-nums text-slate-500">
-          {/* Sizes and hex codes are Latin: isolate them so RTL does not reorder "m" before the numbers. */}
-          <bdi dir="auto">{meta}</bdi>
-        </p>
         {price !== undefined && (
-          <p
-            className={`mt-auto pt-1.5 text-[15px] tabular-nums ${price ? "font-semibold text-brand-navy" : "text-sm text-slate-400"}`}
+          // The card is the link: this is its call to action, styled as a button (a real one cannot sit inside a link).
+          <span
+            className={`mt-auto flex w-full items-center justify-between gap-2 rounded-xl border font-semibold transition-colors ${compact ? "px-2.5 py-1.5 text-[11px]" : "px-3 py-2 text-xs"} ${
+              price
+                ? "border-gray-200 bg-gray-50 text-gray-900 group-hover:border-brand-navy group-hover:bg-brand-navy group-hover:text-white"
+                : "border-amber-200/80 bg-amber-50 text-amber-900 group-hover:border-amber-500 group-hover:bg-amber-500 group-hover:text-white"
+            }`}
           >
-            {price ?? t("Request a quote")}
-          </p>
+            <span className="flex min-w-0 items-center gap-1.5">
+              {!price && <Eye className="size-4 shrink-0 @max-[13rem]:hidden" aria-hidden />}
+              {price ? <bdi className="truncate text-[13px] font-bold tabular-nums">{price}</bdi> : <span className="truncate">{t("Details")}</span>}
+            </span>
+            <ArrowLeft className="size-4 shrink-0 transition-transform group-hover:-translate-x-0.5 ltr:rotate-180 ltr:group-hover:translate-x-0.5" aria-hidden />
+          </span>
         )}
       </div>
     </Link>

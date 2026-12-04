@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
@@ -20,7 +20,7 @@ import { guideWithOptions } from "@/lib/designs/api";
 import { REGISTRY } from "@/lib/vendor/parts3d";
 import { paintOf, quote, withBoard, withPaint } from "@/lib/designs/materials";
 import { boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, type Mapping } from "@/lib/vendor/tiling";
-import { PartControls, PartList, partLabel } from "./PartEditor";
+import { PartControls, PartList, kindOf, partLabel, type PartKind } from "./PartEditor";
 import { MaterialPicker } from "./MaterialPicker";
 import { PartVariants } from "./PartVariants";
 import { PartSizes } from "./PartSizes";
@@ -939,15 +939,6 @@ const GRID = "editor-grid";
 const GUIDES_KEY = "sha2ty.showDimensions";
 const HANDS_KEY = "sha2ty.showHandIcons";
 type Tab = "details" | "parts" | "properties" | "actions";
-// Focus Dock's part groups, read from the part's name (English file names or the Arabic analysis names).
-// ponytail: name-based; use a part-type field once the part list carries one.
-type PartKind = "body" | "doors" | "drawers";
-const DRAWER_NAME = /drawer|درج|أدراج/i;
-const DOOR_NAME = /door|باب|أبواب/i;
-const kindOf = (item: { name: string; nameAr?: string | null }): PartKind => {
-  const name = `${item.name} ${item.nameAr ?? ""}`;
-  return DRAWER_NAME.test(name) ? "drawers" : DOOR_NAME.test(name) ? "doors" : "body";
-};
 const TAB_ICON: Record<Tab, typeof Layers> = { details: FileText, parts: Layers, properties: Palette, actions: SlidersHorizontal };
 
 /** Blender-style selection: a screen-space silhouette with a soft glow around the selected mesh only (three's
@@ -1247,6 +1238,7 @@ export function ModelViewer({
   designSize = null,
   fill = false,
   tall = false,
+  studio = false,
   details,
   overlay,
   resetView,
@@ -1315,6 +1307,8 @@ export function ModelViewer({
   fill?: boolean;
   /** Viewing as a page's centrepiece (the request page): a taller canvas. */
   tall?: boolean;
+  /** Product page: a 4:3 light studio frame like its photos, with the size and the moving parts in a row under it. */
+  studio?: boolean;
   /** Studio layout (desktop: details | canvas | parts and materials; tablets: drawers; phones: tabs). The page's form
    * for the left column. Use with `fill`. */
   details?: ReactNode;
@@ -2170,8 +2164,8 @@ export function ModelViewer({
       ref={viewer}
       {...(edit ? partsEditor.surface : {})}
       onContextMenu={dock ? (e) => e.preventDefault() : undefined}
-      className={`relative w-full overflow-hidden ${details !== undefined || (shopper && fill) ? "" : "rounded-2xl border border-slate-200/80"} ${dock ? "" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
-        edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : tall ? "h-[min(78vh,780px)] min-h-[480px]" : "h-[min(70vh,640px)]"
+      className={`relative w-full overflow-hidden ${details !== undefined || (shopper && fill) ? "" : studio ? "rounded-2xl border border-gray-200/80" : "rounded-2xl border border-slate-200/80"} ${dock ? "" : studio ? "bg-[#F7F8FA]" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
+        studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : tall ? "h-[min(78vh,780px)] min-h-[480px]" : "h-[min(70vh,640px)]"
       }`}
     >
       <Canvas
@@ -2270,7 +2264,7 @@ export function ModelViewer({
       </Canvas>
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
-      {docked && (
+      {docked && !studio && (
         // The moving parts, docked on glass at the bottom of the canvas: how many, open all, close all.
         <div className="absolute bottom-3 end-3 z-20 flex items-center gap-1 rounded-2xl border border-white/70 bg-white/65 p-1 ps-3 text-xs shadow-lg shadow-slate-900/10 backdrop-blur-md">
           <DoorOpen className="size-4 text-[#b8731d]" aria-hidden />
@@ -2286,7 +2280,7 @@ export function ModelViewer({
       )}
       {icons.length > 0 && loadedUrl === url && !dock && (
         // Hide or show the hand icons.
-        <label className="absolute start-3 top-3 z-20 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/70 bg-white/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 shadow-sm backdrop-blur">
+        <label className={`absolute start-3 top-3 z-20 flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium text-slate-600 backdrop-blur ${studio ? "border-gray-200/80 bg-white/95 shadow-xs" : "border-white/70 bg-white/90 shadow-sm"}`}>
           <input type="checkbox" checked={hands} onChange={(e) => showHands(e.target.checked)} className="size-3.5 accent-brand-amber" />
           <TurnIcon className="size-3.5" /> {t("Show hand icons")}
         </label>
@@ -2386,7 +2380,7 @@ export function ModelViewer({
       {/* Above the moving parts' bar when it is docked at the bottom, never under it. */}
       {/* Customers (dock): nothing over the model; the size is in the top bar, and the file's validation notes are for
           vendors, not shown here. */}
-      <div className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-[11px] ${dock ? "hidden" : ""} ${overlay ? "top-12" : docked ? "bottom-16" : "bottom-3"} ${fill ? "max-lg:bottom-auto max-lg:top-16" : ""}`}>
+      <div className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-[11px] ${dock || studio ? "hidden" : ""} ${overlay ? "top-12" : docked ? "bottom-16" : "bottom-3"} ${fill ? "max-lg:bottom-auto max-lg:top-16" : ""}`}>
         {/* With the page's own overlay (studio) its size pill replaces this one; on phones the size pill on top does. */}
         <p className={`${overlay ? "hidden" : ""} ${fill ? "max-lg:hidden" : ""} rounded-full border border-white/70 bg-white/85 px-3 py-1 font-medium tabular-nums text-slate-700 shadow-sm backdrop-blur`}>
           {size
@@ -2422,6 +2416,45 @@ export function ModelViewer({
         }}
       />
     ) : null;
+  if (!edit && studio) {
+    // Product page: under the view, one row: the size caption, then the moving parts (how many, open all, close all).
+    const movers = enabledAnimations(anim);
+    return (
+      <div className="space-y-3">
+        {canvas}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+          <p className="flex min-w-0 items-center gap-1.5 text-gray-600">
+            <Ruler className="size-4 shrink-0 text-gray-400" aria-hidden />
+            {size ? (
+              <span className="truncate">
+                <span className="font-semibold text-gray-800">{sizeNote ?? (dimensions ? t("Catalogue size") : t("No catalogue size yet: authored size"))}:</span>{" "}
+                <bdi className="tabular-nums" title={t("W × H × D")}>{sizeCm(size)} {t("cm")}</bdi>
+              </span>
+            ) : (
+              t("Loading…")
+            )}
+          </p>
+          {docked && (
+            <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 font-semibold text-gray-800">
+                <DoorOpen className="size-4 text-amber-600" aria-hidden />
+                {t("Movable parts")}
+                <span className="rounded-full bg-gray-100 px-1.5 tabular-nums text-gray-600">{movers.length}</span>
+              </span>
+              <div className="ms-1 inline-flex rounded-full bg-white p-0.5 shadow-xs ring-1 ring-gray-200/80">
+                <button type="button" onClick={() => setOpenTarget(Object.fromEntries(movers.map((a) => [a.id, targetFor(a, true)])))} className="rounded-full px-3 py-1 font-semibold text-brand-navy transition hover:bg-amber-50">
+                  {t("Open all")}
+                </button>
+                <button type="button" onClick={() => setOpenTarget(Object.fromEntries(movers.map((a) => [a.id, targetFor(a, false)])))} className="rounded-full px-3 py-1 font-semibold text-gray-600 transition hover:bg-gray-100">
+                  {t("Close all")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   if (!edit) {
     return canvas; // the moving parts are on the canvas (their hand icons, and the bar to open or close them all)
   }
@@ -2502,7 +2535,12 @@ export function ModelViewer({
       <div id="sha2ty-part-controls" className="scroll-mt-4" />
       <PartControls
         flat={(shopper && fill) || details !== undefined}
-        onBrowse={() => openTab("parts")}
+        onBrowse={() => {
+          if (!dock) return openTab("parts");
+          setRailed(false); // the side panel shows its parts list (phones: the drawer, raised)
+          setSheet((now) => (now === "peek" ? "half" : now));
+          setPartsOpen(true);
+        }}
         edited={selection.some((item) => Boolean(edits[item.id]))}
         look={slot ? { url: edits[slot.id]?.mapUrl ?? undefined, color: edits[slot.id]?.color ?? `#${standard(slotMaterial(slot))?.color.getHexString() ?? "cccccc"}` } : undefined}
         name={slot ? (selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : partLabel(t, slot.name, slot.nameAr)) : null}
@@ -2728,7 +2766,6 @@ export function ModelViewer({
       setSheet((now) => (now === "peek" ? "half" : now));
       setPartsOpen(true);
     };
-    const pill = "flex items-center gap-1 rounded-full bg-white shadow-[0_1px_2px_rgba(27,34,48,0.06),0_6px_20px_rgba(27,34,48,0.06)]";
     const seg = (on: boolean) => `h-8 min-w-0 flex-1 truncate rounded-lg px-3 text-[13px] transition ${on ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)]" : "text-slate-500 hover:text-brand-navy"}`;
     const menuSlot = menu ? slots.find((s) => s.id === menu.id) ?? null : null;
     const menuMover = menu ? anim?.animations.find((a) => a.enabled && a.component === menu.id) : undefined;
@@ -2739,39 +2776,37 @@ export function ModelViewer({
         <CamButton icon={Redo2} label="Redo" hint={future ? "Redo the change you undid" : "Nothing to redo"} onClick={redo} off={future === 0} mirror />
       </>
     );
-    const name = slot ? (selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : partLabel(t, slot.name, slot.nameAr)) : t("Customise your piece");
+    // The panel's title; the part itself is named on the "now editing" card below it.
+    const name = selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : t("Customise your piece");
     const DRAWER_H = { peek: slot ? "max-lg:h-[7.25rem]" : "max-lg:h-[8.5rem]", /* room for the two-line tap-a-part hint */ half: "max-lg:h-[46%]", full: "max-lg:h-[70%]" } as const;
     const step = (dir: 1 | -1) => setSheet((now) => (["peek", "half", "full"] as const)[Math.min(2, Math.max(0, ["peek", "half", "full"].indexOf(now) + dir))]);
-    const phone = () => window.matchMedia("(max-width: 1023px)").matches; // only the phone drawer can be closed
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,#ffffff_0%,#f8fafc_55%,#f1f5f9_100%)]">
-        {/* Top bar: a row of its own, above the 3D view (never over it). */}
-        <header className="relative z-30 flex shrink-0 flex-wrap items-center gap-2 px-3 pb-2 pt-3 max-[359px]:px-2 lg:flex-nowrap lg:px-4">
-          {dockTitle && <div className={`${pill} h-12 min-w-0 flex-1 px-1.5 lg:flex-initial`}>{dockTitle}</div>}
-          {/* View tools (+ parts list, materials, dimensions); phones: undo / redo too. */}
-          <div className="relative max-lg:order-last max-lg:w-full lg:mx-auto">
-            <div role="toolbar" aria-label={t("View controls")} className={`${pill} h-12 overflow-x-auto px-1 max-[359px]:px-0 [scrollbar-width:none] max-lg:justify-between`}>
-              <span className="flex lg:hidden">{history2}</span>
-              <span className="mx-0.5 h-6 w-px shrink-0 bg-slate-200 lg:hidden" aria-hidden />
-              <CamButton icon={Layers} label="Parts" hint="Every part: pick, hide or remove" onClick={() => (partsOpen ? setPartsOpen(false) : showParts())} on={partsOpen && inspectorOpen} />
-              <CamButton icon={Palette} label="Materials & colours" hint="Wood, fabric and colour of the selected part" onClick={() => (tab === "properties" && !partsOpen && phone() ? close() : open("properties"))} on={tab === "properties" && !partsOpen} />
-              {actions && <CamButton icon={SlidersHorizontal} label={actionsLabel} hint="Size, units and more options" onClick={() => (tab === "actions" && !partsOpen && phone() ? close() : open("actions"))} on={tab === "actions" && !partsOpen} />}
-              <span className="mx-0.5 h-6 w-px shrink-0 bg-slate-200" aria-hidden />
-              <CamButton icon={ZoomIn} label="Zoom in" hint="Or pinch / scroll" onClick={() => zoom(true)} wide />
-              <CamButton icon={ZoomOut} label="Zoom out" hint="Or pinch / scroll" onClick={() => zoom(false)} wide />
-              <CamButton icon={RotateCcw} label="Rotate" hint="Or drag the model" onClick={() => turn(1)} />
-              <CamButton icon={Focus} label="Fit the whole model" onClick={() => setFitKey((k) => k + 1)} />
-              {designSize && onDesignSize && <CamButton icon={Ruler} label={guides ? "Hide dimensions" : "Show dimensions"} hint="Width, height and depth on the model" onClick={() => showGuides(!guides)} on={guides} />}
-              {icons.length > 0 && <CamButton icon={DoorOpen} label={hands ? "Hide hand icons" : "Show hand icons"} hint="Tap an icon to open or close a door or drawer" onClick={() => showHands(!hands)} on={hands} wide />}
-              <CamButton icon={fullscreen ? Minimize : Maximize} label={fullscreen ? "Exit full screen" : "Full screen"} onClick={toggleFullscreen} wide />
-              {size && <span className="hidden shrink-0 whitespace-nowrap px-2 text-xs tabular-nums text-slate-600 xl:block" title={t("W × H × D")}><bdi>{sizeCm(size)}</bdi> {t("cm")}</span>}
-            </div>
+        {/* One slim top bar (never over the 3D view). Start: the title. Centre: the view tools, grouped. End: Save, Get
+            offers and the account menu. Phones: the tools wrap to a second row under the title. */}
+        <header className="relative z-30 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#E5E7EB] bg-white px-3 py-2 max-[359px]:px-2 lg:h-16 lg:flex-nowrap lg:px-4 lg:py-0">
+          {dockTitle && <div className="flex min-w-0 flex-1 items-center gap-1 lg:basis-0">{dockTitle}</div>}
+          <div role="toolbar" aria-label={t("View controls")} className="flex h-12 items-center gap-0.5 overflow-x-auto rounded-full bg-[#F3F4F6] px-1 [scrollbar-width:none] max-lg:order-last max-lg:w-full max-lg:justify-between">
+            {history2}
+            {/* Phones: the drawer can be closed, so these reopen it (wide screens: the panel is always there). */}
+            <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70 lg:hidden" aria-hidden />
+            <span className="flex lg:hidden">
+              <CamButton icon={Layers} label="Parts" hint="Every part: pick, hide or remove" onClick={() => (partsOpen && inspectorOpen ? close() : showParts())} on={partsOpen && inspectorOpen} />
+              <CamButton icon={Palette} label="Materials & colours" onClick={() => (tab === "properties" && !partsOpen ? close() : open("properties"))} on={tab === "properties" && !partsOpen} />
+              {actions && <CamButton icon={SlidersHorizontal} label={actionsLabel} onClick={() => (tab === "actions" && !partsOpen ? close() : open("actions"))} on={tab === "actions" && !partsOpen} />}
+            </span>
+            <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70" aria-hidden />
+            <CamButton icon={ZoomOut} label="Zoom out" hint="Or pinch / scroll" onClick={() => zoom(false)} wide />
+            <CamButton icon={ZoomIn} label="Zoom in" hint="Or pinch / scroll" onClick={() => zoom(true)} wide />
+            <CamButton icon={Focus} label="Fit the whole model" hint="Reset the view" onClick={() => setFitKey((k) => k + 1)} />
+            <span className="mx-1 hidden h-6 w-px shrink-0 bg-slate-300/70 lg:block" aria-hidden />
+            {designSize && onDesignSize && <CamButton icon={Ruler} label={guides ? "Hide dimensions" : "Show dimensions"} hint="Width, height and depth on the model" onClick={() => showGuides(!guides)} on={guides} />}
+            {icons.length > 0 && <CamButton icon={DoorOpen} label={hands ? "Hide hand icons" : "Show hand icons"} hint="Tap an icon to open or close a door or drawer" onClick={() => showHands(!hands)} on={hands} wide />}
+            <CamButton icon={fullscreen ? Minimize : Maximize} label={fullscreen ? "Exit full screen" : "Full screen"} onClick={toggleFullscreen} wide />
+            {/* The piece's size sits with the view tools (wide screens; phones show it on the model with the ruler). */}
+            {size && <span className="ms-1 hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3 text-xs font-medium tabular-nums text-slate-600 shadow-[0_1px_2px_rgba(27,34,48,0.06)] xl:flex" title={t("W × H × D")}><bdi>{sizeCm(size)}</bdi> {t("cm")}</span>}
           </div>
-          <div className={`${pill} h-12 shrink-0 px-1.5`}>
-            <span className="hidden lg:flex">{history2}</span>
-            <span className="mx-1 hidden h-6 w-px bg-slate-200 lg:block" aria-hidden />
-            {phoneAction}
-          </div>
+          <div className="flex shrink-0 items-center justify-end gap-2 lg:flex-1 lg:basis-0">{phoneAction}</div>
         </header>
 
         <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -2808,7 +2843,7 @@ export function ModelViewer({
                   <>
                     <div className="flex shrink-0 items-center gap-1.5 px-3 pb-2 lg:pt-3">
                       <button type="button" onClick={() => setPartsOpen(false)} className="flex h-9 shrink-0 items-center gap-1 rounded-lg bg-slate-100 pe-3 ps-1.5 text-[13px] font-semibold text-brand-navy transition hover:bg-slate-200"><ChevronRight className="size-4 ltr:rotate-180" aria-hidden />{t("Back")}</button>
-                      <p className="min-w-0 flex-1 truncate text-[15px] font-semibold text-brand-navy">{t("Parts")}</p>
+                      <p className="flex min-w-0 flex-1 items-center gap-2 truncate text-[15px] font-semibold text-brand-navy">{t("Parts")}<span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{list.length}</span></p>
                       <span className="max-lg:hidden"><PanelIcon icon={PanelRightClose} label="Fold the panel" onClick={() => setRailed(true)} mirror /></span>
                       <span className="lg:hidden"><PanelIcon icon={X} label="Close" onClick={close} /></span>
                     </div>
@@ -2821,10 +2856,9 @@ export function ModelViewer({
                 ) : (
                 <>
                 <div className="flex shrink-0 items-center gap-1.5 px-3 pb-2 lg:pt-3">
-                  <button type="button" onClick={showParts} title={t("Back to the parts")} className="flex h-9 shrink-0 items-center gap-1 rounded-lg bg-slate-100 pe-3 ps-1.5 text-[13px] font-semibold text-brand-navy transition hover:bg-slate-200"><ChevronRight className="size-4 ltr:rotate-180" aria-hidden />{t("Parts")}</button>
+                  <button type="button" onClick={showParts} title={t("Every part: pick, hide or remove")} className="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-brand-navy pe-2 ps-3 text-[13px] font-semibold text-white shadow-[0_4px_12px_rgba(27,34,48,0.18)] transition hover:bg-brand-navy-hover"><Layers className="size-4" aria-hidden />{t("Parts")}<span className="rounded-md bg-white/15 px-1.5 text-[11px] tabular-nums">{list.length}</span></button>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-semibold text-brand-navy">{name}</p>
-                    {slot && selKind && selKind !== "body" && <p className="truncate text-xs text-slate-500">{t(selKind === "doors" ? "Doors" : "Drawers")}</p>}
                     {!slot && (
                       <p className="mt-0.5 flex items-start gap-1.5 text-xs font-medium leading-snug text-slate-600 lg:hidden">
                         <MousePointerClick className="mt-px size-3.5 shrink-0 text-brand-amber motion-safe:animate-pulse" aria-hidden />
@@ -2845,9 +2879,13 @@ export function ModelViewer({
                       {applyTo.length > 1 && (
                         <div className="space-y-1.5">
                           <p className="text-xs font-semibold text-slate-500">{t("Apply to")}</p>
-                          <div role="radiogroup" aria-label={t("Apply to")} className="flex gap-0.5 rounded-[10px] bg-slate-100 p-[3px]">
+                          <div role="radiogroup" aria-label={t("Apply to")} className="flex gap-1 rounded-xl bg-slate-100 p-1">
                             {applyTo.map((option) => (
-                              <button key={option.label} type="button" role="radio" aria-checked={same(option.members)} onClick={() => selectAll(option.members)} className={seg(same(option.members))}>{t(option.label)}</button>
+                              <button key={option.label} type="button" role="radio" aria-checked={same(option.members)} onClick={() => selectAll(option.members)} className={`flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] transition ${same(option.members) ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)] ring-2 ring-brand-amber" : "text-slate-500 hover:bg-white/60 hover:text-brand-navy"}`}>
+                                {same(option.members) && <Check className="size-3.5 shrink-0 text-brand-amber" strokeWidth={3} aria-hidden />}
+                                <span className="truncate">{t(option.label)}</span>
+                                {option.members.length > 1 && <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] tabular-nums text-slate-600">{option.members.length}</span>}
+                              </button>
                             ))}
                           </div>
                         </div>
@@ -2860,7 +2898,7 @@ export function ModelViewer({
                 </>
                 )}
                 {priceGuide !== undefined && (
-                  <p className={`shrink-0 border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500 ${sheet === "peek" ? "max-lg:hidden" : ""}`} aria-live="polite" title={estimate ? t("From {n} vendor bids on {r} earlier requests for this model, adjusted to your size. An estimate only: the final price comes from vendors' bids.", { n: priceGuide!.count, r: priceGuide!.requests }) : t("Not enough earlier bids on this model to estimate a price yet.")}>
+                  <p className={`shrink-0 border-t border-[#E5E7EB] bg-[#F8F9FA] px-4 pb-4 pt-3 text-xs leading-relaxed text-slate-500 lg:rounded-b-[20px] ${sheet === "peek" ? "max-lg:hidden" : ""}`} aria-live="polite" title={estimate ? t("From {n} vendor bids on {r} earlier requests for this model, adjusted to your size. An estimate only: the final price comes from vendors' bids.", { n: priceGuide!.count, r: priceGuide!.requests }) : t("Not enough earlier bids on this model to estimate a price yet.")}>
                     {t("Estimated price")} ·{" "}
                     <span className="font-semibold text-brand-navy">{estimate ? <bdi className="tabular-nums">{formatPrice(estimate.low)} – {formatPrice(estimate.high)} {t("per piece")}</bdi> : t("Price determined by vendor bids")}</span>
                   </p>
@@ -2881,7 +2919,8 @@ export function ModelViewer({
             <div className="relative min-h-0 flex-1">
               <div className="absolute inset-0">{canvas}</div>
             </div>
-            {dockAside && <div className={`flex shrink-0 justify-center px-3 pb-3 pt-1 [&_button]:rounded-full [&_button]:shadow-[0_6px_20px_rgba(27,34,48,0.14)] ${inspectorOpen && sheet !== "peek" ? "max-lg:hidden" : ""}`}>{dockAside}</div>}
+            {/* Under the model, in its own row: the page's one floating action. */}
+            {dockAside && <div className={`flex shrink-0 justify-center px-3 pb-4 pt-1 [&_button]:rounded-full [&_button]:shadow-[0_8px_24px_rgba(27,34,48,0.16)] ${inspectorOpen && sheet !== "peek" ? "max-lg:hidden" : ""}`}>{dockAside}</div>}
           </div>
         </div>
 
@@ -3146,7 +3185,7 @@ function AddableEditor({ value, onChange }: { value: AddablePart[]; onChange: (n
 function CamButton({ icon: Icon, label, hint, onClick, on = false, off = false, wide = false, mirror = false }: { icon: typeof Undo2; label: string; hint?: string; onClick: () => void; on?: boolean; off?: boolean; wide?: boolean; mirror?: boolean }) {
   const t = useT();
   return (
-    <button type="button" onClick={onClick} disabled={off} aria-label={t(label)} aria-pressed={on || undefined} className={`group relative size-10 shrink-0 items-center justify-center rounded-full text-brand-navy transition hover:bg-slate-100 active:scale-95 disabled:opacity-35 disabled:hover:bg-transparent max-[379px]:size-9 max-[359px]:size-8 lg:size-11 ${wide ? "hidden xl:flex" : "flex"} ${on ? "bg-brand-amber-soft" : ""}`}>
+    <button type="button" onClick={onClick} disabled={off} aria-label={t(label)} aria-pressed={on || undefined} className={`group relative size-10 shrink-0 items-center justify-center rounded-full text-[#111827] transition hover:bg-white hover:shadow-[0_1px_2px_rgba(27,34,48,0.08)] active:scale-95 disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none max-[379px]:size-9 max-[359px]:size-8 ${wide ? "hidden xl:flex" : "flex"} ${on ? "bg-white text-[#EA580C] shadow-[0_1px_2px_rgba(27,34,48,0.08)]" : ""}`}>
       <Icon className={`size-[18px] ${mirror ? "rtl:-scale-x-100" : ""}`} aria-hidden />
       {/* Under the toolbar: the name, and the gesture that does the same. */}
       <span role="tooltip" className="pointer-events-none absolute left-1/2 top-full z-50 mt-2 hidden w-max max-w-56 -translate-x-1/2 flex-col gap-0.5 rounded-lg bg-brand-navy px-3 py-2 text-start text-xs text-white opacity-0 shadow transition group-hover:opacity-100 group-focus-visible:opacity-100 lg:flex">

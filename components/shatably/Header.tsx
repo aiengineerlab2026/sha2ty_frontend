@@ -440,3 +440,63 @@ function EgyptFlag() {
     </svg>
   );
 }
+
+/** A compact account trigger for full-screen tools (the 3D editor) that leave the site header out: the person's initial,
+ * opening their pages, the main sections and sign out (guests: log in / sign up). */
+export function AccountMenu() {
+  const t = useT();
+  const router = useRouter();
+  const pathname = usePathname();
+  const rtl = useLocale() === "ar";
+  const [user, setUser] = useState<AuthUser | null>(null);
+  useEffect(() => {
+    void getUser().then(setUser);
+    return onAuthChange(setUser);
+  }, []);
+  const name = user ? accountName(user) : "";
+  const next = pathname ? `?next=${encodeURIComponent(pathname)}` : "";
+  const item = "cursor-pointer gap-2.5 rounded-md px-2 py-2";
+  return (
+    <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={t("Menu")} title={user?.email ?? t("Menu")} className="flex size-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-brand-navy transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 data-[state=open]:border-brand-amber">
+          {user ? <span className="flex size-8 items-center justify-center rounded-full bg-brand-navy text-xs font-semibold text-white">{(name || "·").slice(0, 1).toUpperCase()}</span> : <Menu className="size-5" aria-hidden />}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} collisionPadding={8} className="w-60 p-1.5">
+        {user && (
+          <>
+            <DropdownMenuLabel className="px-2 py-1.5 font-normal">
+              {name && <span className="block truncate text-sm font-semibold text-brand-navy">{name}</span>}
+              {user.email && <span className="block truncate text-xs text-slate-500">{user.email}</span>}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild className={item}><Link href="/designs"><Shapes className="size-4 text-slate-500" aria-hidden />{t("My designs")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={item}><Link href="/orders"><PackageCheck className="size-4 text-slate-500" aria-hidden />{t("Bought items")}</Link></DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        <DropdownMenuItem asChild className={item}><Link href="/catalog/models">{t("Models")}</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild className={item}><Link href="/plan">{t("Plan")}</Link></DropdownMenuItem>
+        {user && <DropdownMenuItem asChild className={item}><Link href="/tasks">{t("Requests")}</Link></DropdownMenuItem>}
+        <DropdownMenuSeparator />
+        {user ? (
+          <DropdownMenuItem
+            className={`${item} text-red-600`}
+            onSelect={() => void logout().then(() => {
+              router.push("/");
+              router.refresh();
+            })}
+          >
+            <LogOut className="size-4" aria-hidden />{t("Sign out")}
+          </DropdownMenuItem>
+        ) : (
+          <>
+            <DropdownMenuItem asChild className={item}><Link href={`/vendor/login${next}`}>{t("Log in")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={`${item} font-semibold`}><Link href={`/vendor/signup${next}`}>{t("Sign up")}</Link></DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
