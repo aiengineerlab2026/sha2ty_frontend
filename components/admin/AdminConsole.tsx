@@ -1,15 +1,14 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Box, Check, Clock, Eye, LoaderCircle, Lock, LogOut, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
+import { Box, Check, Clock, Eye, LoaderCircle, LogOut, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReportButton } from "@/components/tasks/ReportButton";
 import { AdminTaskDetail } from "./AdminTaskDetail";
 import { Logo } from "@/components/shatably/Logo";
 import { LanguageSwitch } from "@/components/shatably/Header";
-import { AuthInput } from "@/components/vendor/AuthInput";
 import { AdminWoods } from "./AdminWoods";
 import { AdminModels } from "./AdminModels";
 import { AdminPaintColors } from "./AdminPaintColors";
@@ -18,40 +17,8 @@ import type { VendorProfile } from "@/lib/vendor/types";
 
 type Status = NonNullable<VendorProfile["status"]>;
 
-export function AdminLoginForm() {
-  const t = useT();
-  const router = useRouter();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    const res = await apiFetch("/api/auth/admin-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) }).catch(() => null);
-    const body = await res?.json().catch(() => ({}));
-    setBusy(false);
-    if (!res?.ok) {
-      setError(t(body?.error ?? "Cannot reach the server."));
-      return;
-    }
-    router.push("/admin");
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-5">
-      <AuthInput label={t("Email")} type="email" icon={Mail} value={username} onChange={setUsername} autoComplete="email" placeholder="admin@admin.com" autoFocus />
-      <AuthInput label={t("Password")} type="password" icon={Lock} value={password} onChange={setPassword} autoComplete="current-password" />
-      {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-      <Button type="submit" disabled={busy || !username || !password} className="h-12 w-full rounded-xl text-base">
-        {busy && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
-        {t("Log in")}
-      </Button>
-    </form>
-  );
-}
+/** Admins sign in on the same page as everyone else, then come back here. */
+const ADMIN_LOGIN = `/vendor/login?next=${encodeURIComponent("/admin")}`;
 
 const TABS: (Status | "all")[] = ["pending", "approved", "rejected", "all"];
 const LABEL: Record<Status | "all", string> = { pending: "Pending", approved: "Approved", rejected: "Rejected", all: "All" };
@@ -74,7 +41,7 @@ export function AdminRequests() {
   const call = async (path: string, init?: RequestInit) => {
     const res = await apiFetch(`/api/admin${path}`, init);
     if (res.status === 401) {
-      router.replace("/admin/login");
+      router.replace(ADMIN_LOGIN);
       return null;
     }
     const body = await res.json().catch(() => ({}));
@@ -87,8 +54,8 @@ export function AdminRequests() {
   useEffect(() => {
     void apiFetch("/api/auth/admin-me", { cache: "no-store" })
       .then((res) => res.json())
-      .then((body) => (body?.admin ? setAllowed(true) : router.replace("/admin/login")))
-      .catch(() => router.replace("/admin/login"));
+      .then((body) => (body?.admin ? setAllowed(true) : router.replace(ADMIN_LOGIN)))
+      .catch(() => router.replace(ADMIN_LOGIN));
   }, [router]);
 
   useEffect(() => {
@@ -114,7 +81,7 @@ export function AdminRequests() {
 
   const signOut = async () => {
     await apiFetch("/api/auth/admin-logout", { method: "POST" });
-    router.push("/admin/login");
+    router.push("/vendor/login");
   };
 
   const statusOf = (v: VendorProfile): Status => v.status ?? "approved";

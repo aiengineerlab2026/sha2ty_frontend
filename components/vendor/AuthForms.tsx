@@ -47,6 +47,14 @@ export function LoginForm() {
     setBusy(true);
     setError(null);
     const { error: failed, user } = await login(email.trim(), password);
+    if (failed && /invalid login credentials/i.test(failed)) {
+      // One sign-in page for everyone: not a customer or vendor account, so try the same details as the admin's.
+      const admin = await apiFetch("/api/auth/admin-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: email.trim(), password }) }).catch(() => null);
+      if (admin?.ok) {
+        router.push(nextPath?.startsWith("/admin") ? nextPath : "/admin");
+        return;
+      }
+    }
     setBusy(false);
     if (failed) {
       setError(/invalid login credentials/i.test(failed) ? t("That email and password don't match. Try again or reset your password.") : t(failed));
