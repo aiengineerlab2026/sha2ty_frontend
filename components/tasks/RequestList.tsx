@@ -107,39 +107,47 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
     <div className="min-h-full bg-slate-50">
       <Header vendor={vendor} />
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">{as === "customer" ? t("My requests") : t("Customer requests")}</h1>
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-bold tracking-tight text-gray-900">{as === "customer" ? t("My requests") : t("Customer requests")}</h1>
+            <p className="mt-1 text-sm text-gray-500">
+              {as === "customer" ? t("Pieces you asked vendors to make. Open one to compare offers and chat.") : t("Customers looking for a vendor. Open one to see what they want made, ask questions and send an offer.")}
+            </p>
+          </div>
           {as === "customer" && (
-            <Link href="/tasks/new" className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-amber px-4 text-sm font-semibold text-brand-navy shadow-sm hover:bg-[#e8952a]">
-              <Plus className="size-4" aria-hidden /> {t("Request a custom piece")}
+            <Link href="/tasks/new" className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-[#F59E0B] px-5 text-sm font-bold text-white shadow-[0_6px_16px_-4px_rgba(245,158,11,0.55)] transition hover:bg-[#EA580C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] focus-visible:ring-offset-2 max-sm:w-full max-sm:justify-center">
+              <Plus className="size-4" strokeWidth={2.5} aria-hidden /> {t("Request a custom piece")}
             </Link>
           )}
         </div>
-        <p className="mt-1 text-sm text-slate-500">
-          {as === "customer" ? t("Pieces you asked vendors to make. Open one to compare offers and chat.") : t("Customers looking for a vendor. Open one to see what they want made, ask questions and send an offer.")}
-        </p>
         {rows && rows.length > 0 && (
-          <div className="mt-6 flex flex-wrap gap-2" role="tablist">
-            {FILTERS.filter((f) => ["all", "published", "in_progress", "completed"].includes(f) || rows.some((r) => r.status === f)).map((f) => (
-              <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)} className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${filter === f ? "bg-slate-900 text-white shadow-sm" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 hover:text-slate-900"}`}>
-                {f === "all" ? t("All") : t(STATUS[f])} <span className="ms-1 tabular-nums opacity-70">{f === "all" ? rows.length : rows.filter((r) => r.status === f).length}</span>
-              </button>
-            ))}
+          <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-gray-200/80 pt-5">
+            <div role="tablist" aria-label={t("Filter")} className="inline-flex max-w-full gap-1 overflow-x-auto rounded-full bg-white p-1 ring-1 ring-gray-200 shadow-xs [scrollbar-width:none] max-sm:flex max-sm:w-full">
+              {FILTERS.filter((f) => ["all", "published", "in_progress", "completed"].includes(f) || rows.some((r) => r.status === f)).map((f) => {
+                const on = filter === f;
+                return (
+                  <button key={f} type="button" role="tab" aria-selected={on} onClick={() => setFilter(f)} className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors max-sm:flex-1 max-sm:justify-center max-sm:px-3 ${on ? "bg-brand-navy text-white shadow-sm" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}>
+                    {f === "all" ? t("All") : t(STATUS[f])}
+                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? "bg-white/15" : "bg-gray-100 text-gray-500"}`}>{f === "all" ? rows.length : rows.filter((r) => r.status === f).length}</span>
+                  </button>
+                );
+              })}
+            </div>
             {as === "vendor" && areas.length > 0 && (
-              <button type="button" aria-pressed={nearOnly} onClick={() => setNearOnly((v) => !v)} className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${nearOnly ? "bg-emerald-700 text-white" : "bg-white text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"}`}>
-                <MapPin className="me-1 inline size-3.5" aria-hidden />{t("In my service areas")}
+              <button type="button" aria-pressed={nearOnly} onClick={() => setNearOnly((v) => !v)} className={`inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors ${nearOnly ? "bg-emerald-700 text-white" : "bg-white text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"}`}>
+                <MapPin className="size-3.5" aria-hidden />{t("In my service areas")}
               </button>
             )}
           </div>
         )}
         {as === "vendor" && rows && areas.length === 0 && (
-          <p className="mt-4 text-sm text-slate-500">
+          <p className="mt-4 text-sm text-gray-500">
             {t("Tip: add the areas you deliver to in")} <Link href="/vendor/settings" className="font-semibold text-brand-navy underline">{t("Settings")}</Link> {t("to spot nearby requests quickly.")}
           </p>
         )}
         {error && <p className="mt-4 text-sm text-red-700">{error}</p>}
-        {rows === null && !error && <p className="mt-6 text-sm text-slate-500">{t("Loading…")}</p>}
-        <ul className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+        {rows === null && !error && <p className="mt-6 text-sm text-gray-500">{t("Loading…")}</p>}
+        <ul className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {(rows ?? []).filter((task) => (filter === "all" || task.status === filter) && (!nearOnly || inServiceArea(task.location, areas))).map((task) => {
             const design = task.spec.design;
             const brief = task.spec.brief;
@@ -149,15 +157,72 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
             const mine = bids.find((b) => b.task_id === task.id && b.vendor_id === me);
             const size = design?.dimensions;
             const count = taskBids.length;
-            const facts: { icon: typeof Ruler; label: string; value: string; strong?: boolean }[] = [
-              { icon: Ruler, label: "Size", value: size ? `${(["width", "height", "depth"] as const).map((k) => Math.round(reconcileMetres(size[k]) * 100)).join(" × ")} cm` : brief ? `${brief.dimensions.width} × ${brief.dimensions.height} × ${brief.dimensions.depth} cm` : "—" },
-              ...(design || brief ? [{ icon: Package, label: "Pieces", value: String(task.spec.quantity ?? 1), strong: (task.spec.quantity ?? 1) > 1 }] : []),
-              { icon: Wallet, label: "Budget", value: task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : t("Open budget"), strong: task.budget_max != null },
-              { icon: CalendarDays, label: "Wanted by", value: task.deadline ? new Date(task.deadline).toLocaleDateString() : t("Flexible") },
-              { icon: MapPin, label: "Location", value: task.location || "—" },
+            const facts: { icon: typeof Ruler; label: string; value: string; muted?: boolean }[] = [
+              ...(design || brief ? [{ icon: Package, label: "Pieces", value: String(task.spec.quantity ?? 1) }] : []),
+              { icon: Ruler, label: "Size", value: size ? `${(["width", "height", "depth"] as const).map((k) => Math.round(reconcileMetres(size[k]) * 100)).join(" × ")} ${t("cm")}` : brief ? `${brief.dimensions.width} × ${brief.dimensions.height} × ${brief.dimensions.depth} ${t("cm")}` : t("Not set"), muted: !size && !brief },
+              { icon: CalendarDays, label: "Wanted by", value: task.deadline ? new Date(task.deadline).toLocaleDateString("en-GB") : t("Flexible"), muted: !task.deadline },
+              { icon: Wallet, label: "Budget", value: task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : t("Open budget"), muted: task.budget_max == null },
+              { icon: MapPin, label: "Location", value: task.location || t("Not set"), muted: !task.location },
             ];
             return (
-              <li key={task.id} className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-200 hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/5">
+              <li key={task.id} className="group relative flex flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                <Link
+                  href={`/tasks/${task.id}`}
+                  className="flex flex-1 flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F59E0B]"
+                >
+                  {/* The piece on a soft studio backdrop; status in one corner, delete in the other. */}
+                  <span className="relative block aspect-[16/10] overflow-hidden bg-[#F7F8FA]">
+                    {picture ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={picture} alt="" loading="lazy" className={`size-full transition duration-300 group-hover:scale-[1.03] ${design ? "object-contain p-6 mix-blend-multiply" : "object-cover"}`} />
+                    ) : (
+                      <span className="flex size-full flex-col items-center justify-center gap-2 text-gray-400">
+                        <Package className="size-8" strokeWidth={1.5} aria-hidden />
+                        <span className="text-xs">{t("No preview")}</span>
+                      </span>
+                    )}
+                    <span className="absolute start-3 top-3 flex flex-col items-start gap-1.5">
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-xs ring-1 ${TONE[task.status]}`}>
+                        <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                        {t(STATUS[task.status])}
+                      </span>
+                      {near && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 shadow-xs ring-1 ring-emerald-200"><MapPin className="size-3" aria-hidden />{t("In your area")}</span>}
+                    </span>
+                  </span>
+
+                  <span className="flex flex-1 flex-col gap-4 p-4">
+                    <span className="block min-w-0">
+                      <bdi className="line-clamp-1 text-base font-bold text-gray-900">{task.title}</bdi>
+                      {task.description && <bdi className="mt-0.5 line-clamp-1 text-sm text-gray-500">{task.description}</bdi>}
+                    </span>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-gray-50/80 p-3">
+                      {facts.map(({ icon: Icon, label, value, muted }) => (
+                        <div key={label} className="min-w-0 odd:last:col-span-2">
+                          <dt className="flex items-center gap-1 text-xs text-gray-500">
+                            <Icon className="size-3.5 shrink-0" aria-hidden />
+                            {t(label)}
+                          </dt>
+                          <dd className={`mt-0.5 truncate text-sm tabular-nums ${muted ? "text-gray-400" : "font-medium text-gray-800"}`}><bdi>{value}</bdi></dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <span className="mt-auto flex items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs">
+                      <span className="line-clamp-2 min-w-0 font-medium text-gray-600">{t(nextStep(task, count, mine, as, me), { n: count })}</span>
+                      {as === "customer" ? (
+                        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pe-1 ps-2.5 font-semibold ${count ? "bg-amber-50 text-amber-900" : "bg-gray-100 text-gray-600"}`}>
+                          <Gavel className="size-3.5" aria-hidden />
+                          {t("Bids received")}
+                          <span className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 tabular-nums ${count ? "bg-[#F59E0B] text-white" : "bg-white text-gray-500"}`}>{count}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 font-semibold text-gray-600">
+                          {t("Your bid")}
+                          <span className={`tabular-nums ${mine ? "text-brand-navy" : "text-gray-400"}`}>{mine ? formatPrice(mine.price) : t("None yet")}</span>
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </Link>
                 {as === "customer" && (
                   <button
                     type="button"
@@ -165,68 +230,19 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
                     disabled={removing === task.id}
                     aria-label={t("Delete request")}
                     title={t("Delete request")}
-                    className="absolute start-3 top-3 z-10 flex size-9 items-center justify-center rounded-full bg-white/90 text-slate-500 shadow-sm ring-1 ring-slate-200 backdrop-blur transition hover:bg-red-50 hover:text-red-600 hover:ring-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:opacity-60"
+                    className="absolute end-3 top-3 z-10 flex size-9 items-center justify-center rounded-full bg-white/95 text-gray-500 shadow-xs ring-1 ring-gray-200 transition hover:bg-red-50 hover:text-red-600 hover:ring-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:opacity-60"
                   >
                     {removing === task.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
                   </button>
                 )}
-                <Link
-                  href={`/tasks/${task.id}`}
-                  className="flex flex-1 flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-amber"
-                >
-                  {/* The model on a soft studio backdrop, status on the image. */}
-                  <span className="relative block h-52 w-full bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_60%,#e2e8f0_100%)]">
-                    {picture ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={picture} alt="" className={`size-full transition duration-300 group-hover:scale-105 ${design ? "object-contain p-4 drop-shadow-[0_10px_18px_rgba(15,23,42,0.18)]" : "object-cover"}`} />
-                    ) : (
-                      <span className="flex size-full items-center justify-center text-xs text-slate-400">{t("No preview")}</span>
-                    )}
-                    <span className={`absolute end-3 top-3 rounded-full px-2.5 py-1 text-xs font-medium shadow-sm ring-1 backdrop-blur ${TONE[task.status]}`}>{t(STATUS[task.status])}</span>
-                    {near && <span className="absolute start-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 shadow-sm ring-1 ring-emerald-200"><MapPin className="size-3" aria-hidden />{t("In your area")}</span>}
-                  </span>
-
-                  <span className="flex flex-1 flex-col gap-4 p-4">
-                    <span className="block min-w-0">
-                      <span className="block truncate text-lg font-semibold tracking-tight text-slate-900">{task.title}</span>
-                      {task.description && <span className="mt-0.5 line-clamp-1 block text-sm text-slate-500">{task.description}</span>}
-                    </span>
-                    <span className="grid grid-cols-2 gap-x-3 gap-y-3">
-                      {facts.map(({ icon: Icon, label, value, strong }) => (
-                        <span key={label} className="flex min-w-0 items-start gap-2">
-                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
-                            <Icon className="size-3.5" aria-hidden />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-[11px] text-slate-400">{t(label)}</span>
-                            <bdi className={`block truncate text-sm tabular-nums ${strong ? "font-semibold text-brand-navy" : "text-slate-700"}`}>{value}</bdi>
-                          </span>
-                        </span>
-                      ))}
-                    </span>
-                    <span className="block text-sm font-medium text-brand-navy">{t(nextStep(task, count, mine, as, me), { n: count })}</span>
-                    <span className="mt-auto flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Gavel className="size-4 text-slate-400" aria-hidden />
-                        {as === "customer" ? t("Bids received") : t("Your bid")}
-                      </span>
-                      {as === "customer" ? (
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${count ? "bg-brand-amber text-brand-navy" : "bg-slate-200 text-slate-500"}`}>{count}</span>
-                      ) : (
-                        <span className={`text-sm font-semibold tabular-nums ${mine ? "text-brand-navy" : "text-slate-400"}`}>{mine ? formatPrice(mine.price) : t("None yet")}</span>
-                      )}
-                    </span>
-                  </span>
-
-                </Link>
-                <div className="flex flex-col gap-2 border-t border-slate-100 bg-slate-50/50 p-4">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-gray-100 px-4 py-3">
                   <ReportButton compact taskId={task.id} spec={design} />
                   <Link
                     href={`/tasks/${task.id}`}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors group-hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber"
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-brand-navy px-3 text-sm font-semibold text-white transition-colors hover:bg-brand-navy/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
                   >
-                    {as === "customer" ? t("View bids & chat") : mine ? t("View your bid") : t("View & bid")}
-                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden />
+                    <span className="truncate">{as === "customer" ? t("View bids & chat") : mine ? t("View your bid") : t("View & bid")}</span>
+                    <ArrowRight className="size-4 shrink-0 transition-transform rtl:-scale-x-100 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" aria-hidden />
                   </Link>
                 </div>
               </li>
