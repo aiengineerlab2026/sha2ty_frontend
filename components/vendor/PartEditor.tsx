@@ -1,7 +1,7 @@
 "use client";
 
 import { useT, type T } from "@/lib/i18n";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
 import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, RotateCw, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
 import { TextureStudio } from "./TextureStudio";
@@ -283,12 +283,56 @@ function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: 
   );
 }
 
-function CustomTexture({ edit, onApply }: {
+const SIZE_MIN = 2, SIZE_MAX = 300; // cm: a fine weave to a large print
+const toSlider = (cm: number) => Math.round((Math.log(Math.min(SIZE_MAX, Math.max(SIZE_MIN, cm)) / SIZE_MIN) / Math.log(SIZE_MAX / SIZE_MIN)) * 1000);
+const fromSlider = (p: number) => Math.round(SIZE_MIN * Math.pow(SIZE_MAX / SIZE_MIN, p / 1000) * 10) / 10;
+
+/** The pattern's real size on the furniture (one repeat's width; its height follows the picture), from small to large:
+ * shown on the part while dragging (`onInput`), recorded once on release (`onCommit`). */
+export function SizeSlider({ cm, onInput, onCommit, hint }: { cm: number; onInput?: (cm: number) => void; onCommit?: (cm: number) => void; hint?: string }) {
+  const t = useT();
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? cm;
+  const frame = useRef(0);
+  const live = (value: number) => {
+    setDraft(value);
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => onInput?.(value));
+  };
+  const commit = () => {
+    if (draft !== null) onCommit?.(draft);
+    setDraft(null);
+  };
+  const step = (k: number) => {
+    const next = fromSlider(toSlider(shown) + k * 60);
+    onInput?.(next);
+    onCommit?.(next);
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs text-slate-600">
+        <span className="font-semibold text-slate-700">{t("Pattern size")}</span>
+        <bdi className="tabular-nums font-semibold text-brand-navy">{shown} {t("cm")}</bdi>
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => step(-1)} aria-label={t("Smaller")} className="flex size-7 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">−</button>
+        <input type="range" min={0} max={1000} value={toSlider(shown)} aria-label={t("Pattern size")} aria-valuetext={`${shown} ${t("cm")}`}
+          onChange={(e) => live(fromSlider(Number(e.target.value)))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} className="min-w-0 flex-1 accent-[#EA580C]" />
+        <button type="button" onClick={() => step(1)} aria-label={t("Larger")} className="flex size-7 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">+</button>
+      </div>
+      {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
+function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
   edit: MaterialEdit | null;
   onApply: (patch: MaterialEdit) => void;
+  onTile?: (metres: number) => void;
+  onPreview?: (patch: MaterialEdit) => void;
+  onEndPreview?: (putBack: boolean) => void;
 }) {
   const t = useT();
-  const [mode, setMode] = useState<"tile" | "single">("tile");
   const [photo, setPhoto] = useState<File | null>(null);
   const [round, setRound] = useState(0); // a fresh studio for each photo
   const [error, setError] = useState<string | null>(null);
@@ -333,21 +377,9 @@ function CustomTexture({ edit, onApply }: {
     }
   };
   const tiled = custom && edit?.fit === "tile";
-  // The size is the vision model's estimate (set in the studio); the angle is the pattern's own: neither is typed in.
-  const tileCm = Math.round((edit?.tile ?? 0.3) * 1000) / 10;
   return (
-    <div className="space-y-2 rounded-xl border border-slate-200 p-2.5">
+    <div className="space-y-2.5 rounded-xl border border-slate-200 p-2.5">
       <p className="text-[13px] font-semibold text-brand-navy">{t("Your image")}</p>
-      {!custom && (
-        <div role="radiogroup" aria-label={t("How to use the image")} className="flex gap-3 text-xs">
-          {(["tile", "single"] as const).map((fit) => (
-            <label key={fit} className="flex items-center gap-1.5">
-              <input type="radio" name="texture-fit" checked={mode === fit} onChange={() => setMode(fit)} />
-              {t(fit === "tile" ? "Tile pattern" : "Single image")}
-            </label>
-          ))}
-        </div>
-      )}
       <div className="flex gap-2">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100">
           <ImageUp className="size-4" aria-hidden />
@@ -362,22 +394,21 @@ function CustomTexture({ edit, onApply }: {
         <div className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element -- the texture on the part */}
           <img src={edit.mapUrl} alt="" className="size-12 shrink-0 rounded-lg bg-slate-100 object-cover" />
-          <p className="text-[11px] leading-snug text-slate-500">{t(tiled ? "Repeats across the part at its real size." : "Covers each face once, at its own proportions.")}</p>
+          {edit.origin === "ai" && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800 ring-1 ring-violet-200">{t("AI approximation")}</span>}
         </div>
       )}
-      {!custom && <p className="text-[11px] text-slate-500">{t("Your photo is checked and corrected before it goes on the part.")}</p>}
-      {custom && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-          {tiled && (
-            <span>
-              {t("Tile width")}: <bdi className="font-semibold tabular-nums text-brand-navy">{tileCm} {t("cm")}</bdi>
-            </span>
-          )}
-          {edit?.origin === "ai" && <span className="rounded-full bg-violet-50 px-2 py-0.5 font-semibold text-violet-800 ring-1 ring-violet-200">{t("AI approximation")}</span>}
-        </p>
+      {tiled && onTile && (
+        <SizeSlider
+          cm={Math.round((edit?.tile ?? 0.3) * 1000) / 10}
+          onInput={(cm) => onPreview?.({ ...edit!, tile: cm / 100 })}
+          onCommit={(cm) => {
+            onEndPreview?.(false);
+            onTile(cm / 100);
+          }}
+        />
       )}
       {error && <p className="text-xs text-amber-800">{error}</p>}
-      <TextureStudio key={round} file={photo} mode={custom ? (edit?.fit === "stretch" ? "single" : "tile") : mode} onClose={() => setPhoto(null)} onApply={onApply} />
+      <TextureStudio key={round} file={photo} mode={custom && edit?.fit === "stretch" ? "single" : "tile"} onClose={() => setPhoto(null)} onApply={onApply} onPreview={onPreview} onEndPreview={onEndPreview} />
     </div>
   );
 }
@@ -391,6 +422,9 @@ export function PartControls({
   onReset,
   onPattern,
   onUnpaint,
+  onTile,
+  onPreview,
+  onEndPreview,
   onUndo,
   onRedo,
   canUndo,
@@ -424,6 +458,9 @@ export function PartControls({
   /** No longer shown (the pattern controls were removed: fabrics and woods lay themselves out at their real
    * size); kept so callers compile. */
   onRepeat?: (repeat: [number, number]) => void;
+  /** A texture shown on the part while it is sized (not recorded), and the end of that (`putBack`: the saved look). */
+  onPreview?: (patch: MaterialEdit) => void;
+  onEndPreview?: (putBack: boolean) => void;
   /** Paint taken off the part: its board's look (the wood it is made of) shown again. */
   onUnpaint?: (look: MaterialEdit) => void;
   /** A repeating pattern's placement on the part (fit, anchor, quarter turn). */
@@ -484,8 +521,16 @@ export function PartControls({
             </button>
           )}
         </div>
-        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
-        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
+        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
+        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
+          <details className="group rounded-xl border border-slate-200">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+              {t("Advanced settings")}
+              <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
+          </details>
+        )}
         <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
         {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
         {edited && (
@@ -521,8 +566,16 @@ export function PartControls({
       )}
       {name && (
         <>
-          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
-        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
+          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
+        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
+          <details className="group rounded-xl border border-slate-200">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+              {t("Advanced settings")}
+              <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
+          </details>
+        )}
           <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
           {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-navy">

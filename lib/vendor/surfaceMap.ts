@@ -3,9 +3,8 @@ import { BufferAttribute, BufferGeometry, Vector3, type InterleavedBufferAttribu
 /** How a part's pattern coordinates are made.
  *  uv          the model's own UVs (valid, evenly scaled)
  *  box         each side projected flat (wooden boards and boxy parts: grain along the part)
- *  upholstery  one continuous sheet of fabric over the part: distances measured ALONG the surface from two centre
- *              lines of its main face, so a stripe keeps its width as it rolls over a rounded border instead of
- *              restarting where the surface turns; the only seam is where the sheet meets itself on the hidden side
+ *  upholstery  one sheet of fabric draped over the part: planar on its main face (straight stripes), continued over
+ *              rounded borders and down the sides by the extra length the fabric travels there (drapeFields)
  *  cylinder    around a round part (arc length × height), one seam at the back */
 export type Projection = "uv" | "box" | "upholstery" | "cylinder";
 
@@ -124,136 +123,6 @@ export function curvedShare(geometry: BufferGeometry, range: Range, scale: Vecto
   return total > 0 ? curved / total : 0;
 }
 
-// ---------------------------------------------------------------- geodesic distance (fast marching on triangles)
-
-/** Distance from a point C to a front that reached A at dA and B at dB, through the triangle ABC unfolded flat (the
- * front's virtual source on the far side of AB); Infinity when the straight path would not cross AB. */
-function through(s: Surface, a: number, dA: number, b: number, dB: number, c: number): number {
-  const p = s.pos;
-  const ab = Math.hypot(p[b * 3] - p[a * 3], p[b * 3 + 1] - p[a * 3 + 1], p[b * 3 + 2] - p[a * 3 + 2]);
-  const ac = Math.hypot(p[c * 3] - p[a * 3], p[c * 3 + 1] - p[a * 3 + 1], p[c * 3 + 2] - p[a * 3 + 2]);
-  const bc = Math.hypot(p[c * 3] - p[b * 3], p[c * 3 + 1] - p[b * 3 + 1], p[c * 3 + 2] - p[b * 3 + 2]);
-  if (ab < 1e-12) return Infinity;
-  const cx = (ac * ac + ab * ab - bc * bc) / (2 * ab);
-  const cy2 = ac * ac - cx * cx;
-  if (cy2 <= 0) return Infinity;
-  const cy = Math.sqrt(cy2);
-  const sx = (dA * dA + ab * ab - dB * dB) / (2 * ab);
-  const sy2 = dA * dA - sx * sx;
-  if (sy2 < 0) return Infinity;
-  const sy = -Math.sqrt(sy2);
-  const k = -sy / (cy - sy);
-  const xi = sx + k * (cx - sx);
-  if (xi < 0 || xi > ab) return Infinity;
-  return Math.hypot(cx - sx, cy - sy);
-}
-
-class Heap {
-  private keys: number[] = [];
-  private ids: number[] = [];
-  get size() {
-    return this.keys.length;
-  }
-  push(key: number, id: number) {
-    const k = this.keys, d = this.ids;
-    k.push(key);
-    d.push(id);
-    let i = k.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (k[p] <= k[i]) break;
-      [k[p], k[i]] = [k[i], k[p]];
-      [d[p], d[i]] = [d[i], d[p]];
-      i = p;
-    }
-  }
-  pop(): number {
-    const k = this.keys, d = this.ids;
-    const top = d[0];
-    const lk = k.pop()!, ld = d.pop()!;
-    if (k.length) {
-      k[0] = lk;
-      d[0] = ld;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1, r = l + 1;
-        let m = i;
-        if (l < k.length && k[l] < k[m]) m = l;
-        if (r < k.length && k[r] < k[m]) m = r;
-        if (m === i) break;
-        [k[m], k[i]] = [k[i], k[m]];
-        [d[m], d[i]] = [d[i], d[m]];
-        i = m;
-      }
-    }
-    return top;
-  }
-}
-
-/** Geodesic distance over the surface from seed vertices (their starting distances), fast-marching: each vertex is
- * reached by the shortest edge path or, better, straight across an already reached triangle. Unreached: Infinity. */
-function march(s: Surface, seeds: Map<number, number>): Float64Array {
-  const d = new Float64Array(s.n).fill(Infinity);
-  const done = new Uint8Array(s.n);
-  const heap = new Heap();
-  const p = s.pos;
-  for (const [v, dist] of seeds) {
-    d[v] = dist;
-    heap.push(dist, v);
-  }
-  while (heap.size) {
-    const v = heap.pop();
-    if (done[v]) continue;
-    done[v] = 1;
-    for (let i = s.first[v]; i < s.first[v + 1]; i++) {
-      const t = s.around[i];
-      const tv = [s.tris[t * 3], s.tris[t * 3 + 1], s.tris[t * 3 + 2]];
-      for (const w of tv) {
-        if (w === v || done[w]) continue;
-        const o = tv.find((x) => x !== v && x !== w) ?? v;
-        let cand = d[v] + Math.hypot(p[w * 3] - p[v * 3], p[w * 3 + 1] - p[v * 3 + 1], p[w * 3 + 2] - p[v * 3 + 2]);
-        if (o !== v && o !== w && done[o]) cand = Math.min(cand, through(s, o, d[o], v, d[v], w));
-        if (cand < d[w] - 1e-12) {
-          d[w] = cand;
-          heap.push(cand, w);
-        }
-      }
-    }
-  }
-  return d;
-}
-
-/** Signed geodesic distance over the surface from the line where it crosses the plane `coord[axis] = at` (on the
- * triangles `seeded` allows): the distance is measured along the surface (one march), its sign is the side of the
- * plane (a race between two marches would let rounding errors pick a side where both are nearly equally far). */
-function signedDistance(s: Surface, axis: 0 | 1 | 2, at: number, flip: number, seeded: (t: number) => boolean): Float64Array {
-  const p = s.pos;
-  const seeds = new Map<number, number>();
-  const seed = (v: number, dist: number) => {
-    if (!(dist >= (seeds.get(v) ?? Infinity))) seeds.set(v, dist);
-  };
-  for (let t = 0; t < s.area.length; t++) {
-    if (!seeded(t)) continue;
-    for (let k = 0; k < 3; k++) {
-      const a = s.tris[t * 3 + k], b = s.tris[t * 3 + ((k + 1) % 3)];
-      const fa = p[a * 3 + axis] - at, fb = p[b * 3 + axis] - at;
-      if (fa * fb > 0 || fa === fb) continue;
-      const f = fa / (fa - fb);
-      const len = Math.hypot(p[b * 3] - p[a * 3], p[b * 3 + 1] - p[a * 3 + 1], p[b * 3 + 2] - p[a * 3 + 2]);
-      seed(a, f * len);
-      seed(b, (1 - f) * len);
-    }
-  }
-  const d = march(s, seeds);
-  const out = new Float64Array(s.n);
-  for (let v = 0; v < s.n; v++) {
-    const side = p[v * 3 + axis] - at >= 0 ? 1 : -1;
-    // An island the line never crosses: its flat distance from the plane.
-    out[v] = (Number.isFinite(d[v]) ? side * d[v] : p[v * 3 + axis] - at) * flip;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- baking
 
 type Layout = { uvs: Float32Array; clones: Int32Array; index: Uint32Array; source?: BufferGeometry };
@@ -360,163 +229,101 @@ function faceAxes(axis: 0 | 1 | 2, sign: 1 | -1): [[0 | 1 | 2, number], [0 | 1 |
   return [[2, -sign], [1, 1]]; // sides seen from their side
 }
 
-/** The fabric as one continuous sheet over the part (see Projection). UV in tiles of `tile` metres; the result is
- * cached per geometry, range and size. */
+/** The fabric as one sheet draped over the part (see Projection). UV in tiles of `tile` metres; the layout is cached
+ * per geometry, range and size. */
 export function upholsteryProject(geometry: BufferGeometry, range: Range, scale: Vector3, tile: number): BufferGeometry {
-  const key = `uph:${range.start}:${range.count}:${scale.toArray().map((x) => x.toFixed(5))}`;
+  const key = `drape:${range.start}:${range.count}:${scale.toArray().map((x) => x.toFixed(5))}`;
   const layout = cached(geometry, key, () => {
-    // The distance from a centre line has a crease along it (|x|): a big triangle across that line would fold the
-    // fabric inside itself. Triangles crossing the two centre planes are split flat along them first (the part's
-    // shape is unchanged; only a part with one material, where the split cannot shift other groups).
-    const base = surface(geometry, range, scale);
-    const { axis, sign } = mainDirection(base);
-    const [[ua], [va]] = faceAxes(axis, sign);
-    const centre = mainCentre(base, axis, sign);
-    // Which group is being covered (or the whole geometry); anything else is left as it is.
-    const total = geometry.index ? geometry.index.count : geometry.getAttribute("position").count;
-    const keep = geometry.groups.length ? geometry.groups.findIndex((gr) => gr.start === range.start && gr.count === range.count) : null;
-    const whole = range.start === 0 && range.count >= total;
-    // Only a coarse mesh needs it (its median edge over a 30th of the part); in a dense one the crease falls inside
-    // triangles too small to show it.
-    const edges: number[] = [];
-    for (let t = 0; t < base.area.length; t += Math.max(1, Math.floor(base.area.length / 4000))) {
-      const a = base.tris[t * 3], b = base.tris[t * 3 + 1];
-      edges.push(Math.hypot(base.pos[a * 3] - base.pos[b * 3], base.pos[a * 3 + 1] - base.pos[b * 3 + 1], base.pos[a * 3 + 2] - base.pos[b * 3 + 2]));
-    }
-    edges.sort((x, y) => x - y);
-    const span = [0, 1, 2].map((q) => {
-      let lo = Infinity, hi = -Infinity;
-      for (let v = 0; v < base.n; v++) { lo = Math.min(lo, base.pos[v * 3 + q]); hi = Math.max(hi, base.pos[v * 3 + q]); }
-      return hi - lo;
-    });
-    const coarse = (edges[edges.length >> 1] ?? 0) > Math.hypot(...span) / 30;
-    let g = geometry, r = range;
-    if (coarse && (keep !== -1 || whole)) {
-      const m = editable(geometry);
-      cutAt(m, ua, centre[ua], scale);
-      cutAt(m, va, centre[va], scale);
-      const done = rebuilt(m, geometry.groups, keep === null || keep === -1 ? null : keep);
-      g = done.geometry;
-      r = keep === null || keep === -1 ? { start: 0, count: g.index!.count } : done.range;
-    }
-    const { s, U, V } = upholsteryFields(g, r, scale);
-    // A seam: two corners of one triangle on opposite sides of a centre line, both well beyond the triangle's own
-    // size from it (the sheet meeting itself under the part). The far corner is read as continuing the near one's side.
-    const layout = bake(g, r, s, U, V, (ref, other, _which, size) => (Math.sign(ref) !== Math.sign(other) && Math.min(Math.abs(ref), Math.abs(other)) > 1.5 * size ? Math.sign(ref) * Math.abs(other) : null));
-    return { ...layout, source: g };
+    const { s, U, V } = drapeFields(geometry, range, scale);
+    return bake(geometry, range, s, U, V, () => null);
   });
-  return build(layout.source ?? geometry, layout, tile);
+  return build(geometry, layout, tile);
 }
 
-/** The middle of the main face's extent (metres). */
-function mainCentre(s: Surface, axis: 0 | 1 | 2, sign: number): number[] {
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  const widen = (w: number) => {
-    for (let a = 0; a < 3; a++) {
-      lo[a] = Math.min(lo[a], s.pos[w * 3 + a]);
-      hi[a] = Math.max(hi[a], s.pos[w * 3 + a]);
-    }
-  };
-  for (let t = 0; t < s.area.length; t++) if (s.normal[t * 3 + axis] * sign > 0.3) for (let k = 0; k < 3; k++) widen(s.tris[t * 3 + k]);
-  if (!Number.isFinite(lo[0])) for (let v = 0; v < s.n; v++) widen(v);
-  return [0, 1, 2].map((a) => (lo[a] + hi[a]) / 2);
-}
+const FLAT = 0.97; // normals within ~14° of the main direction: the face itself (a domed seat top included)
+const MAX_SLOPE_GAIN = 3; // under the part (hidden) the extra length would grow without bound
 
-type Mesh = { attrs: { name: string; size: number; data: number[] }[]; tris: number[]; group: number[]; count: number };
-
-function editable(geometry: BufferGeometry): Mesh {
-  const pos = geometry.getAttribute("position") as Attr;
-  const attrs = (Object.entries(geometry.attributes) as [string, Attr][]).map(([name, attr]) => {
-    const data: number[] = [];
-    for (let v = 0; v < attr.count; v++) for (let k = 0; k < attr.itemSize; k++) data.push(k === 0 ? attr.getX(v) : k === 1 ? attr.getY(v) : k === 2 ? attr.getZ(v) : attr.getW(v));
-    return { name, size: attr.itemSize, data };
-  });
-  const tris = geometry.index ? Array.from(geometry.index.array as ArrayLike<number>) : Array.from({ length: pos.count }, (_, i) => i);
-  const group = new Array<number>(tris.length / 3).fill(0);
-  geometry.groups.forEach((g, gi) => {
-    for (let i = g.start; i < Math.min(g.start + g.count, tris.length); i += 3) group[i / 3] = gi;
-  });
-  return { attrs, tris, group, count: pos.count };
-}
-
-function midpoint(m: Mesh, cache: Map<string, number>, a: number, b: number, t: number): number {
-  const key = a < b ? `${a},${b},${t}` : `${b},${a},${1 - t}`;
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  for (const attr of m.attrs) for (let k = 0; k < attr.size; k++) attr.data.push(attr.data[a * attr.size + k] * (1 - t) + attr.data[b * attr.size + k] * t);
-  cache.set(key, m.count);
-  return m.count++;
-}
-
-/** Every triangle crossing a plane (coord[axis] = at, metres) cut along it into flat triangles. */
-function cutAt(m: Mesh, axis: 0 | 1 | 2, at: number, scale: Vector3): void {
-  const pos = m.attrs.find((x) => x.name === "position")!;
-  const k = axis === 0 ? scale.x : axis === 1 ? scale.y : scale.z;
-  const f = (v: number) => pos.data[v * 3 + axis] * k - at;
-  const cache = new Map<string, number>();
-  const point = (a: number, b: number) => midpoint(m, cache, a, b, f(a) / (f(a) - f(b)));
-  const tris: number[] = [], group: number[] = [];
-  for (let i = 0; i < m.tris.length; i += 3) {
-    const tri = [m.tris[i], m.tris[i + 1], m.tris[i + 2]];
-    const g = m.group[i / 3];
-    const add = (...t: number[]) => {
-      tris.push(...t);
-      for (let n = 0; n < t.length / 3; n++) group.push(g);
-    };
-    const side = tri.map((v) => Math.sign(f(v)));
-    if (!(side.includes(1) && side.includes(-1))) {
-      add(...tri);
-      continue;
-    }
-    const lone = [0, 1, 2].find((q) => side[q] !== 0 && side[(q + 1) % 3] !== side[q] && side[(q + 2) % 3] !== side[q]);
-    if (lone === undefined) {
-      const on = side.indexOf(0);
-      const [a, b, c] = [tri[on], tri[(on + 1) % 3], tri[(on + 2) % 3]];
-      const p = point(b, c);
-      add(a, b, p, a, p, c);
-      continue;
-    }
-    const [a, b, c] = [tri[lone], tri[(lone + 1) % 3], tri[(lone + 2) % 3]];
-    const p = side[(lone + 1) % 3] === 0 ? b : point(a, b);
-    const q = side[(lone + 2) % 3] === 0 ? c : point(a, c);
-    add(a, p, q);
-    if (p !== b && q !== c) add(p, b, c, p, c, q);
-    else if (p !== b) add(p, b, c);
-    else if (q !== c) add(b, c, q);
-  }
-  m.tris = tris;
-  m.group = group;
-}
-
-/** The mesh as a geometry again, its triangles ordered by group (the groups rebuilt), and the new range of the
- * group `keep` (or the whole). */
-function rebuilt(m: Mesh, groups: { materialIndex?: number }[], keep: number | null): { geometry: BufferGeometry; range: Range } {
-  const out = new BufferGeometry();
-  for (const attr of m.attrs) out.setAttribute(attr.name, new BufferAttribute(Float32Array.from(attr.data), attr.size));
-  const order: number[] = [];
-  let range: Range = { start: 0, count: m.tris.length };
-  const n = Math.max(1, groups.length);
-  for (let g = 0; g < n; g++) {
-    const start = order.length;
-    for (let t = 0; t < m.group.length; t++) if (m.group[t] === g) order.push(m.tris[t * 3], m.tris[t * 3 + 1], m.tris[t * 3 + 2]);
-    if (groups.length) out.addGroup(start, order.length - start, groups[g].materialIndex);
-    if (keep === g) range = { start, count: order.length - start };
-  }
-  out.setIndex(new BufferAttribute(Uint32Array.from(order), 1));
-  return { geometry: out, range };
-}
-
-/** The upholstery sheet's two coordinates (metres, per welded vertex). */
-export function upholsteryFields(geometry: BufferGeometry, range: Range, scale: Vector3): { s: Surface; U: Float64Array; V: Float64Array } {
+/** The draped sheet's coordinates (metres, per welded vertex).
+ *  On the main face they are its plain planar coordinates: stripes there are straight and evenly spaced whatever the
+ *  triangles look like. Where the surface turns away (a rounded border, a side), each point is moved outwards, along
+ *  the smoothed direction the surface faces, by the extra length the fabric travels to reach it: per unit of drop
+ *  that is tan(θ/2) (θ: how far the surface has turned), which is the arc length over a rounded edge, one for one on
+ *  a vertical side and nothing on the top. That length is accumulated downwards over the surface from the main face,
+ *  so the coordinates continue without a seam from the top over the border, and a stripe runs straight down it. */
+export function drapeFields(geometry: BufferGeometry, range: Range, scale: Vector3): { s: Surface; U: Float64Array; V: Float64Array } {
   const s = surface(geometry, range, scale);
   const { axis, sign } = mainDirection(s);
   const [[ua, us], [va, vs]] = faceAxes(axis, sign);
-  // Centre lines through the middle of the main face, measured from everywhere but the underside: on a border the
-  // distance is then from the line running down it (a stripe stays put), and the sheet meets itself only underneath.
-  const seeded = (t: number) => s.normal[t * 3 + axis] * sign > -0.25;
-  const centre = mainCentre(s, axis, sign);
-  const U = signedDistance(s, ua, centre[ua], us, seeded);
-  const V = signedDistance(s, va, centre[va], vs, seeded);
+  const n = s.n, P = s.pos;
+  // Vertex normals of the welded surface (area-weighted), so split copies of a vertex agree.
+  const vn = new Float64Array(n * 3);
+  for (let t = 0; t < s.area.length; t++) {
+    for (let k = 0; k < 3; k++) {
+      const w = s.tris[t * 3 + k];
+      for (let c = 0; c < 3; c++) vn[w * 3 + c] += s.normal[t * 3 + c] * s.area[t];
+    }
+  }
+  for (let v = 0; v < n; v++) {
+    const l = Math.hypot(vn[v * 3], vn[v * 3 + 1], vn[v * 3 + 2]) || 1;
+    for (let c = 0; c < 3; c++) vn[v * 3 + c] /= l;
+  }
+  // The outward direction across the main face (its two in-plane components), smoothed over the neighbours: a
+  // generated mesh's small bumps must not bend the stripes on the borders.
+  let du = new Float64Array(n), dv = new Float64Array(n);
+  for (let v = 0; v < n; v++) {
+    du[v] = vn[v * 3 + ua];
+    dv[v] = vn[v * 3 + va];
+  }
+  for (let it = 0; it < 12; it++) {
+    const su = Float64Array.from(du), sv = Float64Array.from(dv), cnt = new Float64Array(n).fill(1);
+    for (let t = 0; t < s.area.length; t++) {
+      const a = s.tris[t * 3], b = s.tris[t * 3 + 1], c = s.tris[t * 3 + 2];
+      const mu = (du[a] + du[b] + du[c]) / 3, mv = (dv[a] + dv[b] + dv[c]) / 3;
+      for (const w of [a, b, c]) {
+        su[w] += mu;
+        sv[w] += mv;
+        cnt[w]++;
+      }
+    }
+    du = su.map((x, v) => x / cnt[v]);
+    dv = sv.map((x, v) => x / cnt[v]);
+  }
+  for (let v = 0; v < n; v++) {
+    const l = Math.hypot(du[v], dv[v]);
+    du[v] = l > 1e-6 ? du[v] / l : 0;
+    dv[v] = l > 1e-6 ? dv[v] / l : 0;
+  }
+  // The extra length, accumulated downwards from the main face (vertices in order of height).
+  const h = new Float64Array(n);
+  const cos = new Float64Array(n);
+  for (let v = 0; v < n; v++) {
+    h[v] = sign * P[v * 3 + axis];
+    cos[v] = Math.max(-1, Math.min(1, sign * vn[v * 3 + axis]));
+  }
+  const gain = (c: number) => Math.min(MAX_SLOPE_GAIN, Math.sqrt(Math.max(0, 1 - c) / Math.max(1e-6, 1 + c))); // tan(θ/2)
+  const order = Array.from({ length: n }, (_, v) => v).sort((x, y) => h[y] - h[x]);
+  const g = new Float64Array(n).fill(Infinity);
+  for (const v of order) {
+    if (cos[v] > FLAT) {
+      g[v] = 0;
+      continue;
+    }
+    let best = Infinity;
+    for (let i = s.first[v]; i < s.first[v + 1]; i++) {
+      const t = s.around[i];
+      for (let k = 0; k < 3; k++) {
+        const u = s.tris[t * 3 + k];
+        if (u === v || !Number.isFinite(g[u]) || h[u] < h[v]) continue;
+        best = Math.min(best, g[u] + (h[u] - h[v]) * gain((cos[u] + cos[v]) / 2));
+      }
+    }
+    g[v] = Number.isFinite(best) ? best : 0;
+  }
+  const U = new Float64Array(n), V = new Float64Array(n);
+  for (let v = 0; v < n; v++) {
+    U[v] = us * (P[v * 3 + ua] + du[v] * g[v]);
+    V[v] = vs * (P[v * 3 + va] + dv[v] * g[v]);
+  }
   return { s, U, V };
 }
 
@@ -574,22 +381,14 @@ export function cylinderProject(geometry: BufferGeometry, range: Range, scale: V
 // ---------------------------------------------------------------- choice and measurement
 
 /** The projection a pattern gets when the person has not chosen one: wood as boards (box: grain along each board),
- * a round part around it, a rounded soft part seen from above (seats, cushions, mattresses: curved borders) as one
- * continuous sheet of fabric, and a flat-faced or boxy part per side (the box projection unfolds its sides so the pattern runs
+ * a round part around it, a rounded soft part (seats, cushions, padded backs, mattresses: curved borders) as one
+ * draped sheet of fabric, and a flat-faced or boxy part per side (the box projection unfolds its sides so the pattern runs
  * on over a sharp edge) or on its own UVs when they are good. */
 export function autoProjection(geometry: BufferGeometry, range: Range, scale: Vector3, opts: { wood: boolean; uvValid: boolean; uploaded: boolean }): Projection {
   if (opts.wood) return "box";
   if (cylinderAxis(geometry, range, scale)) return "cylinder";
-  if (curvedShare(geometry, range, scale) >= 0.08 && seenFromAbove(geometry, range, scale)) return "upholstery";
+  if (curvedShare(geometry, range, scale) >= 0.08) return "upholstery";
   return opts.uvValid && !opts.uploaded ? "uv" : "box";
-}
-
-/** The part's main face is its top (a seat, cushion, mattress, ottoman). On tall padded panels with deep tufting
- * (headboards, some backrests) one sheet measured across the grooves bends the pattern, so those are not given it
- * automatically; the person can still choose it. */
-export function seenFromAbove(geometry: BufferGeometry, range: Range, scale: Vector3): boolean {
-  const { axis, sign } = mainDirection(surface(geometry, range, scale));
-  return axis === 1 && sign === 1;
 }
 
 /** How much a layout distorts the fabric, area-weighted: stretch (90th percentile of the largest/smallest singular

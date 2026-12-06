@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Box as BoxIcon, CheckCircle2, CircleAlert, Grid3x3, Image as ImageIcon, LayoutGrid, Loader2, RefreshCw, ScanSearch, Sparkles, Square, SquareDashed, Upload, Wand2, XCircle } from "lucide-react";
+import { AlertTriangle, Box as BoxIcon, CheckCircle2, ChevronDown, CircleAlert, Grid3x3, Image as ImageIcon, LayoutGrid, Loader2, RefreshCw, ScanSearch, Sparkles, Square, SquareDashed, Wand2, XCircle } from "lucide-react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { ClampToEdgeWrapping, RepeatWrapping, SRGBColorSpace, TextureLoader, type Texture } from "three";
@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/api";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 import { anchorPattern } from "@/lib/vendor/tiling";
+import { SizeSlider } from "./PartEditor";
 
 type Quad = [number, number][];
 type Mode = "tile" | "single" | "original";
@@ -72,21 +73,25 @@ async function asFile(dataUrl: string, name: string): Promise<File> {
   return new File([blob], name, { type: blob.type || "image/jpeg" });
 }
 
-const cm = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10);
 
-/** The material read out of a photo before it goes on the part. Standard extraction (OpenCV) by default; AI
- * extraction only when chosen; or the image as it is. Original and result side by side, a fixed preview that never
- * squeezes a narrow tile (one tile, an exact 3×3, a full surface at real scale, a 3D cube), every stage's picture, the
- * independent quality checks, and the tile's real size estimated by the vision model. A result with a failed critical
- * check, or one an AI redrew, is applied only after the person says they reviewed it. */
-export function TextureStudio({ file, mode: initialMode, onClose, onApply }: {
+/** Applying an image to a part, kept simple: the image goes on the part straight away, a size slider sizes it on the
+ * furniture live, and Apply keeps it. Repetition, orientation, proportions and mapping are handled automatically.
+ * Cleaning the photo up (straightening, even light, a seamless repeat; optionally with AI) is a choice; without it the
+ * image is used exactly as uploaded. Cropping, pattern type, rotation, AI and the quality checks are under Advanced
+ * settings. Closing without applying puts the part's look back. */
+export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPreview, onEndPreview }: {
   file: File | null;
   mode: "tile" | "single";
   onClose: () => void;
   onApply: (edit: MaterialEdit) => void;
+  /** Show this look on the part now (not recorded). */
+  onPreview?: (edit: MaterialEdit) => void;
+  /** Stop showing it: `putBack` restores the part's saved look (a cancel), otherwise the applied one stays. */
+  onEndPreview?: (putBack: boolean) => void;
 }) {
   const t = useT();
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const [mode, setMode] = useState<"tile" | "single">(initialMode);
+  const [enhance, setEnhance] = useState(false);
   const [method, setMethod] = useState<Method>("standard");
   const [redraw, setRedraw] = useState(false);
   const [kind, setKind] = useState<Kind>("auto");
@@ -98,59 +103,67 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply }: {
   const [marking, setMarking] = useState(false);
   const [light, setLight] = useState(true);
   const [glare, setGlare] = useState(true);
-  const [relief, setRelief] = useState(true);
+  const [relief, setRelief] = useState(false); // a photo's relief is a guess: off unless asked for
   const [placement, setPlacement] = useState<"cover" | "contain">("cover");
+  const [turns, setTurns] = useState(0); // quarter turns
   const [result, setResult] = useState<Extracted | null>(null);
-  const [originalSize, setOriginalSize] = useState<Size | null>(null);
+  const [estimate, setEstimate] = useState<Size | null>(null);
+  const [sizeCm, setSizeCm] = useState<number | null>(null); // null: the estimate's
   const [stale, setStale] = useState(false);
-  // Busy from the start: the photo is read as soon as the studio opens.
-  const [busy, setBusy] = useState<"extract" | "apply" | null>(file ? "extract" : null);
+  const [busy, setBusy] = useState<"extract" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<string>("surface");
   const [zoom, setZoom] = useState(1);
   const [approved, setApproved] = useState(false);
   const run = useRef(0);
+  const applied = useRef(false);
+
+  // The photo: shown, and its real size estimated (the vision model, on the server); it goes on the part at once.
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    let live = true;
+    const image = new Image();
+    image.onload = () => live && setPhoto({ url, w: image.naturalWidth, h: image.naturalHeight });
+    image.src = url;
+    const body = new FormData();
+    body.append("image", file);
+    void apiFetch("/api/textures/size", { method: "POST", body }).then((r) => (r.ok ? r.json() : null)).then((size) => size && setEstimate(size as Size)).catch(() => undefined);
+    return () => {
+      live = false;
+      URL.revokeObjectURL(url);
+      if (!applied.current) onEndPreview?.(true); // closed without applying: the part as it was
+    };
+  }, [file]); // eslint-disable-line react-hooks/exhaustive-deps -- once per photo
 
   type Options = { mode: Mode; method: Method; redraw: boolean; kind: Kind; direction: string; quad: Quad | null; repeat: number[] | null; light: boolean; glare: boolean; relief: boolean };
-  const current = (): Options => ({ mode, method, redraw, kind, direction, quad: manual ? quad : null, repeat, light, glare, relief });
-
-  const process = useCallback(async (o: Options) => {
+  const extract = useCallback(async (o: Options) => {
     if (!file) return;
     const id = ++run.current;
+    setBusy("extract");
+    setError(null);
     try {
-      if (o.mode === "original") {
-        // The image as it is: nothing is extracted; only its real size is estimated.
-        const body = new FormData();
-        body.append("image", file);
-        const response = await apiFetch("/api/textures/size", { method: "POST", body });
-        const json = await response.json().catch(() => ({}));
-        if (id !== run.current) return;
-        if (response.status === 401) throw new Error(t("Sign in to prepare a texture from your photo."));
-        if (!response.ok) throw new Error(typeof json.detail === "string" ? t(json.detail) : t("The photo could not be processed. Try another photo."));
-        setOriginalSize(json as Size);
-      } else {
-        const body = new FormData();
-        body.append("image", file);
-        body.append("mode", o.mode);
-        body.append("method", o.method);
-        body.append("redraw", String(o.method === "ai" && o.redraw));
-        body.append("pattern", o.kind);
-        body.append("direction", o.direction);
-        if (o.quad) body.append("quad", JSON.stringify(o.quad));
-        if (o.repeat) body.append("repeat", JSON.stringify(o.repeat));
-        body.append("light", String(o.light));
-        body.append("glare", String(o.glare));
-        body.append("maps", String(o.relief));
-        body.append("debug", "true");
-        const response = await apiFetch("/api/textures/extract", { method: "POST", body });
-        const json = await response.json().catch(() => ({}));
-        if (id !== run.current) return;
-        if (response.status === 401) throw new Error(t("Sign in to prepare a texture from your photo."));
-        if (!response.ok) throw new Error(typeof json.detail === "string" ? t(json.detail) : t("The photo could not be processed. Try another photo."));
-        const next = json as Extracted;
-        setResult(next);
-        setQuad(next.quad);
-      }
+      const body = new FormData();
+      body.append("image", file);
+      body.append("mode", o.mode);
+      body.append("method", o.method);
+      body.append("redraw", String(o.method === "ai" && o.redraw));
+      body.append("pattern", o.kind);
+      body.append("direction", o.direction);
+      if (o.quad) body.append("quad", JSON.stringify(o.quad));
+      if (o.repeat) body.append("repeat", JSON.stringify(o.repeat));
+      body.append("light", String(o.light));
+      body.append("glare", String(o.glare));
+      body.append("maps", String(o.relief));
+      body.append("debug", "true");
+      const response = await apiFetch("/api/textures/extract", { method: "POST", body });
+      const json = await response.json().catch(() => ({}));
+      if (id !== run.current) return;
+      if (response.status === 401) throw new Error(t("Sign in to prepare a texture from your photo."));
+      if (!response.ok) throw new Error(typeof json.detail === "string" ? t(json.detail) : t("The photo could not be processed. Try another photo."));
+      const next = json as Extracted;
+      setResult(next);
+      setQuad(next.quad);
       setStale(false);
       setApproved(false);
     } catch (caught) {
@@ -159,82 +172,51 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply }: {
       if (id === run.current) setBusy(null);
     }
   }, [file, t]);
+  const options = (patch: Partial<Options> = {}): Options => ({ mode, method, redraw, kind, direction, quad: manual ? quad : null, repeat, light, glare, relief, ...patch });
 
-  const start = (o: Options) => {
-    setBusy("extract");
-    setError(null);
-    void process(o);
-  };
-
-  // The photo (the parent mounts a fresh studio per photo): show it, and read it with the automatic region.
+  // What goes on the part: the image as uploaded, or the cleaned-up one.
+  const cleaned = enhance && result ? result : null;
+  const source = cleaned ? cleaned.color : photo?.url ?? null;
+  const aspect = cleaned ? cleaned.height / cleaned.width : photo ? photo.h / photo.w : 1;
+  const sizeEstimate = cleaned?.size ?? estimate;
+  const cm = sizeCm ?? sizeEstimate?.width_cm ?? 30;
+  const tile = mode === "tile";
+  const designTurn = tile && cleaned?.design_angle ? (cleaned.design_angle * Math.PI) / 180 : 0;
+  const rotation = designTurn + (turns * Math.PI) / 2;
+  const look = (url: string): MaterialEdit => ({
+    mapUrl: url, fit: tile ? "tile" : "stretch", seamless: true, tile: Math.max(0.005, cm / 100), placement: tile ? undefined : placement,
+    tiling: tile ? "real" : undefined, align: tile ? "center" : undefined, rotation: tile && rotation ? rotation : undefined,
+    color: "#ffffff", roughness: 0.85, metalness: 0, material: undefined, mapping: undefined, repeat: undefined, offset: undefined,
+    normalUrl: undefined, roughnessUrl: undefined, origin: cleaned ? (cleaned.ai?.reconstructed ? "ai" : "extracted") : "original",
+  });
+  // Live on the part: every change of image, size, turn or use.
   useEffect(() => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => setPhoto({ url, w: image.naturalWidth, h: image.naturalHeight });
-    image.src = url;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the request's answer arrives later (after awaits)
-    void process({ mode: initialMode, method: "standard", redraw: false, kind: "auto", direction: "auto", quad: null, repeat: null, light: true, glare: true, relief: true });
-    return () => URL.revokeObjectURL(url);
-  }, [file]); // eslint-disable-line react-hooks/exhaustive-deps -- once per photo; option changes ask for Regenerate
+    if (source && !busy) onPreview?.(look(source));
+  }, [source, cm, rotation, mode, placement, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** A change that needs a new extraction (Regenerate). Switching mode or method runs it straight away. */
-  const changed = <V,>(set: (v: V) => void) => (v: V) => {
-    set(v);
-    setStale(true);
-  };
-  const switchTo = (patch: Partial<Options>) => {
-    if (patch.mode) setMode(patch.mode);
-    if (patch.method) setMethod(patch.method);
-    if (patch.mode === "single" && (view === "grid" || view === "surface")) setView("tile");
-    start({ ...current(), ...patch });
-  };
-
-  const size = mode === "original" ? originalSize : result?.size ?? null;
-  const tileUrl = mode === "original" ? photo?.url ?? null : result?.color ?? null;
-  const aspect = mode === "original" ? (photo ? photo.h / photo.w : 1) : result ? result.height / result.width : 1;
-  const redrawn = Boolean(result?.ai?.reconstructed) && mode !== "original";
-  const needsApproval = mode !== "original" && result !== null && (result.blocked || redrawn);
-  const blocked = busy !== null || stale || (mode === "original" ? !photo || !originalSize : !result) || (needsApproval && !approved);
+  const redrawn = Boolean(cleaned?.ai?.reconstructed);
+  const needsApproval = Boolean(cleaned && (cleaned.blocked || redrawn));
+  const blocked = busy !== null || !source || (enhance && (stale || !result)) || (needsApproval && !approved);
 
   const apply = async () => {
     setBusy("apply");
     setError(null);
     try {
-      const tileM = Math.max(0.005, (size?.width_cm ?? 30) / 100);
-      if (mode === "original") {
-        const mapUrl = await uploadPublicFile("", file!, "textures");
-        onApply({ mapUrl, normalUrl: undefined, roughnessUrl: undefined, seamless: true, origin: "original", fit: "tile", tiling: "complete", align: "center", tile: tileM, color: "#ffffff", roughness: 0.85, metalness: 0, material: undefined, mapping: undefined, repeat: undefined, rotation: undefined, offset: undefined, placement: undefined });
-      } else if (result) {
+      let edit: MaterialEdit;
+      if (cleaned) {
         const stamp = Date.now();
         const [mapUrl, normalUrl, roughnessUrl] = await Promise.all([
-          asFile(result.color, `texture-${stamp}.jpg`).then((f) => uploadPublicFile("", f, "textures")),
-          result.normal ? asFile(result.normal, `texture-${stamp}-normal.jpg`).then((f) => uploadPublicFile("", f, "textures")) : undefined,
-          result.roughness ? asFile(result.roughness, `texture-${stamp}-roughness.jpg`).then((f) => uploadPublicFile("", f, "textures")) : undefined,
+          asFile(cleaned.color, `texture-${stamp}.jpg`).then((f) => uploadPublicFile("", f, "textures")),
+          relief && cleaned.normal ? asFile(cleaned.normal, `texture-${stamp}-normal.jpg`).then((f) => uploadPublicFile("", f, "textures")) : undefined,
+          relief && cleaned.roughness ? asFile(cleaned.roughness, `texture-${stamp}-roughness.jpg`).then((f) => uploadPublicFile("", f, "textures")) : undefined,
         ]);
-        const tile = mode === "tile";
-        onApply({
-          mapUrl,
-          normalUrl,
-          roughnessUrl,
-          seamless: tile,
-          origin: redrawn ? "ai" : "extracted",
-          fit: tile ? "tile" : "stretch",
-          placement: tile ? undefined : placement,
-          tiling: tile ? "complete" : undefined,
-          align: tile ? "center" : undefined,
-          tile: tileM,
-          // The pattern was lined up to cut its repeat; on the part it is turned back to the material's own angle.
-          rotation: tile && result.design_angle ? (result.design_angle * Math.PI) / 180 : undefined,
-          color: "#ffffff",
-          roughness: 0.85,
-          metalness: 0,
-          material: undefined,
-          mapping: undefined,
-          repeat: undefined,
-          offset: undefined,
-        });
+        edit = { ...look(mapUrl), normalUrl, roughnessUrl };
+      } else {
+        edit = look(await uploadPublicFile("", file!, "textures"));
       }
+      applied.current = true;
+      onEndPreview?.(false);
+      onApply(edit);
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -243,221 +225,211 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply }: {
     }
   };
 
-  const failed = result?.checks.filter((c) => c.status === "fail" && c.critical) ?? [];
-  const stages = mode === "original" ? [] : result?.stages.filter((s) => s.image) ?? [];
-  // Stage views are "stage:<id>" (a stage may share a name with a view, e.g. "surface").
-  const stageImage = stages.find((s) => `stage:${s.id}` === view)?.image ?? null;
+  const changed = <V,>(set: (v: V) => void) => (v: V) => {
+    set(v);
+    setStale(true);
+  };
+  const stages = cleaned?.stages.filter((st) => st.image) ?? [];
+  const stageImage = stages.find((st) => `stage:${st.id}` === view)?.image ?? null;
+  const failed = cleaned?.checks.filter((c) => c.status === "fail" && c.critical) ?? [];
 
   return (
-    <Dialog open={Boolean(file)} onOpenChange={(open) => !open && busy !== "apply" && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-1rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl">
-        <div className="border-b border-gray-200 px-4 py-3 pe-12 sm:px-5">
-          <DialogTitle className="text-lg font-bold text-brand-navy">{t("Prepare your texture")}</DialogTitle>
-          <DialogDescription className="mt-0.5 text-[13px] text-gray-500">
-            {t("Read the material from your photo, or use the image as it is. Nothing goes on the part until you apply it.")}
-          </DialogDescription>
+    // Not modal and off to the side: the part stays in view (and can be turned) while the slider sizes the image on it.
+    <Dialog modal={false} open={Boolean(file)} onOpenChange={(open) => !open && busy !== "apply" && onClose()}>
+      <DialogContent onInteractOutside={(e) => e.preventDefault()} className="flex max-h-[calc(100dvh-1rem)] w-full flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:max-w-md lg:top-20 lg:left-6 lg:max-h-[calc(100dvh-6rem)] lg:translate-x-0 lg:translate-y-0">
+        <div className="border-b border-gray-200 px-4 py-3 pe-12">
+          <DialogTitle className="text-lg font-bold text-brand-navy">{t("Apply your image")}</DialogTitle>
+          <DialogDescription className="mt-0.5 text-[13px] text-gray-500">{t("It is shown on the part now. Size it, then apply.")}</DialogDescription>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
-          {/* Mode and method */}
-          <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start">
-            <div role="radiogroup" aria-label={t("How to use the image")} className="grid flex-1 grid-cols-3 gap-2">
-              {([["tile", Grid3x3, "Tile pattern", "One seamless repeat."], ["single", Square, "Single image", "The whole area once."], ["original", Upload, "Original image", "Your image as it is."]] as const).map(([id, Icon, label, hint]) => (
-                <button key={id} type="button" role="radio" aria-checked={mode === id} disabled={busy !== null} onClick={() => mode !== id && switchTo({ mode: id })} className={`flex min-w-0 items-start gap-2 rounded-xl border p-2.5 text-start transition disabled:opacity-60 ${mode === id ? "border-brand-amber bg-brand-amber-soft/60 ring-1 ring-brand-amber" : "border-gray-200 hover:bg-gray-50"}`}>
-                  <Icon className={`mt-0.5 size-4 shrink-0 ${mode === id ? "text-[#EA580C]" : "text-gray-400"}`} aria-hidden />
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-brand-navy">{t(label)}</span>
-                    <span className="hidden text-[11px] leading-snug text-gray-500 sm:block">{t(hint)}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-            {mode !== "original" && (
-              <div className="flex flex-col gap-1.5 lg:w-80">
-                <div role="radiogroup" aria-label={t("Extraction method")} className="inline-flex rounded-full bg-gray-100 p-1 text-[13px] font-semibold">
-                  {([["standard", "Standard"], ["ai", "AI"]] as const).map(([id, label]) => (
-                    <button key={id} type="button" role="radio" aria-checked={method === id} disabled={busy !== null} onClick={() => method !== id && switchTo({ method: id })} className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 transition ${method === id ? "bg-white text-brand-navy shadow-xs" : "text-gray-500 hover:text-gray-800"}`}>
-                      {id === "ai" && <Sparkles className="size-3.5" aria-hidden />} {t(label)}
-                    </button>
-                  ))}
-                </div>
-                {method === "ai" ? (
-                  <label className="flex items-start gap-2 text-[11px] leading-snug text-gray-600">
-                    <input type="checkbox" checked={redraw} onChange={(e) => changed(setRedraw)(e.target.checked)} className="mt-0.5 size-3.5 accent-[#EA580C]" />
-                    {t("Let the AI redraw the texture when the photo cannot be recovered (an approximation, marked as such).")}
-                  </label>
-                ) : (
-                  <p className="text-[11px] leading-snug text-gray-500">{t("Standard extraction uses only your photo's pixels. Switch to AI if the result is poor.")}</p>
-                )}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {/* The image */}
+          <div className="relative flex h-48 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-[#F7F8FA]">
+            {source && (
+              tile
+                ? <div className="absolute inset-0" style={{ backgroundImage: `url(${source})`, backgroundSize: `${Math.max(16, Math.min(320, 4 * cm))}px ${Math.max(16, Math.min(320, 4 * cm)) * aspect}px`, backgroundRepeat: "repeat", backgroundPosition: "center" }} role="img" aria-label={t("Your image, repeated")} />
+                // eslint-disable-next-line @next/next/no-img-element -- the user's own image or the cleaned-up one
+                : <img src={source} alt="" className="max-h-full max-w-full object-contain" />
+            )}
+            {busy === "extract" && (
+              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white/70 text-sm font-semibold text-brand-navy backdrop-blur-[1px]">
+                <Loader2 className="size-4 animate-spin" aria-hidden /> {t("Cleaning up the photo…")}
               </div>
             )}
+            {redrawn && <span className="absolute start-2 top-2 inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800 ring-1 ring-violet-200"><Sparkles className="size-3" aria-hidden />{t("AI approximation")}</span>}
           </div>
 
-          {result?.ai_error && method === "ai" && mode !== "original" && (
-            <p role="status" className="mb-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"><CircleAlert className="mt-px size-4 shrink-0" aria-hidden />{t(result.ai_error)}</p>
-          )}
-          {redrawn && (
-            <p role="status" className="mb-3 flex items-start gap-2 rounded-lg bg-violet-50 px-3 py-2 text-xs font-medium text-violet-900"><Sparkles className="mt-px size-4 shrink-0" aria-hidden />{t("AI approximation: this texture was redrawn by an AI image model from your photo, not extracted from its pixels.")}</p>
-          )}
-
-          <div className="grid gap-4 lg:grid-cols-2">
-            {/* Original (or the straightened photo, to mark one repeat) */}
-            <section className="min-w-0">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[13px] font-semibold text-gray-800">{t(marking ? "Straightened photo" : "Original photo")}</h3>
-                {mode !== "original" && (
-                  <div className="flex gap-1">
-                    {mode === "tile" && result?.rectified && (
-                      <button type="button" onClick={() => setMarking((v) => !v)} aria-pressed={marking} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition ${marking ? "bg-brand-navy text-white" : "text-brand-navy hover:bg-gray-100"}`}>
-                        <SquareDashed className="size-3.5" aria-hidden /> {t("Mark one repeat")}
-                      </button>
-                    )}
-                    <button type="button" onClick={() => { setManual(false); setRepeat(null); setMarking(false); start({ ...current(), quad: null, repeat: null }); }} disabled={busy !== null} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold text-brand-navy hover:bg-gray-100 disabled:opacity-50">
-                      <ScanSearch className="size-3.5" aria-hidden /> {t("Detect automatically")}
-                    </button>
-                  </div>
-                )}
-              </div>
-              {marking && result?.rectified ? (
-                <RepeatMarker src={result.rectified} value={repeat} onChange={(r) => { setRepeat(r); setStale(true); }} />
-              ) : photo ? (
-                <QuadEditor photo={photo} quad={mode === "original" ? null : quad} overlay={mode === "tile" ? result?.overlay ?? [] : []} editable={mode !== "original"} onChange={(next) => { setQuad(next); setManual(true); setStale(true); }} />
-              ) : (
-                <div className="h-[16rem] animate-pulse rounded-xl bg-gray-100 sm:h-[20rem]" />
-              )}
-              <p className="mt-2 text-[11px] leading-snug text-gray-500">
-                {mode === "original"
-                  ? t("The image is used exactly as uploaded: no straightening, light correction or seam repair.")
-                  : marking
-                    ? t("Drag a box around exactly one repeat of the pattern, then regenerate.")
-                    : t("Drag the four corners onto the material's corners (or a flat, evenly lit part of it). This also straightens a photo taken at an angle.")}
-                {repeat && !marking && <> {t("One repeat marked by hand.")}</>}
-              </p>
-            </section>
-
-            {/* Result */}
-            <section className="min-w-0">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[13px] font-semibold text-gray-800">{t(mode === "original" ? "Your image" : "Processed texture")}</h3>
-                <div role="tablist" className="inline-flex flex-wrap rounded-full bg-gray-100 p-0.5 text-[11px] font-semibold">
-                  {([["tile", "One tile", Square], ["grid", "3×3", Grid3x3], ["surface", "Surface", LayoutGrid], ["mesh", "3D", BoxIcon]] as const)
-                    .filter(([id]) => mode !== "single" || id === "tile" || id === "mesh")
-                    .map(([id, label, Icon]) => (
-                      <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ${view === id ? "bg-white text-brand-navy shadow-xs" : "text-gray-500"}`}>
-                        <Icon className="size-3" aria-hidden /> {t(label)}
-                      </button>
-                    ))}
-                </div>
-              </div>
-              <Viewport view={mode === "single" && (view === "grid" || view === "surface") ? "tile" : view} src={stageImage ?? tileUrl} stage={Boolean(stageImage)} aspect={aspect} size={size} zoom={zoom} normal={mode === "original" ? null : result?.normal ?? null} roughness={mode === "original" ? null : result?.roughness ?? null} single={mode === "single"} busy={busy === "extract"} stale={stale && !busy} rotation={mode === "tile" && result?.design_angle ? (result.design_angle * Math.PI) / 180 : 0} />
-              {view === "surface" && mode !== "single" && !stageImage && (
-                <label className="mt-2 flex items-center gap-2 text-[11px] text-gray-600">
-                  {t("Zoom")}
-                  <input type="range" min={0.25} max={4} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="flex-1 accent-[#EA580C]" />
-                  <span className="w-10 text-end tabular-nums">{Math.round(zoom * 100)}%</span>
+          {/* Size, live on the part */}
+          {tile ? (
+            <SizeSlider cm={Math.round(cm * 10) / 10} onInput={(v) => setSizeCm(v)} onCommit={(v) => setSizeCm(v)}
+              hint={sizeCm === null && sizeEstimate?.source === "ai" ? t("Estimated from your photo. Drag to change it; the part updates as you go.") : t("The part updates as you drag.")} />
+          ) : (
+            <div role="radiogroup" aria-label={t("Placement")} className="flex flex-wrap gap-3 text-xs text-gray-700">
+              {([["cover", "Cover each face"], ["contain", "Show the whole picture"]] as const).map(([id, label]) => (
+                <label key={id} className="flex items-center gap-1.5">
+                  <input type="radio" name="placement" checked={placement === id} onChange={() => setPlacement(id)} className="accent-[#EA580C]" /> {t(label)}
                 </label>
-              )}
-              {stages.length > 0 && (
-                <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]" aria-label={t("Processing stages")}>
-                  {stages.map((s) => (
-                    <button key={s.id} type="button" onClick={() => setView(view === `stage:${s.id}` ? "surface" : `stage:${s.id}`)} aria-pressed={view === `stage:${s.id}`} title={t(s.title)} className={`shrink-0 overflow-hidden rounded-lg border text-start ${view === `stage:${s.id}` ? "border-brand-amber ring-1 ring-brand-amber" : "border-gray-200"}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element -- a stage picture from the extraction */}
-                      <img src={s.image!} alt="" className="h-12 w-16 bg-gray-50 object-cover" />
-                      <span className="block max-w-16 truncate px-1 py-0.5 text-[10px] text-gray-600">{t(s.title)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {size && (
-                <p className="mt-2 text-xs text-gray-700">
-                  <span className="font-semibold">{t(mode === "single" ? "Picture size" : "Tile size")}: </span>
-                  <bdi className="tabular-nums">{cm(size.width_cm)} × {cm(size.height_cm)} {t("cm")}</bdi>
-                  <span className="text-gray-500"> · {t(size.source === "ai" ? "estimated by AI from the photo" : "a default size (the AI estimate was not available)")}</span>
-                </p>
-              )}
-              {mode === "single" && (
-                <div role="radiogroup" aria-label={t("Placement")} className="mt-2 flex flex-wrap gap-3 text-xs text-gray-700">
-                  {([["cover", "Cover each face"], ["contain", "Show the whole picture"]] as const).map(([id, label]) => (
-                    <label key={id} className="flex items-center gap-1.5">
-                      <input type="radio" name="placement" checked={placement === id} onChange={() => setPlacement(id)} className="accent-[#EA580C]" /> {t(label)}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* Controls and checks */}
-          {mode !== "original" && (
-            <div className="mt-4 grid gap-4 border-t border-gray-100 pt-4 lg:grid-cols-2">
-              <div className="space-y-3">
-                {mode === "tile" && (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <label className="block text-xs text-gray-700">
-                      <span className="font-semibold text-gray-800">{t("Pattern type")}</span>
-                      <select value={kind} onChange={(e) => changed(setKind)(e.target.value as Kind)} className="mt-1 block h-9 w-full rounded-lg border border-gray-200 bg-white px-2 text-[13px]">
-                        {KINDS.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
-                      </select>
-                      {result && result.pattern.automatic && <span className="mt-1 block text-[11px] text-gray-500">{t("Found: {kind}", { kind: t(KINDS.find(([id]) => id === result.pattern.kind)?.[1] ?? result.pattern.kind) })}</span>}
-                    </label>
-                    <label className="block text-xs text-gray-700">
-                      <span className="font-semibold text-gray-800">{t("Pattern direction")}</span>
-                      <select value={direction} onChange={(e) => changed(setDirection)(e.target.value as typeof direction)} className="mt-1 block h-9 w-full rounded-lg border border-gray-200 bg-white px-2 text-[13px]">
-                        <option value="auto">{t("Detect automatically")}</option>
-                        <option value="vertical">{t("Vertical")}</option>
-                        <option value="horizontal">{t("Horizontal")}</option>
-                      </select>
-                    </label>
-                  </div>
-                )}
-                <fieldset className="space-y-1.5 text-[13px] text-gray-700">
-                  <legend className="mb-1 text-[13px] font-semibold text-gray-800">{t("Corrections")}</legend>
-                  {([[light, setLight, "Even out shadows and lighting"], [glare, setGlare, "Remove small reflections"], [relief, setRelief, "Approximate surface relief from the photo (normal and roughness maps)"]] as const).map(([value, set, label]) => (
-                    <label key={label} className="flex items-start gap-2">
-                      <input type="checkbox" checked={value} onChange={(e) => changed(set)(e.target.checked)} className="mt-0.5 size-4 accent-[#EA580C]" />
-                      {t(label)}
-                    </label>
-                  ))}
-                </fieldset>
-              </div>
-              {result && (
-                <div>
-                  <h3 className="mb-1.5 text-[13px] font-semibold text-gray-800">{t("Quality checks")}</h3>
-                  <ul className="space-y-1">
-                    {result.checks.map((c) => (
-                      <li key={c.id} className="flex items-start gap-2 text-xs">
-                        {c.status === "pass" ? <CheckCircle2 className="mt-px size-4 shrink-0 text-emerald-600" aria-hidden /> : c.status === "warn" ? <AlertTriangle className="mt-px size-4 shrink-0 text-amber-600" aria-hidden /> : <XCircle className="mt-px size-4 shrink-0 text-rose-600" aria-hidden />}
-                        <span className="min-w-0">
-                          <span className="font-semibold text-gray-800">{t(CHECK_LABEL[c.id] ?? c.id)}</span>
-                          <span className="sr-only"> ({t(c.status === "pass" ? "passed" : c.status === "warn" ? "warning" : "failed")})</span>
-                          <span className="text-gray-600"> · {t(c.message.replace(/ \(.*\)$/, ""))}</span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  {failed.length > 0 && <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900">{t("This texture did not pass the checks above. Adjust the area or settings and regenerate, try AI extraction, or approve it below after looking at it.")}</p>}
-                </div>
-              )}
+              ))}
             </div>
           )}
-          {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
+
+          {/* Optional clean-up */}
+          <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 p-3 text-[13px] text-gray-700">
+            <input type="checkbox" checked={enhance} onChange={(e) => { setEnhance(e.target.checked); if (e.target.checked && !result) void extract(options()); }} className="mt-0.5 size-4 accent-[#EA580C]" />
+            <span>
+              <span className="block font-semibold text-gray-800">{t("Clean up the photo")}</span>
+              <span className="block text-[11px] leading-snug text-gray-500">{t("Straighten it, even out the light and make a seamless repeat. Off: your image is used exactly as it is.")}</span>
+            </span>
+          </label>
+          {enhance && failed.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900">{t("The clean-up did not pass all its checks (see Advanced settings). Approve it there, or turn the clean-up off to use your image as it is.")}</p>}
+          {cleaned?.ai_error && <p role="status" className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"><CircleAlert className="mt-px size-4 shrink-0" aria-hidden />{t(cleaned.ai_error)}</p>}
+
+          {/* Advanced */}
+          <details className="group rounded-xl border border-gray-200">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-[13px] font-semibold text-gray-700 [&::-webkit-details-marker]:hidden">
+              {t("Advanced settings")}
+              <ChevronDown className="size-4 transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="space-y-4 border-t border-gray-100 px-3 py-3">
+              <div role="radiogroup" aria-label={t("How to use the image")} className="grid grid-cols-2 gap-2">
+                {([["tile", Grid3x3, "Repeat pattern"], ["single", Square, "Single image"]] as const).map(([id, Icon, label]) => (
+                  <button key={id} type="button" role="radio" aria-checked={mode === id} onClick={() => { setMode(id); if (enhance) { setStale(false); void extract(options({ mode: id })); } }} className={`flex items-center gap-2 rounded-lg border p-2 text-start text-[13px] font-semibold transition ${mode === id ? "border-brand-amber bg-brand-amber-soft/60 text-brand-navy ring-1 ring-brand-amber" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>
+                    <Icon className="size-4" aria-hidden /> {t(label)}
+                  </button>
+                ))}
+              </div>
+              {tile && (
+                <div>
+                  <p className="mb-1 text-xs font-semibold text-gray-700">{t("Turn the pattern")}</p>
+                  <div role="radiogroup" className="inline-flex rounded-full bg-gray-100 p-0.5 text-[11px] font-semibold">
+                    {[0, 1, 2, 3].map((q) => (
+                      <button key={q} type="button" role="radio" aria-checked={turns === q} onClick={() => setTurns(q)} className={`rounded-full px-3 py-1 ${turns === q ? "bg-white text-brand-navy shadow-xs" : "text-gray-500"}`}>{q * 90}°</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {enhance && (
+                <>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <p className="text-xs font-semibold text-gray-700">{t(marking ? "Mark one repeat" : "Crop and straighten")}</p>
+                      <div className="flex gap-1">
+                        {tile && result?.rectified && (
+                          <button type="button" onClick={() => setMarking((v) => !v)} aria-pressed={marking} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold ${marking ? "bg-brand-navy text-white" : "text-brand-navy hover:bg-gray-100"}`}>
+                            <SquareDashed className="size-3.5" aria-hidden /> {t("Mark one repeat")}
+                          </button>
+                        )}
+                        <button type="button" onClick={() => { setManual(false); setRepeat(null); setMarking(false); void extract(options({ quad: null, repeat: null })); }} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold text-brand-navy hover:bg-gray-100">
+                          <ScanSearch className="size-3.5" aria-hidden /> {t("Detect automatically")}
+                        </button>
+                      </div>
+                    </div>
+                    {marking && result?.rectified ? (
+                      <RepeatMarker src={result.rectified} value={repeat} onChange={(r) => { setRepeat(r); setStale(true); }} />
+                    ) : photo ? (
+                      <QuadEditor photo={photo} quad={quad} overlay={tile ? result?.overlay ?? [] : []} editable onChange={(next) => { setQuad(next); setManual(true); setStale(true); }} />
+                    ) : null}
+                  </div>
+                  {tile && (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="block text-xs text-gray-700">
+                        <span className="font-semibold text-gray-800">{t("Pattern type")}</span>
+                        <select value={kind} onChange={(e) => changed(setKind)(e.target.value as Kind)} className="mt-1 block h-9 w-full rounded-lg border border-gray-200 bg-white px-2 text-[13px]">
+                          {KINDS.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-xs text-gray-700">
+                        <span className="font-semibold text-gray-800">{t("Pattern direction")}</span>
+                        <select value={direction} onChange={(e) => changed(setDirection)(e.target.value as typeof direction)} className="mt-1 block h-9 w-full rounded-lg border border-gray-200 bg-white px-2 text-[13px]">
+                          <option value="auto">{t("Detect automatically")}</option>
+                          <option value="vertical">{t("Vertical")}</option>
+                          <option value="horizontal">{t("Horizontal")}</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  <div className="space-y-1.5 text-[13px] text-gray-700">
+                    <p className="text-xs font-semibold text-gray-700">{t("Clean-up")}</p>
+                    <div role="radiogroup" aria-label={t("Extraction method")} className="inline-flex rounded-full bg-gray-100 p-0.5 text-xs font-semibold">
+                      {([["standard", "Standard"], ["ai", "AI"]] as const).map(([id, label]) => (
+                        <button key={id} type="button" role="radio" aria-checked={method === id} onClick={() => { setMethod(id); void extract(options({ method: id })); }} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${method === id ? "bg-white text-brand-navy shadow-xs" : "text-gray-500"}`}>
+                          {id === "ai" && <Sparkles className="size-3" aria-hidden />} {t(label)}
+                        </button>
+                      ))}
+                    </div>
+                    {method === "ai" && (
+                      <label className="flex items-start gap-2 text-[11px] text-gray-600">
+                        <input type="checkbox" checked={redraw} onChange={(e) => changed(setRedraw)(e.target.checked)} className="mt-0.5 size-3.5 accent-[#EA580C]" />
+                        {t("Let the AI redraw the texture when the photo cannot be recovered (an approximation, marked as such).")}
+                      </label>
+                    )}
+                    {([[light, setLight, "Even out shadows and lighting"], [glare, setGlare, "Remove small reflections"], [relief, setRelief, "Approximate surface relief from the photo (normal and roughness maps)"]] as const).map(([value, set, label]) => (
+                      <label key={label} className="flex items-start gap-2">
+                        <input type="checkbox" checked={value} onChange={(e) => changed(set)(e.target.checked)} className="mt-0.5 size-4 accent-[#EA580C]" />
+                        {t(label)}
+                      </label>
+                    ))}
+                    {stale && (
+                      <button type="button" onClick={() => void extract(options())} disabled={busy !== null} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-navy px-3 text-xs font-semibold text-white disabled:opacity-50">
+                        <RefreshCw className={`size-3.5 ${busy === "extract" ? "animate-spin" : ""}`} aria-hidden /> {t("Regenerate")}
+                      </button>
+                    )}
+                  </div>
+                  {result && (
+                    <div>
+                      <div role="tablist" className="mb-2 inline-flex flex-wrap rounded-full bg-gray-100 p-0.5 text-[11px] font-semibold">
+                        {([["tile", "One tile", Square], ["grid", "3×3", Grid3x3], ["surface", "Surface", LayoutGrid], ["mesh", "3D", BoxIcon]] as const).filter(([id]) => tile || id === "tile" || id === "mesh").map(([id, label, Icon]) => (
+                          <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ${view === id ? "bg-white text-brand-navy shadow-xs" : "text-gray-500"}`}>
+                            <Icon className="size-3" aria-hidden /> {t(label)}
+                          </button>
+                        ))}
+                      </div>
+                      <Viewport view={!tile && (view === "grid" || view === "surface") ? "tile" : view} src={stageImage ?? result.color} stage={Boolean(stageImage)} aspect={result.height / result.width} size={{ ...(result.size ?? { source: "default", confidence: 0, cue: "", region_cm: null }), width_cm: cm, height_cm: cm * aspect } as Size} zoom={zoom} normal={relief ? result.normal : null} roughness={relief ? result.roughness : null} single={!tile} busy={busy === "extract"} stale={stale && !busy} rotation={rotation} />
+                      {view === "surface" && tile && !stageImage && (
+                        <label className="mt-2 flex items-center gap-2 text-[11px] text-gray-600">
+                          {t("Zoom")}
+                          <input type="range" min={0.25} max={4} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="flex-1 accent-[#EA580C]" />
+                        </label>
+                      )}
+                      {stages.length > 0 && (
+                        <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1" aria-label={t("Processing stages")}>
+                          {stages.map((st) => (
+                            <button key={st.id} type="button" onClick={() => setView(view === `stage:${st.id}` ? "surface" : `stage:${st.id}`)} aria-pressed={view === `stage:${st.id}`} title={t(st.title)} className={`shrink-0 overflow-hidden rounded-lg border text-start ${view === `stage:${st.id}` ? "border-brand-amber ring-1 ring-brand-amber" : "border-gray-200"}`}>
+                              {/* eslint-disable-next-line @next/next/no-img-element -- a stage picture from the extraction */}
+                              <img src={st.image!} alt="" className="h-12 w-16 bg-gray-50 object-cover" />
+                              <span className="block max-w-16 truncate px-1 py-0.5 text-[10px] text-gray-600">{t(st.title)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <h3 className="mb-1.5 mt-3 text-xs font-semibold text-gray-800">{t("Quality checks")}</h3>
+                      <ul className="space-y-1">
+                        {result.checks.map((c) => (
+                          <li key={c.id} className="flex items-start gap-2 text-xs">
+                            {c.status === "pass" ? <CheckCircle2 className="mt-px size-4 shrink-0 text-emerald-600" aria-hidden /> : c.status === "warn" ? <AlertTriangle className="mt-px size-4 shrink-0 text-amber-600" aria-hidden /> : <XCircle className="mt-px size-4 shrink-0 text-rose-600" aria-hidden />}
+                            <span className="min-w-0"><span className="font-semibold text-gray-800">{t(CHECK_LABEL[c.id] ?? c.id)}</span><span className="text-gray-600"> · {t(c.message.replace(/ \(.*\)$/, ""))}</span></span>
+                          </li>
+                        ))}
+                      </ul>
+                      {needsApproval && (
+                        <label className="mt-2 flex items-start gap-2 text-xs font-medium text-gray-700">
+                          <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} className="mt-0.5 size-4 accent-[#EA580C]" />
+                          {t(redrawn ? "I reviewed this AI approximation and want to use it." : "I reviewed this result and want to use it anyway.")}
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </details>
+          {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{error}</p>}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-4 py-3 sm:px-5">
-          {needsApproval && (
-            <label className="me-auto flex items-start gap-2 text-xs font-medium text-gray-700">
-              <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} className="mt-0.5 size-4 accent-[#EA580C]" />
-              {t(redrawn ? "I reviewed this AI approximation and want to use it." : "I reviewed this result and want to use it anyway.")}
-            </label>
-          )}
+        <div className="flex items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-4 py-3">
           <button type="button" onClick={onClose} disabled={busy === "apply"} className="h-10 rounded-xl px-4 text-sm font-semibold text-gray-600 hover:bg-gray-100">{t("Cancel")}</button>
-          {mode !== "original" && (
-            <button type="button" onClick={() => start(current())} disabled={busy !== null || !file} className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-4 text-sm font-semibold transition disabled:opacity-50 ${stale ? "border-brand-navy bg-brand-navy text-white" : "border-gray-300 bg-white text-brand-navy hover:bg-gray-50"}`}>
-              <RefreshCw className={`size-4 ${busy === "extract" ? "animate-spin" : ""}`} aria-hidden /> {t("Regenerate")}
-            </button>
-          )}
           <button type="button" onClick={() => void apply()} disabled={blocked} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#F59E0B] px-5 text-sm font-bold text-white shadow-[0_6px_16px_-4px_rgba(245,158,11,0.55)] transition hover:bg-[#EA580C] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none">
-            {busy === "apply" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Wand2 className="size-4" aria-hidden />} {t(needsApproval ? "Apply anyway" : "Apply to part")}
+            {busy === "apply" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Wand2 className="size-4" aria-hidden />} {t("Apply")}
           </button>
         </div>
       </DialogContent>

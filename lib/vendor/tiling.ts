@@ -812,8 +812,8 @@ export function fabricNormals(image: CanvasImageSource & { width: number; height
 }
 
 /** How a repeating pattern meets the part's edges. "real": exactly its physical size, wherever the edges cut it;
- * "complete": a whole number of repeats across and down the main face (the size changes by at most 20%), else the
- * physical size with the cut shared equally by both edges. */
+ * "complete": a whole number of repeats across the main face (the size changes by at most 20%, the same both ways so
+ * the picture keeps its proportions), else the physical size with the cut shared equally by both edges. */
 export type Tiling = "real" | "complete";
 /** Where the repeat starts on the main face: at its start edge, its centre, or its end edge. */
 export type Align = "start" | "center" | "end";
@@ -873,21 +873,22 @@ export function anchorPattern(domain: [number, number, number, number], scale: [
   const repeat: [number, number] = [scale[0], scale[1]];
   const offset: [number, number] = [0, 0];
   const snapped: [boolean, boolean] = [false, false];
-  for (const k of [0, 1] as const) {
-    let a0 = lo[k], a1 = hi[k];
-    const span = a1 - a0;
-    if (tiling === "complete" && span > 1e-6) {
-      const n = Math.max(1, Math.round(span));
-      const f = n / span;
-      if (Math.abs(f - 1) <= SNAP_LIMIT) {
-        repeat[k] *= f;
-        a0 *= f;
-        a1 *= f;
-        snapped[k] = true;
-      }
+  // Whole repeats across the face, by ONE factor for both directions: the picture keeps its proportions (never
+  // stretched one way to make the other fit). The direction across the stripes (u) decides.
+  let f = 1;
+  const span = hi[0] - lo[0];
+  if (tiling === "complete" && span > 1e-6) {
+    const n = Math.max(1, Math.round(span));
+    if (Math.abs(n / span - 1) <= SNAP_LIMIT) {
+      f = n / span;
+      snapped[0] = true;
     }
-    // Whole repeats: a tile edge at the face's start, so both edges fall on tile edges. Otherwise by the alignment
-    // (centred: a tile's middle at the face's middle, so the two edge cuts are equal).
+  }
+  for (const k of [0, 1] as const) {
+    repeat[k] *= f;
+    const a0 = lo[k] * f, a1 = hi[k] * f;
+    // Whole repeats across: a tile edge at the face's start, so both edges fall on tile edges. Otherwise by the
+    // alignment (centred: a tile's middle at the face's middle, so the two edge cuts are equal).
     const o = snapped[k] || align === "start" ? -a0 : align === "end" ? -a1 : 0.5 - (a0 + a1) / 2;
     offset[k] = mod1(o);
   }

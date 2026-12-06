@@ -505,7 +505,8 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Pr
       mat.roughness = 0.88;
       mat.roughnessMap = grain.get(texture) ?? null; // an extracted texture's own roughness map
       // A weave's relief, read from a photo: a hint, not a measured surface; on a soft part it must not draw folds.
-      const depth = mapping === "upholstery" ? 0.2 : 0.35;
+      // A relief generated from a photo is a hint, not a surface: on a draped part it must not draw wrinkles.
+      const depth = mapping === "upholstery" ? 0.08 : edit.fit ? 0.2 : 0.35;
       mat.normalScale.set(depth, depth);
     }
     paint(mat, edit);
@@ -1899,6 +1900,40 @@ export function ModelViewer({
     }
   };
 
+  // A texture shown live on the selected parts while the person sizes it (Texture Studio, the size slider): laid out
+  // on the mesh but not recorded. Ending it either keeps what was applied meanwhile or puts the saved look back.
+  const preview = useRef<{ url: string; parts: Slot[]; textures: Map<string, Texture> } | null>(null);
+  const previewTurn = useRef(0);
+  const showPreview = async (patch: MaterialEdit) => {
+    if (!patch.mapUrl || !selection.length) return;
+    let current = preview.current;
+    if (!current || current.url !== patch.mapUrl) {
+      const parts = selection;
+      const turn = ++previewTurn.current;
+      const pairs = await Promise.all(parts.map((item) => loadMap(patch.mapUrl!, patch).then((texture) => [item.id, texture] as const))).catch(() => null);
+      if (!pairs || turn !== previewTurn.current) return; // failed, or ended (or replaced) while loading: leave the part alone
+      current = { url: patch.mapUrl, parts, textures: new Map(pairs) };
+      preview.current = current;
+    }
+    for (const item of current.parts) {
+      const texture = current.textures.get(item.id);
+      if (texture) layPattern(item, texture, { ...editsRef.current[item.id], ...patch });
+    }
+  };
+  const endPreview = (putBack: boolean) => {
+    previewTurn.current++;
+    const current = preview.current;
+    preview.current = null;
+    if (!current || !putBack) return;
+    for (const item of current.parts) {
+      restore(item);
+      const editOf = editsRef.current[item.id];
+      if (!editOf) continue;
+      paint(slotMaterial(item), editOf);
+      if (editOf.mapUrl) void track(loadMap(editOf.mapUrl, editOf).then((texture) => layPattern(item, texture, editOf)));
+    }
+  };
+
   /** "Copy material from part": the source part's saved choice (paint, wood, texture, finish) becomes the target's
    * own entry; a source with no saved choice lends a CLONE of its material (never the same instance: changing the
    * copy never changes the source). */
@@ -2635,6 +2670,8 @@ export function ModelViewer({
         onRepeat={(repeat) => slot && changeSelected({ repeat })}
         onTile={(tile) => slot && changeSelected({ tile })}
         onPattern={(patch) => slot && changeSelected(patch)}
+        onPreview={(patch) => void showPreview(patch)}
+        onEndPreview={endPreview}
         onUnpaint={(look) => {
           if (!slot) return;
           // The wood shows again: its look on every selected part, laid out as wood (the board stays what it was).
