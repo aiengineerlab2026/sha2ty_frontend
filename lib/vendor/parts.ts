@@ -126,8 +126,12 @@ export type MaterialEdit = {
   tile?: number;
   /** An uploaded image: "tile" repeats it, "stretch" covers each face once. Absent on a library fabric or wood. */
   fit?: "tile" | "stretch";
-  /** "box": projected UVs baked into the part (its own UVs were an atlas or broken); "uv": its UVs kept. */
-  mapping?: "uv" | "box";
+  /** How the pattern's coordinates were made (recorded by the editor): "uv" the part's own; "box" each side
+   * projected flat; "upholstery" one continuous sheet over a soft part; "cylinder" around a round part. Baked into
+   * the part's geometry. */
+  mapping?: "uv" | "box" | "upholstery" | "cylinder";
+  /** The person's choice of that ("auto" or absent: chosen from the part's shape). */
+  projection?: "auto" | "uv" | "box" | "upholstery" | "cylinder";
   /** A vendor's normal map for the pattern (woods); without one, a fine relief is made from the pattern itself. */
   normalUrl?: string;
   /** A roughness map laid exactly like the pattern (glTF: green channel), made with an extracted texture. */

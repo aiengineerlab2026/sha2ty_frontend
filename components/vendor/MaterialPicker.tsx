@@ -1,8 +1,8 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
-import { useEffect, useMemo, useState } from "react";
-import { Check, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Eraser, Search } from "lucide-react";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { vendorBrands } from "@/lib/tasks";
 import { formatPrice } from "@/lib/plan/pricing";
@@ -50,7 +50,22 @@ function patch(material: PartMaterial, shown: PartMaterialOption): MaterialEdit 
  * the selected part; "wood", what the whole model is made of (`area`: the surface of all its wooden parts); "paint",
  * a colour from the admins' palette for the selected part, with the vendors' paints in it (supabase/model_paints.sql).
  * Picking calls `onPick` with the material edit. */
-export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick, onClear }: { mode: "fabric" | "wood" | "paint"; edit: MaterialEdit | null; area?: number | null; woodVendor?: string | null; woodModel?: string | null; onPick: (patch: MaterialEdit) => void; /** The chosen fabric tapped again: back to the part's own material. */ onClear?: () => void }) {
+/** Common furniture paint colours, offered beside the vendors' palette (any colour can be mixed to order). */
+const PRESETS: [string, string][] = [
+  ["#FFFFFF", "White"], ["#F4F1EA", "Off-white"], ["#EFE6D2", "Cream"], ["#D9CBB0", "Beige"], ["#BDB5A6", "Greige"],
+  ["#C8CCCF", "Light grey"], ["#8A8F93", "Grey"], ["#3B3F44", "Charcoal"], ["#1C1C1C", "Black"], ["#22344F", "Navy"],
+  ["#8E9D84", "Sage"], ["#B5654A", "Terracotta"], ["#6B4A33", "Walnut brown"], ["#C89B3C", "Mustard"],
+];
+
+/** "#abc", "abc", "#AABBCC" → "#aabbcc"; anything else → null. */
+export function hexColour(raw: string): string | null {
+  const v = raw.trim().replace(/^#/, "").toLowerCase();
+  if (/^[0-9a-f]{6}$/.test(v)) return `#${v}`;
+  if (/^[0-9a-f]{3}$/.test(v)) return `#${v.split("").map((c) => c + c).join("")}`;
+  return null;
+}
+
+export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick, onClear, onUnpaint }: { mode: "fabric" | "wood" | "paint"; edit: MaterialEdit | null; area?: number | null; woodVendor?: string | null; woodModel?: string | null; onPick: (patch: MaterialEdit) => void; /** The chosen fabric tapped again: back to the part's own material. */ onClear?: () => void; /** Paint taken off: the part shows its board (the look of the wood it is made of) again. */ onUnpaint?: (look: MaterialEdit) => void }) {
   const t = useT();
   const [library, setLibrary] = useState<PartMaterialOption[] | null>(() => (supabaseConfigured() ? null : []));
   const [search, setSearch] = useState("");
@@ -152,6 +167,33 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
     const material: PartMaterial = { id: product.id, kind: "paint", name: product.name, price: product.price, unit: product.unit, color: c.hex, color_name: c.name, coverage_m2: perArea ? 1 : product.coverage_m2 ?? undefined, ...(perArea ? { coats: 1 } : {}) };
     onPick({ color: c.hex, roughness: 0.45, metalness: 0, material });
   };
+
+  // Any colour: priced as the cheapest paint on offer (a vendor mixes it to order), or on request when none is listed.
+  const pickCustom = (hex: string) => {
+    const base = (library ?? []).filter((m) => m.kind === "paint").sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0];
+    const perArea = base?.unit === "m2";
+    const material: PartMaterial = base
+      ? { id: base.id, kind: "paint", name: base.name, price: base.price, unit: base.unit, color: hex, color_name: hex.toUpperCase(), coverage_m2: perArea ? 1 : base.coverage_m2 ?? undefined, ...(perArea ? { coats: 1 } : {}) }
+      : { id: `custom-${hex.slice(1)}`, kind: "paint", name: "Custom colour", price: null, unit: "l", color: hex, color_name: hex.toUpperCase() };
+    onPick({ color: hex, roughness: 0.45, metalness: 0, material });
+  };
+  // Paint off: the board under it (the wood the part is made of, kept current by the whole-piece wood choice) is
+  // what shows again, laid out as that wood is.
+  const board = chosen?.kind === "wood" && coat ? (({ paint: _p, ...rest }) => rest)(chosen) : null; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const boardLook = board ? byId(board.finish && board.finish.wood_type !== "lacquer" ? board.finish.id : board.id) ?? byId(board.id) : undefined;
+  const unpaint = () => {
+    if (board && boardLook && onUnpaint) onUnpaint(patch(board, boardLook));
+  };
+  const [hex, setHex] = useState("");
+  const native = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // The native picker reports every step while dragging (input); the part changes once, when it is closed (change).
+    const el = native.current;
+    if (!el) return;
+    const done = () => pickCustom(el.value);
+    el.addEventListener("change", done);
+    return () => el.removeEventListener("change", done);
+  });
 
   const pickFabric = (m: PartMaterialOption) => onPick(patch({ id: m.id, kind: "fabric", name: m.name, price: m.price, unit: "m" }, m));
   // A structural wood keeps a finish already chosen; a finish needs a board under it (the part's current one).
@@ -279,6 +321,32 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
               />
             ))}
           </div>
+        )}
+        <div className="space-y-2 border-t border-slate-100 pt-2">
+          <p className="text-[11px] font-semibold text-slate-600">{t("Any colour")}</p>
+          <div role="radiogroup" aria-label={t("Preset colours")} className="grid grid-cols-7 gap-2 p-1">
+            {PRESETS.map(([value, name]) => (
+              <button key={value} type="button" role="radio" aria-checked={coat?.color?.toLowerCase() === value.toLowerCase()} title={t(name)} aria-label={t(name)} onClick={() => pickCustom(value.toLowerCase())}
+                className={`aspect-square rounded-full transition hover:scale-105 ${coat?.color?.toLowerCase() === value.toLowerCase() ? "ring-2 ring-brand-amber ring-offset-2" : "ring-1 ring-black/10"}`} style={{ background: value }} />
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="relative size-9 shrink-0 cursor-pointer overflow-hidden rounded-full ring-1 ring-black/10" title={t("Pick any colour")} style={{ background: coat?.color ?? "#ffffff" }}>
+              <span className="sr-only">{t("Pick any colour")}</span>
+              <input ref={native} type="color" defaultValue={coat?.color ?? "#ffffff"} className="absolute inset-0 size-full cursor-pointer opacity-0" />
+            </label>
+            <form className="flex min-w-0 flex-1 gap-1.5" onSubmit={(e) => { e.preventDefault(); const v = hexColour(hex); if (v) { pickCustom(v); setHex(""); } }}>
+              <input dir="ltr" value={hex} onChange={(e) => setHex(e.target.value)} placeholder={coat?.color?.toUpperCase() ?? "#A1B2C3"} aria-label={t("HEX colour")} aria-invalid={hex !== "" && !hexColour(hex)}
+                className={`h-9 min-w-0 flex-1 rounded-lg border px-2 font-mono text-xs uppercase ${hex !== "" && !hexColour(hex) ? "border-rose-300" : "border-slate-200"}`} />
+              <button type="submit" disabled={!hexColour(hex)} className="h-9 shrink-0 rounded-lg bg-brand-navy px-3 text-xs font-semibold text-white disabled:opacity-40">{t("Apply")}</button>
+            </form>
+          </div>
+          <p className="text-[11px] leading-snug text-slate-500">{t("A colour not in the palette is mixed to order by the vendor.")}</p>
+        </div>
+        {boardLook && onUnpaint && (
+          <button type="button" onClick={unpaint} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-brand-navy">
+            <Eraser className="size-3.5" aria-hidden /> {t("Remove paint (show the wood)")}
+          </button>
         )}
         {paintColor && (
           <div className="space-y-1.5">
