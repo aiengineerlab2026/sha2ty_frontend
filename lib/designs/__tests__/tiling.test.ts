@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, PlaneGeometry, Vector3 } from "three";
-import { boxProject, mendTile, patternScale, projectionAxes, seamsIn, splitSheetEdge, tileBreaks, verticalBend, wrapColumns } from "../../vendor/tiling";
+import { anchorPattern, boxProject, mendTile, patternScale, projectionAxes, seamsIn, splitSheetEdge, tileBreaks, surfaceDomain, verticalBend, wrapColumns } from "../../vendor/tiling";
 
 const one = new Vector3(1, 1, 1);
-const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≈ ${b}`);
+const close = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${a} ≈ ${b}`);
 
 test("a tufted headboard front is projected as one piece: its bumps do not become patches facing up or sideways", () => {
   // A 1.6 × 1 m front (facing +Z) with 20 × 12 quads; a few buttons pushed in far enough that their triangles face
@@ -242,4 +242,61 @@ test("wood grain runs along a part: V follows a leg's height and a rail's length
   grainAlong(new BoxGeometry(0.04, 0.45, 0.04), 1); // a chair leg: grain up its height
   grainAlong(new BoxGeometry(0.9, 0.06, 0.04), 0); // a rail: along its length, also on its top and bottom
   grainAlong(new BoxGeometry(0.04, 0.06, 0.9), 2); // a side rail
+});
+
+// ---- pattern placement on a part's main face (anchorPattern, surfaceDomain)
+
+const frac = (x: number) => x - Math.floor(x);
+/** The tile coordinate at a face's two edges along u, for an unrotated pattern. */
+const edges = (laid: { repeat: [number, number]; offset: [number, number] }, u0: number, u1: number) => [u0 * laid.repeat[0] + laid.offset[0], u1 * laid.repeat[0] + laid.offset[0]];
+
+test("complete repeats: the face holds a whole number of repeats, both edges on a tile edge", () => {
+  // A face 3.4 repeats wide (u from 0.3 to 3.7 at 1 repeat per unit).
+  const laid = anchorPattern([0.3, 3.7, 0, 1], [1, 1], 0, "complete", "center");
+  assert.ok(laid.snapped[0]);
+  const [a, b] = edges(laid, 0.3, 3.7);
+  close(b - a, 3); // exactly three repeats
+  close(frac(a + 1e-9), 0, 1e-6);
+  close(frac(b + 1e-9), 0, 1e-6);
+});
+
+test("real scale, centred: the size is kept and both edges cut the repeat equally", () => {
+  const laid = anchorPattern([0.3, 3.7, 0, 1], [1, 1], 0, "real", "center");
+  assert.deepEqual(laid.repeat, [1, 1]);
+  const [a, b] = edges(laid, 0.3, 3.7);
+  close(frac(a), 1 - frac(b), 1e-9); // the cut at the start mirrors the cut at the end
+});
+
+test("complete repeats never change the size by more than a fifth: then the cut is shared equally", () => {
+  const laid = anchorPattern([0, 1.5, 0, 1], [1, 1], 0, "complete", "center"); // 2 repeats would be +33%
+  assert.equal(laid.snapped[0], false);
+  assert.equal(laid.repeat[0], 1);
+  const [a, b] = edges(laid, 0, 1.5);
+  close(frac(a), 1 - frac(b), 1e-9);
+});
+
+test("start and end alignment put a tile edge on that edge of the face", () => {
+  const start = anchorPattern([0.3, 3.7, 0, 1], [1, 1], 0, "real", "start");
+  close(frac(edges(start, 0.3, 3.7)[0] + 1e-9), 0, 1e-6);
+  const end = anchorPattern([0.3, 3.7, 0, 1], [1, 1], 0, "real", "end");
+  close(frac(edges(end, 0.3, 3.7)[1] + 1e-9), 0, 1e-6);
+});
+
+test("a quarter turn lays the repeat along the other side of the face", () => {
+  // A face 4 units wide and 1 deep; the pattern repeats every unit across. Turned 90°, the face's depth runs along
+  // the pattern's repeat axis: 1 repeat there, 4 along the stripes.
+  const flat = anchorPattern([0, 4, 0, 1], [1, 1], 0, "complete", "center");
+  const turned = anchorPattern([0, 4, 0, 1], [1, 1], Math.PI / 2, "complete", "center");
+  assert.ok(flat.snapped[0] && turned.snapped[0]);
+  close(turned.repeat[0], 1, 1e-9);
+  close(flat.repeat[0], 1, 1e-9);
+});
+
+test("the main face of a wide, shallow box is its top, whatever the mesh's origin", () => {
+  const seat = new BoxGeometry(2, 0.2, 1).translate(5, 3, -7); // far from the origin, like a part in a model
+  const range = { start: 0, count: seat.index!.count };
+  const projected = boxProject(seat, range, one, 0.3, 0.3);
+  const domain = surfaceDomain(projected, range, one)!;
+  close(domain[1] - domain[0], 2 / 0.3, 0.05); // the top is 2 m wide ...
+  close(domain[3] - domain[2], 1 / 0.3, 0.05); // ... and 1 m deep, in tiles of 30 cm
 });

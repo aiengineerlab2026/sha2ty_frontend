@@ -3,7 +3,7 @@
 import { useT, type T } from "@/lib/i18n";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
-import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, RotateCw, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
 import { TextureStudio } from "./TextureStudio";
 import type { MaterialEdit, PartInfo } from "@/lib/vendor/parts";
 import { meshNameAr } from "@/lib/vendor/meshNames";
@@ -241,31 +241,37 @@ function pastedFile(data: DataTransfer | null): File | null {
   return [...data.items].find((item) => item.kind === "file" && IMAGE.test(item.type))?.getAsFile() ?? null;
 }
 
-/** A range input that shows its value while dragging and changes the part once, on release (one undo step). */
-function Dial({ label, value, min, max, step, unit, onCommit }: { label: string; value: number; min: number; max: number; step: number; unit: string; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState<number | null>(null);
-  const shown = draft ?? value;
-  const commit = () => {
-    if (draft !== null && draft !== value) onCommit(draft);
-    setDraft(null);
-  };
+/** How a repeating pattern sits on the part: its fit to the main face (exact physical size, or whole repeats so the
+ * edges do not cut it at random), where it is anchored, and a quarter turn (stripes front-to-back or side-to-side). */
+function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: (patch: MaterialEdit) => void }) {
+  const t = useT();
+  const tiling = edit.tiling ?? (edit.fit === "tile" ? "complete" : "real");
+  const align = edit.align ?? "center";
+  const seg = (on: boolean) => `flex-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${on ? "bg-white text-brand-navy shadow-xs" : "text-slate-500 hover:text-slate-800"}`;
   return (
-    <label className="block text-xs text-slate-600">
-      <span className="flex items-center justify-between">
-        {label}
-        <span className="tabular-nums font-semibold text-brand-navy">{shown}{unit}</span>
-      </span>
-      <input type="range" min={min} max={max} step={step} value={shown} onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} className="mt-1 w-full accent-[#EA580C]" />
-    </label>
+    <div className="space-y-2 rounded-xl border border-slate-200 p-2.5">
+      <p className="text-[13px] font-semibold text-brand-navy">{t("Pattern placement")}</p>
+      <div role="radiogroup" aria-label={t("Fit to the part")} className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
+        {([["complete", "Complete repeats"], ["real", "Real scale"]] as const).map(([id, label]) => (
+          <button key={id} type="button" role="radio" aria-checked={tiling === id} onClick={() => tiling !== id && onPattern({ tiling: id })} className={seg(tiling === id)}>{t(label)}</button>
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">{t(tiling === "complete" ? "Whole repeats across the part's main face, so its edges do not cut the pattern at random." : "The pattern's exact real size; the edges cut it where they fall.")}</p>
+      <div role="radiogroup" aria-label={t("Alignment")} className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
+        {([["start", "Start"], ["center", "Centre"], ["end", "End"]] as const).map(([id, label]) => (
+          <button key={id} type="button" role="radio" aria-checked={align === id} onClick={() => align !== id && onPattern({ align: id })} className={seg(align === id)}>{t(label)}</button>
+        ))}
+      </div>
+      <button type="button" onClick={() => onPattern({ rotation: ((edit.rotation ?? 0) + Math.PI / 2) % (2 * Math.PI) })} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-brand-navy hover:bg-slate-50">
+        <RotateCw className="size-3.5" aria-hidden /> {t("Turn the pattern 90°")}
+      </button>
+    </div>
   );
 }
 
-function CustomTexture({ edit, onApply, onTile, onRotation, onOffset }: {
+function CustomTexture({ edit, onApply }: {
   edit: MaterialEdit | null;
   onApply: (patch: MaterialEdit) => void;
-  onTile?: (metres: number) => void;
-  onRotation?: (radians: number) => void;
-  onOffset?: (offset: [number, number]) => void;
 }) {
   const t = useT();
   const [mode, setMode] = useState<"tile" | "single">("tile");
@@ -313,8 +319,8 @@ function CustomTexture({ edit, onApply, onTile, onRotation, onOffset }: {
     }
   };
   const tiled = custom && edit?.fit === "tile";
-  const degrees = Math.round((((edit?.rotation ?? 0) * 180) / Math.PI + 360) % 360);
-  const offset = edit?.offset ?? [0, 0];
+  // The size is the vision model's estimate (set in the studio); the angle is the pattern's own: neither is typed in.
+  const tileCm = Math.round((edit?.tile ?? 0.3) * 1000) / 10;
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 p-2.5">
       <p className="text-[13px] font-semibold text-brand-navy">{t("Your image")}</p>
@@ -346,33 +352,15 @@ function CustomTexture({ edit, onApply, onTile, onRotation, onOffset }: {
         </div>
       )}
       {!custom && <p className="text-[11px] text-slate-500">{t("Your photo is checked and corrected before it goes on the part.")}</p>}
-      {tiled && (
-        <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
-          {onTile && (
-            <label className="block text-xs text-slate-600">
-              {t("Tile width (cm)")}
-              <input
-                type="number"
-                min={1}
-                max={500}
-                step={1}
-                value={Math.round((edit?.tile ?? 0.3) * 100)}
-                onChange={(event) => {
-                  const cm = Number(event.target.value);
-                  if (cm >= 1 && cm <= 500) onTile(cm / 100);
-                }}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-              />
-            </label>
+      {custom && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+          {tiled && (
+            <span>
+              {t("Tile width")}: <bdi className="font-semibold tabular-nums text-brand-navy">{tileCm} {t("cm")}</bdi>
+            </span>
           )}
-          {onRotation && <Dial label={t("Rotation")} value={degrees} min={0} max={359} step={1} unit="°" onCommit={(v) => onRotation((v * Math.PI) / 180)} />}
-          {onOffset && (
-            <>
-              <Dial label={t("Shift across")} value={Math.round(offset[0] * 100)} min={0} max={100} step={1} unit="%" onCommit={(v) => onOffset([v / 100, offset[1]])} />
-              <Dial label={t("Shift up / down")} value={Math.round(offset[1] * 100)} min={0} max={100} step={1} unit="%" onCommit={(v) => onOffset([offset[0], v / 100])} />
-            </>
-          )}
-        </div>
+          {edit?.origin === "ai" && <span className="rounded-full bg-violet-50 px-2 py-0.5 font-semibold text-violet-800 ring-1 ring-violet-200">{t("AI approximation")}</span>}
+        </p>
       )}
       {error && <p className="text-xs text-amber-800">{error}</p>}
       <TextureStudio key={round} file={photo} mode={custom ? (edit?.fit === "stretch" ? "single" : "tile") : mode} onClose={() => setPhoto(null)} onApply={onApply} />
@@ -387,9 +375,7 @@ export function PartControls({
   onLibrary,
   onPaint,
   onReset,
-  onTile,
-  onRotation,
-  onOffset,
+  onPattern,
   onUndo,
   onRedo,
   canUndo,
@@ -423,6 +409,10 @@ export function PartControls({
   /** No longer shown (the pattern controls were removed: fabrics and woods lay themselves out at their real
    * size); kept so callers compile. */
   onRepeat?: (repeat: [number, number]) => void;
+  /** A repeating pattern's placement on the part (fit, anchor, quarter turn). */
+  onPattern?: (patch: MaterialEdit) => void;
+  /** No longer shown: an uploaded texture's size is estimated by the vision model and its angle is the pattern's own
+   * (Texture Studio); kept so callers compile. */
   onTile?: (metres: number) => void;
   onRotation?: (turns: number) => void;
   onOffset?: (offset: [number, number]) => void;
@@ -477,7 +467,8 @@ export function PartControls({
             </button>
           )}
         </div>
-        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onRotation={onRotation} onOffset={onOffset} />
+        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
+        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
         <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
         {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
         {edited && (
@@ -513,7 +504,8 @@ export function PartControls({
       )}
       {name && (
         <>
-          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onRotation={onRotation} onOffset={onOffset} />
+          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
+        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
           <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
           {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-navy">
