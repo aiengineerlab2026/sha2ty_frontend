@@ -1,10 +1,10 @@
 "use client";
 
 import { useT, type T } from "@/lib/i18n";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
 import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
-import { uploadPublicFile } from "@/lib/vendor/storage";
+import { TextureStudio } from "./TextureStudio";
 import type { MaterialEdit, PartInfo } from "@/lib/vendor/parts";
 import { meshNameAr } from "@/lib/vendor/meshNames";
 import { arabicName } from "@/lib/designs/partNames";
@@ -231,11 +231,6 @@ export function Section({ title, defaultOpen = true, children }: { title: string
   );
 }
 
-/** The part's own picture: tiled at a real size, or stretched once across each face. */
-function imageEdit(url: string, fit: "tile" | "stretch", tile = 0.3): MaterialEdit {
-  return { mapUrl: url, fit, tile, color: "#ffffff", roughness: 0.85, metalness: 0, material: undefined, normalUrl: undefined, repeat: undefined, rotation: undefined, offset: undefined };
-}
-
 const IMAGE = /^image\/(png|jpeg|webp)$/;
 
 /** A copied picture: some browsers put it in `files`, others only in `items`. */
@@ -246,38 +241,49 @@ function pastedFile(data: DataTransfer | null): File | null {
   return [...data.items].find((item) => item.kind === "file" && IMAGE.test(item.type))?.getAsFile() ?? null;
 }
 
-function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; onApply: (patch: MaterialEdit) => void; onTile?: (metres: number) => void }) {
+/** A range input that shows its value while dragging and changes the part once, on release (one undo step). */
+function Dial({ label, value, min, max, step, unit, onCommit }: { label: string; value: number; min: number; max: number; step: number; unit: string; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? value;
+  const commit = () => {
+    if (draft !== null && draft !== value) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <label className="block text-xs text-slate-600">
+      <span className="flex items-center justify-between">
+        {label}
+        <span className="tabular-nums font-semibold text-brand-navy">{shown}{unit}</span>
+      </span>
+      <input type="range" min={min} max={max} step={step} value={shown} onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} className="mt-1 w-full accent-[#EA580C]" />
+    </label>
+  );
+}
+
+function CustomTexture({ edit, onApply, onTile, onRotation, onOffset }: {
+  edit: MaterialEdit | null;
+  onApply: (patch: MaterialEdit) => void;
+  onTile?: (metres: number) => void;
+  onRotation?: (radians: number) => void;
+  onOffset?: (offset: [number, number]) => void;
+}) {
   const t = useT();
-  const [pending, setPending] = useState<"tile" | "stretch">("tile");
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  const [mode, setMode] = useState<"tile" | "single">("tile");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [round, setRound] = useState(0); // a fresh studio for each photo
   const [error, setError] = useState<string | null>(null);
   const custom = Boolean(edit?.fit && edit.mapUrl);
-  const mode = edit?.fit ?? pending;
-  const choose = useCallback(async (file: File | null) => {
-    if (!file || busyRef.current) return;
+  // A photo is never put on the part as it is: it opens the texture studio, which reads the material out of it.
+  const choose = useCallback((file: File | null) => {
+    if (!file) return;
     if (!IMAGE.test(file.type)) {
       setError(t("Choose a PNG, JPG or WEBP image."));
       return;
     }
-    busyRef.current = true;
-    setBusy(true);
     setError(null);
-    const local = URL.createObjectURL(file);
-    let url = local;
-    try {
-      try {
-        url = await uploadPublicFile("", file, "textures");
-        URL.revokeObjectURL(local);
-      } catch {
-        setError(t("Sign in to keep an uploaded texture after you leave this page."));
-      }
-      onApply(imageEdit(url, mode, edit?.tile));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }, [edit?.tile, mode, onApply, t]);
+    setRound((n) => n + 1);
+    setPhoto(file);
+  }, [t]);
   // Ctrl/⌘+V anywhere on the page, except into a text field (the tile width stays a number).
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -286,7 +292,7 @@ function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; o
       const file = pastedFile(event.clipboardData);
       if (!file) return;
       event.preventDefault();
-      void choose(file);
+      choose(file);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
@@ -298,7 +304,7 @@ function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; o
         const type = item.types.find((kind) => IMAGE.test(kind));
         if (!type) continue;
         const blob = await item.getType(type);
-        await choose(new File([blob], `pasted.${type.split("/")[1] ?? "png"}`, { type }));
+        choose(new File([blob], `pasted.${type.split("/")[1] ?? "png"}`, { type }));
         return;
       }
       setError(t("No image on the clipboard. Copy an image first."));
@@ -306,54 +312,70 @@ function CustomTexture({ edit, onApply, onTile }: { edit: MaterialEdit | null; o
       setError(t("Browser blocked clipboard access. Press Ctrl+V (⌘V on Mac) instead."));
     }
   };
-  const setMode = (fit: "tile" | "stretch") => {
-    if (custom && edit?.mapUrl) onApply(imageEdit(edit.mapUrl, fit, edit.tile));
-    else setPending(fit);
-  };
+  const tiled = custom && edit?.fit === "tile";
+  const degrees = Math.round((((edit?.rotation ?? 0) * 180) / Math.PI + 360) % 360);
+  const offset = edit?.offset ?? [0, 0];
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 p-2.5">
       <p className="text-[13px] font-semibold text-brand-navy">{t("Your image")}</p>
+      {!custom && (
+        <div role="radiogroup" aria-label={t("How to use the image")} className="flex gap-3 text-xs">
+          {(["tile", "single"] as const).map((fit) => (
+            <label key={fit} className="flex items-center gap-1.5">
+              <input type="radio" name="texture-fit" checked={mode === fit} onChange={() => setMode(fit)} />
+              {t(fit === "tile" ? "Tile pattern" : "Single image")}
+            </label>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2">
-        <label className={`flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100 ${busy ? "pointer-events-none opacity-60" : ""}`}>
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100">
           <ImageUp className="size-4" aria-hidden />
-          {busy ? t("Uploading…") : t("Upload texture")}
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+          {t(custom ? "Use another photo" : "Upload texture")}
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
         </label>
-        <button type="button" disabled={busy} onClick={() => void pasteFromClipboard()} title={t("Paste an image you copied (or press Ctrl/⌘+V)")} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-brand-navy hover:bg-slate-50 disabled:opacity-60">
+        <button type="button" onClick={() => void pasteFromClipboard()} title={t("Paste an image you copied (or press Ctrl/⌘+V)")} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-brand-navy hover:bg-slate-50">
           <ClipboardPaste className="size-3.5" aria-hidden /> {t("Paste")}
         </button>
       </div>
       {custom && edit?.mapUrl && (
-        // eslint-disable-next-line @next/next/no-img-element -- the picture the user just chose
-        <img src={edit.mapUrl} alt="" className="h-16 w-full rounded-lg bg-slate-100 object-contain" />
+        <div className="flex items-center gap-2">
+          {/* eslint-disable-next-line @next/next/no-img-element -- the texture on the part */}
+          <img src={edit.mapUrl} alt="" className="size-12 shrink-0 rounded-lg bg-slate-100 object-cover" />
+          <p className="text-[11px] leading-snug text-slate-500">{t(tiled ? "Repeats across the part at its real size." : "Covers each face once, at its own proportions.")}</p>
+        </div>
       )}
-      <div className="flex gap-3 text-xs">
-        {(["tile", "stretch"] as const).map((fit) => (
-          <label key={fit} className="flex items-center gap-1.5">
-            <input type="radio" name="texture-fit" checked={mode === fit} onChange={() => setMode(fit)} />
-            {t(fit === "tile" ? "Repeat" : "Stretch")}
-          </label>
-        ))}
-      </div>
-      <p className="text-[11px] text-slate-500">{t(mode === "tile" ? "Repeats across the part." : "Covers each face once.")}</p>
-      {custom && mode === "tile" && onTile && (
-        <label className="block text-xs text-slate-600">
-          {t("Tile width (cm)")}
-          <input
-            type="number"
-            min={1}
-            max={500}
-            step={1}
-            value={Math.round((edit?.tile ?? 0.3) * 100)}
-            onChange={(event) => {
-              const cm = Number(event.target.value);
-              if (cm >= 1 && cm <= 500) onTile(cm / 100);
-            }}
-            className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-          />
-        </label>
+      {!custom && <p className="text-[11px] text-slate-500">{t("Your photo is checked and corrected before it goes on the part.")}</p>}
+      {tiled && (
+        <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+          {onTile && (
+            <label className="block text-xs text-slate-600">
+              {t("Tile width (cm)")}
+              <input
+                type="number"
+                min={1}
+                max={500}
+                step={1}
+                value={Math.round((edit?.tile ?? 0.3) * 100)}
+                onChange={(event) => {
+                  const cm = Number(event.target.value);
+                  if (cm >= 1 && cm <= 500) onTile(cm / 100);
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
+              />
+            </label>
+          )}
+          {onRotation && <Dial label={t("Rotation")} value={degrees} min={0} max={359} step={1} unit="°" onCommit={(v) => onRotation((v * Math.PI) / 180)} />}
+          {onOffset && (
+            <>
+              <Dial label={t("Shift across")} value={Math.round(offset[0] * 100)} min={0} max={100} step={1} unit="%" onCommit={(v) => onOffset([v / 100, offset[1]])} />
+              <Dial label={t("Shift up / down")} value={Math.round(offset[1] * 100)} min={0} max={100} step={1} unit="%" onCommit={(v) => onOffset([offset[0], v / 100])} />
+            </>
+          )}
+        </div>
       )}
       {error && <p className="text-xs text-amber-800">{error}</p>}
+      <TextureStudio key={round} file={photo} mode={custom ? (edit?.fit === "stretch" ? "single" : "tile") : mode} onClose={() => setPhoto(null)} onApply={onApply} />
     </div>
   );
 }
@@ -366,6 +388,8 @@ export function PartControls({
   onPaint,
   onReset,
   onTile,
+  onRotation,
+  onOffset,
   onUndo,
   onRedo,
   canUndo,
@@ -453,7 +477,7 @@ export function PartControls({
             </button>
           )}
         </div>
-        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} />
+        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onRotation={onRotation} onOffset={onOffset} />
         <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
         {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
         {edited && (
@@ -489,7 +513,7 @@ export function PartControls({
       )}
       {name && (
         <>
-          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} />
+          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onRotation={onRotation} onOffset={onOffset} />
           <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
           {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-navy">

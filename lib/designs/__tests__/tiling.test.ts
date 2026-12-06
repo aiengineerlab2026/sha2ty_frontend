@@ -33,23 +33,32 @@ test("a catalogue size many times the file does not shrink a tile to nothing; a 
   close(patternScale(new Vector3(3, 3, 3), null).z, 3);
 });
 
-test("stretch maps each face from 0 to 1, so one image covers it", () => {
-  const front = new PlaneGeometry(2, 1);
-  const out = boxProject(front, { start: 0, count: front.index!.count }, one, 1, 1, undefined, "stretch");
-  const uv = out.getAttribute("uv");
-  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-  for (let v = 0; v < uv.count; v++) {
-    const [u, w] = [uv.getX(v), uv.getY(v)];
-    assert.ok(u >= -1e-6 && u <= 1 + 1e-6 && w >= -1e-6 && w <= 1 + 1e-6, `${u}, ${w} inside the image`);
-    minU = Math.min(minU, u);
-    maxU = Math.max(maxU, u);
-    minV = Math.min(minV, w);
-    maxV = Math.max(maxV, w);
-  }
-  close(minU, 0);
-  close(maxU, 1);
-  close(minV, 0);
-  close(maxV, 1);
+test("single image covers each face once at the picture's own proportions, never stretched", () => {
+  const front = new PlaneGeometry(2, 1); // a face 2 m wide, 1 m high
+  const extent = (ratio: number) => {
+    const out = boxProject(front, { start: 0, count: front.index!.count }, one, 1, ratio, undefined, "stretch");
+    const uv = out.getAttribute("uv");
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let v = 0; v < uv.count; v++) {
+      minU = Math.min(minU, uv.getX(v));
+      maxU = Math.max(maxU, uv.getX(v));
+      minV = Math.min(minV, uv.getY(v));
+      maxV = Math.max(maxV, uv.getY(v));
+    }
+    return { minU, maxU, minV, maxV };
+  };
+  // A 2:1 picture on a 2:1 face: exactly once, edge to edge.
+  const wide = extent(0.5);
+  close(wide.minU, 0);
+  close(wide.maxU, 1);
+  close(wide.minV, 0);
+  close(wide.maxV, 1);
+  // A square picture: as wide as the face, centred; its top and bottom quarters are cut, not squeezed in.
+  const square = extent(1);
+  close(square.minU, 0);
+  close(square.maxU, 1);
+  close(square.minV, 0.25);
+  close(square.maxV, 0.75);
 });
 
 test("a cube keeps its six real faces, each with its own projection", () => {

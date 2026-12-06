@@ -418,11 +418,18 @@ export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector
         if (w < minV) minV = w;
         if (w > maxV) maxV = w;
       }
-      const du = maxU - minU || 1;
-      const dv = maxV - minV || 1;
+      // Metres of this face; the picture (tileV / tileU high per wide) covers it at its own proportions, centred,
+      // the overflowing side cut: never stretched out of shape.
+      const du = (maxU - minU) * tileU || 1;
+      const dv = (maxV - minV) * tileV || 1;
+      const ratio = tileV / tileU;
+      const width = Math.max(du, dv / ratio);
+      const height = width * ratio;
+      const cu = ((minU + maxU) / 2) * tileU;
+      const cv = ((minV + maxV) / 2) * tileV;
       for (const id of ids) {
-        uvs[id * 2] = (uvs[id * 2] - minU) / du;
-        uvs[id * 2 + 1] = (uvs[id * 2 + 1] - minV) / dv;
+        uvs[id * 2] = (uvs[id * 2] * tileU - cu) / width + 0.5;
+        uvs[id * 2 + 1] = (uvs[id * 2 + 1] * tileV - cv) / height + 0.5;
       }
     }
   } else unfold(uvs, axes, owner, copies, pos.count, (t) => {

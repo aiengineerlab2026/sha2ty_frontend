@@ -144,9 +144,9 @@ function coreUrls(type: string): { color: string; normal: string; rough: string 
   return { color: `/woods/${file}.jpg`, normal: `/woods/${file}_normal.jpg`, rough: `/woods/${file}_roughness.jpg` };
 }
 
-function reliefTexture(image: CanvasImageSource) {
+function reliefTexture(image: CanvasImageSource, wrap: typeof RepeatWrapping | typeof ClampToEdgeWrapping = RepeatWrapping) {
   const texture = new Texture(image);
-  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.wrapS = texture.wrapT = wrap;
   texture.anisotropy = maxAnisotropy;
   texture.center.set(0, 0);
   texture.needsUpdate = true;
@@ -177,12 +177,18 @@ export function loadMap(url: string, edit: MaterialEdit) {
         texture.center.set(0, 0);
         texture.repeat.set(1, 1);
         texture.needsUpdate = true;
-        resolve(texture);
+        // An extracted picture's own relief maps (made with it, pixel for pixel).
+        void Promise.all([edit.normalUrl ? loadImage(edit.normalUrl).catch(() => null) : null, edit.roughnessUrl ? loadImage(edit.roughnessUrl).catch(() => null) : null]).then(([own, rough]) => {
+          if (own) weave.set(texture, reliefTexture(own, ClampToEdgeWrapping));
+          if (rough) grain.set(texture, reliefTexture(rough, ClampToEdgeWrapping));
+          resolve(texture);
+        });
         return;
       }
       // Prepared once per fabric: the seamless image and its weave relief (canvases, baked into the GLB on save).
       const prepared = fabrics.get(url) ?? (() => {
-        const color = seamlessFabric(image);
+        // An extracted texture already tiles exactly; the seam repair would only guess at what is not broken.
+        const color = edit.seamless ? image : seamlessFabric(image);
         const next = { color, normal: fabricNormals(color) };
         fabrics.set(url, next);
         return next;
@@ -200,7 +206,7 @@ export function loadMap(url: string, edit: MaterialEdit) {
       // a default wood has its own normal and roughness maps; otherwise the relief is read from the image.
       const wood = edit.material?.kind === "wood";
       const normalUrl = (edit.normalUrl && prepared.color === image ? edit.normalUrl : null) ?? (wood ? companion(url, "normal") : null);
-      const roughUrl = wood ? companion(url, "roughness") : null;
+      const roughUrl = wood ? companion(url, "roughness") : edit.roughnessUrl && prepared.color === image ? edit.roughnessUrl : null;
       const core = wood && edit.material?.wood_type ? coreUrls(edit.material.wood_type) : null;
       void Promise.all([
         normalUrl ? loadImage(normalUrl).catch(() => null) : null,
@@ -386,7 +392,9 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   if (edit.fit === "stretch" && mat) {
     const from = materials(mesh).length === 1 ? original : mesh.geometry;
     const previous = mesh.geometry;
-    mesh.geometry = boxProject(from, range, scale, 1, 1, undefined, "stretch");
+    // The picture keeps its proportions: it covers each face (cut at the longer side), never stretched.
+    const picture = texture.image as { width?: number; height?: number } | undefined;
+    mesh.geometry = boxProject(from, range, scale, 1, (picture?.height ?? 1) / (picture?.width ?? 1) || 1, undefined, "stretch");
     if (previous !== original) previous.dispose();
     texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
     texture.repeat.set(1, 1);
@@ -395,8 +403,9 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
     mat.map = texture;
     mat.metalness = 0;
     mat.roughness = edit.roughness ?? 0.85;
-    mat.normalMap = null;
-    mat.normalScale.set(0, 0);
+    mat.normalMap = weave.get(texture) ?? null;
+    mat.roughnessMap = grain.get(texture) ?? null;
+    mat.normalScale.set(mat.normalMap ? 0.35 : 0, mat.normalMap ? 0.35 : 0);
     paint(mat, { ...edit, repeat: undefined });
     return "box";
   }
@@ -413,9 +422,11 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
     // One material on the mesh: project from the loaded geometry, so repeated changes do not pile up copies.
     const from = materials(mesh).length === 1 ? original : mesh.geometry;
     const previous = mesh.geometry;
-    mesh.geometry = boxProject(from, range, scale, tileU, tileV, wood ? longestAxis(from, scale) : undefined);
+    // Projected in square tiles (tileU both ways); the picture's own height comes from the texture's repeat.
+    // three.js scales after it rotates, so a turned pattern turns in metres and is never sheared.
+    mesh.geometry = boxProject(from, range, scale, tileU, tileU, wood ? longestAxis(from, scale) : undefined);
     if (previous !== original) previous.dispose();
-    texture.userData.base = [1, 1];
+    texture.userData.base = [1, tileU / tileV];
   } else {
     const density = found.density; // UV units per metre
     texture.userData.base = [1 / (density * tileU), 1 / (density * tileV)];
@@ -435,6 +446,7 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
     } else {
       // Upholstery: matte, not metal, with the weave's fine relief. A saved roughness/metal edit still wins (paint).
       mat.roughness = 0.88;
+      mat.roughnessMap = grain.get(texture) ?? null; // an extracted texture's own roughness map
       mat.normalScale.set(0.35, 0.35);
     }
     paint(mat, edit);
@@ -1921,7 +1933,7 @@ export function ModelViewer({
     for (const item of selection) {
       if (coat) {
         // A paint goes OVER the part's board (kept for making and pricing), and nothing of a pattern stays under it.
-        const { mapUrl: _m, normalUrl: _n, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+        const { mapUrl: _m, normalUrl: _n, roughnessUrl: _g, seamless: _s, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
         next[item.id] = { ...rest, ...patch, material: withPaint(next[item.id]?.material, coat) };
       } else next[item.id] = { ...next[item.id], ...patch };
       const current = standard(slotMaterial(item))?.map;
@@ -2554,11 +2566,11 @@ export function ModelViewer({
         onLibrary={(mapUrl, tile, picked) => {
           if (!slot) return;
           // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
-          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit };
+          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless };
           // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
           void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
         }}
-        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, mapping: undefined, tile: undefined, repeat: undefined })}
+        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, mapping: undefined, tile: undefined, repeat: undefined })}
         onRepeat={(repeat) => slot && changeSelected({ repeat })}
         onTile={(tile) => slot && changeSelected({ tile })}
         onRotation={(rotation) => slot && changeSelected({ rotation })}

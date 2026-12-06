@@ -130,6 +130,10 @@ export type MaterialEdit = {
   mapping?: "uv" | "box";
   /** A vendor's normal map for the pattern (woods); without one, a fine relief is made from the pattern itself. */
   normalUrl?: string;
+  /** A roughness map laid exactly like the pattern (glTF: green channel), made with an extracted texture. */
+  roughnessUrl?: string;
+  /** The image already tiles (extracted from a photo, /api/textures/extract): used as it is, no seam repair. */
+  seamless?: boolean;
   /** The fabric or wood chosen from the library, with its estimate (refreshed at the size it is saved at). */
   material?: PartMaterial;
 };
