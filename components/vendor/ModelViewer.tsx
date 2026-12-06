@@ -19,7 +19,7 @@ import { formatPrice } from "@/lib/plan/pricing";
 import { guideWithOptions } from "@/lib/designs/api";
 import { REGISTRY } from "@/lib/vendor/parts3d";
 import { paintOf, quote, withBoard, withPaint } from "@/lib/designs/materials";
-import { boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, type Mapping } from "@/lib/vendor/tiling";
+import { anchorPattern, boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, surfaceDomain, type Mapping } from "@/lib/vendor/tiling";
 import { PartControls, PartList, kindOf, partLabel, type PartKind } from "./PartEditor";
 import { MaterialPicker } from "./MaterialPicker";
 import { PartVariants } from "./PartVariants";
@@ -115,7 +115,9 @@ export function paint(mat: Material, edit: MaterialEdit) {
     if (edit.repeat || std.map.userData.base) std.map.repeat.set(repeat[0] * base[0], repeat[1] * base[1]);
   }
   if (std.map && edit.rotation != null) std.map.rotation = edit.rotation;
-  if (std.map && edit.offset) std.map.offset.set(edit.offset[0], edit.offset[1]);
+  // The pattern's anchor on the part's main face (layPattern), plus any saved shift on top of it.
+  const anchor = std.map?.userData.anchor as [number, number] | undefined;
+  if (std.map && (anchor || edit.offset)) std.map.offset.set((anchor?.[0] ?? 0) + (edit.offset?.[0] ?? 0), (anchor?.[1] ?? 0) + (edit.offset?.[1] ?? 0));
   // The weave relief lies exactly on the pattern (same tiles, turn and shift), in the editor and in the GLB.
   for (const relief of [std.normalMap, std.roughnessMap]) {
     if (!std.map || !relief || (weave.get(std.map) !== relief && grain.get(std.map) !== relief)) continue;
@@ -153,6 +155,34 @@ function reliefTexture(image: CanvasImageSource, wrap: typeof RepeatWrapping | t
   return texture;
 }
 
+/** The picture with a 2 px border of its edges' average colour. */
+function framed(image: HTMLImageElement): HTMLCanvasElement | HTMLImageElement {
+  try {
+    const w = image.naturalWidth, h = image.naturalHeight;
+    const canvas = document.createElement("canvas");
+    canvas.width = w + 4;
+    canvas.height = h + 4;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 2, 2);
+    const px = ctx.getImageData(0, 0, w + 4, h + 4).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    const take = (x: number, y: number) => {
+      const i = (y * (w + 4) + x) * 4;
+      r += px[i]; g += px[i + 1]; b += px[i + 2]; n++;
+    };
+    for (let x = 2; x < w + 2; x += 4) { take(x, 2); take(x, h + 1); }
+    for (let y = 2; y < h + 2; y += 4) { take(2, y); take(w + 1, y); }
+    ctx.fillStyle = `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
+    ctx.fillRect(0, 0, w + 4, 2);
+    ctx.fillRect(0, h + 2, w + 4, 2);
+    ctx.fillRect(0, 0, 2, h + 4);
+    ctx.fillRect(w + 2, 0, 2, h + 4);
+    return canvas;
+  } catch {
+    return image; // unreadable (cross-origin): as it is
+  }
+}
+
 function loadImage(url: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
@@ -170,7 +200,9 @@ export function loadMap(url: string, edit: MaterialEdit) {
     image.onload = () => {
       // An uploaded photo stretched over the part: the picture itself, once, with no tiling repair and no weave.
       if (edit.fit === "stretch") {
-        const texture = new Texture(image);
+        // Contained: a thin frame of the picture's own edge colour, which the clamped edge repeats over the rest of
+        // the face (plain, not the edge pixels smeared).
+        const texture = new Texture(edit.placement === "contain" ? framed(image) : image);
         texture.colorSpace = SRGBColorSpace;
         texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
         texture.anisotropy = maxAnisotropy;
@@ -394,7 +426,7 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
     const previous = mesh.geometry;
     // The picture keeps its proportions: it covers each face (cut at the longer side), never stretched.
     const picture = texture.image as { width?: number; height?: number } | undefined;
-    mesh.geometry = boxProject(from, range, scale, 1, (picture?.height ?? 1) / (picture?.width ?? 1) || 1, undefined, "stretch");
+    mesh.geometry = boxProject(from, range, scale, 1, (picture?.height ?? 1) / (picture?.width ?? 1) || 1, undefined, "stretch", edit.placement ?? "cover");
     if (previous !== original) previous.dispose();
     texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
     texture.repeat.set(1, 1);
@@ -430,6 +462,17 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   } else {
     const density = found.density; // UV units per metre
     texture.userData.base = [1 / (density * tileU), 1 / (density * tileV)];
+  }
+  // Anchor the repeat to the part's main face (not the mesh's coordinate origin): centred by default, and for an
+  // uploaded pattern snapped to whole repeats, so the edges do not cut it at random. Decided from the geometry and
+  // the edit each time, so a reload or an export lays it out exactly the same.
+  const domain = surfaceDomain(mesh.geometry, range, scale);
+  if (domain) {
+    const base = texture.userData.base as [number, number];
+    const extra = edit.repeat ?? [1, 1];
+    const laid = anchorPattern(domain, [base[0] * extra[0], base[1] * extra[1]], edit.rotation ?? 0, edit.tiling ?? (edit.fit === "tile" ? "complete" : "real"), edit.align ?? "center");
+    texture.userData.base = [laid.repeat[0] / extra[0], laid.repeat[1] / extra[1]];
+    texture.userData.anchor = laid.offset;
   }
   if (mat) {
     neutralise(mat);
@@ -1933,11 +1976,13 @@ export function ModelViewer({
     for (const item of selection) {
       if (coat) {
         // A paint goes OVER the part's board (kept for making and pricing), and nothing of a pattern stays under it.
-        const { mapUrl: _m, normalUrl: _n, roughnessUrl: _g, seamless: _s, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+        const { mapUrl: _m, normalUrl: _n, roughnessUrl: _g, seamless: _s, placement: _c, origin: _i, tiling: _l, align: _a, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
         next[item.id] = { ...rest, ...patch, material: withPaint(next[item.id]?.material, coat) };
       } else next[item.id] = { ...next[item.id], ...patch };
       const current = standard(slotMaterial(item))?.map;
-      const pattern = textures?.get(item.id) ?? (patch.tile != null && next[item.id].mapUrl ? current : null);
+      // A new size, fit, anchor or turn lays the pattern out again (its anchor depends on all of them).
+      const relayout = patch.tile != null || patch.tiling != null || patch.align != null || patch.rotation !== undefined;
+      const pattern = textures?.get(item.id) ?? (relayout && next[item.id].mapUrl && next[item.id].fit !== "stretch" ? current : null);
       if (coat) dropCore(item.mesh);
       if (pattern) next[item.id] = { ...next[item.id], mapping: layPattern(item, pattern, next[item.id]) };
       else paint(slotMaterial(item), next[item.id]);
@@ -2566,13 +2611,14 @@ export function ModelViewer({
         onLibrary={(mapUrl, tile, picked) => {
           if (!slot) return;
           // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
-          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless };
+          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless, placement: picked?.placement, origin: picked?.origin, rotation: picked?.rotation, offset: picked?.offset, tiling: picked?.tiling, align: picked?.align };
           // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
           void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
         }}
-        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, mapping: undefined, tile: undefined, repeat: undefined })}
+        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, placement: undefined, origin: undefined, tiling: undefined, align: undefined, mapping: undefined, tile: undefined, repeat: undefined, rotation: undefined, offset: undefined })}
         onRepeat={(repeat) => slot && changeSelected({ repeat })}
         onTile={(tile) => slot && changeSelected({ tile })}
+        onPattern={(patch) => slot && changeSelected(patch)}
         onRotation={(rotation) => slot && changeSelected({ rotation })}
         onOffset={(offset) => slot && changeSelected({ offset })}
         onReset={() => {

@@ -134,6 +134,16 @@ export type MaterialEdit = {
   roughnessUrl?: string;
   /** The image already tiles (extracted from a photo, /api/textures/extract): used as it is, no seam repair. */
   seamless?: boolean;
+  /** A single image: "cover" fills each face (cut at the longer side), "contain" shows all of it (the rest plain). */
+  placement?: "cover" | "contain";
+  /** Where the picture came from: extracted from a photo, redrawn by an AI image model (an approximation), or the
+   * uploaded image as it is. */
+  origin?: "extracted" | "ai" | "original";
+  /** A repeating pattern's fit to the part's main face: "real" keeps its physical size wherever the edges cut it,
+   * "complete" fits whole repeats (default for uploaded patterns). */
+  tiling?: "real" | "complete";
+  /** Where the repeat is anchored on the main face (default "center"). */
+  align?: "start" | "center" | "end";
   /** The fabric or wood chosen from the library, with its estimate (refreshed at the size it is saved at). */
   material?: PartMaterial;
 };

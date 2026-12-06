@@ -320,7 +320,7 @@ function unfold(uvs: number[], axes: Int8Array, owner: Int8Array, copies: Map<nu
 
 /** `grain`: the world axis (0 x, 1 y, 2 z) the image's V direction should follow where a face allows it: a wood's
  * grain along a leg or a rail. Without it each face keeps its default orientation (V up, or across a top). */
-export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector3, tileU: number, tileV: number, grain?: 0 | 1 | 2, fit?: "stretch"): BufferGeometry {
+export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector3, tileU: number, tileV: number, grain?: 0 | 1 | 2, fit?: "stretch", placement: "cover" | "contain" = "cover"): BufferGeometry {
   const pos = geometry.getAttribute("position") as Attr;
   const index = geometry.index;
   const total = index ? index.count : pos.count;
@@ -418,12 +418,13 @@ export function boxProject(geometry: BufferGeometry, range: Range, scale: Vector
         if (w < minV) minV = w;
         if (w > maxV) maxV = w;
       }
-      // Metres of this face; the picture (tileV / tileU high per wide) covers it at its own proportions, centred,
-      // the overflowing side cut: never stretched out of shape.
+      // Metres of this face; the picture (tileV / tileU high per wide) at its own proportions, centred: never
+      // stretched out of shape.
       const du = (maxU - minU) * tileU || 1;
       const dv = (maxV - minV) * tileV || 1;
       const ratio = tileV / tileU;
-      const width = Math.max(du, dv / ratio);
+      // cover: the picture is at least as wide and as tall as the face; contain: the whole picture fits inside it.
+      const width = placement === "contain" ? Math.min(du, dv / ratio) : Math.max(du, dv / ratio);
       const height = width * ratio;
       const cu = ((minU + maxU) / 2) * tileU;
       const cv = ((minV + maxV) / 2) * tileV;
@@ -808,4 +809,87 @@ export function fabricNormals(image: CanvasImageSource & { width: number; height
   } catch {
     return null;
   }
+}
+
+/** How a repeating pattern meets the part's edges. "real": exactly its physical size, wherever the edges cut it;
+ * "complete": a whole number of repeats across and down the main face (the size changes by at most 20%), else the
+ * physical size with the cut shared equally by both edges. */
+export type Tiling = "real" | "complete";
+/** Where the repeat starts on the main face: at its start edge, its centre, or its end edge. */
+export type Align = "start" | "center" | "end";
+
+const SNAP_LIMIT = 0.2;
+
+/** The UV extent of the part's main visible face: triangles grouped by their normal's dominant direction (±x, ±y,
+ * ±z, in metres of the piece), the group with the largest area (a seat's top, a backrest's front). Its UVs' 2nd to
+ * 98th percentiles, so a stray vertex does not widen it. Null when there are no UVs. */
+export function surfaceDomain(geometry: BufferGeometry, range: Range, scale: Vector3): [number, number, number, number] | null {
+  const pos = geometry.getAttribute("position") as Attr | undefined;
+  const uv = geometry.getAttribute("uv") as Attr | undefined;
+  if (!pos || !uv) return null;
+  const index = geometry.getIndex();
+  const total = index ? index.count : pos.count;
+  const end = Math.min(range.start + range.count, total);
+  const areas = new Map<number, number>();
+  const verts = new Map<number, number[]>();
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  for (let i = range.start; i + 2 < end; i += 3) {
+    const ia = corner(index, i), ib = corner(index, i + 1), ic = corner(index, i + 2);
+    scaled(pos, ia, scale, a);
+    scaled(pos, ib, scale, b);
+    scaled(pos, ic, scale, c);
+    const n = b.sub(a).cross(c.sub(a));
+    const area = n.length() / 2;
+    if (!(area > 0)) continue;
+    const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)];
+    const axis = ax.indexOf(Math.max(...ax));
+    const key = axis * 2 + ((axis === 0 ? n.x : axis === 1 ? n.y : n.z) >= 0 ? 0 : 1);
+    areas.set(key, (areas.get(key) ?? 0) + area);
+    const list = verts.get(key) ?? [];
+    list.push(ia, ib, ic);
+    verts.set(key, list);
+  }
+  if (!areas.size) return null;
+  const main = [...areas.entries()].sort((p, q) => q[1] - p[1])[0][0];
+  const ids = verts.get(main)!;
+  const us = ids.map((v) => uv.getX(v)).sort((p, q) => p - q);
+  const vs = ids.map((v) => uv.getY(v)).sort((p, q) => p - q);
+  const pick = (arr: number[], f: number) => arr[Math.min(arr.length - 1, Math.max(0, Math.round(f * (arr.length - 1))))];
+  return [pick(us, 0.02), pick(us, 0.98), pick(vs, 0.02), pick(vs, 0.98)];
+}
+
+const mod1 = (x: number) => x - Math.floor(x);
+
+/** The texture transform that lays the pattern on a face deliberately: `scale` is the texture's repeat (tiles per UV
+ * unit, each axis) and `rotation` its turn, as three.js applies them (tile = scale · R(rotation) · uv + offset, about
+ * the UV origin, which is what the GLB's KHR_texture_transform stores). Returns the repeat, possibly snapped to whole
+ * repeats, and the offset that anchors it to the face. The same function lays the Texture Studio's 3D preview. */
+export function anchorPattern(domain: [number, number, number, number], scale: [number, number], rotation: number, tiling: Tiling, align: Align): { repeat: [number, number]; offset: [number, number]; snapped: [boolean, boolean] } {
+  const [u0, u1, v0, v1] = domain;
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => [scale[0] * (cos * u + sin * v), scale[1] * (-sin * u + cos * v)]);
+  const lo = [Math.min(...corners.map((p) => p[0])), Math.min(...corners.map((p) => p[1]))];
+  const hi = [Math.max(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[1]))];
+  const repeat: [number, number] = [scale[0], scale[1]];
+  const offset: [number, number] = [0, 0];
+  const snapped: [boolean, boolean] = [false, false];
+  for (const k of [0, 1] as const) {
+    let a0 = lo[k], a1 = hi[k];
+    const span = a1 - a0;
+    if (tiling === "complete" && span > 1e-6) {
+      const n = Math.max(1, Math.round(span));
+      const f = n / span;
+      if (Math.abs(f - 1) <= SNAP_LIMIT) {
+        repeat[k] *= f;
+        a0 *= f;
+        a1 *= f;
+        snapped[k] = true;
+      }
+    }
+    // Whole repeats: a tile edge at the face's start, so both edges fall on tile edges. Otherwise by the alignment
+    // (centred: a tile's middle at the face's middle, so the two edge cuts are equal).
+    const o = snapped[k] || align === "start" ? -a0 : align === "end" ? -a1 : 0.5 - (a0 + a1) / 2;
+    offset[k] = mod1(o);
+  }
+  return { repeat, offset, snapped };
 }
