@@ -241,6 +241,13 @@ function pastedFile(data: DataTransfer | null): File | null {
   return [...data.items].find((item) => item.kind === "file" && IMAGE.test(item.type))?.getAsFile() ?? null;
 }
 
+const MAPPING_LABEL = {
+  upholstery: "Continuous fabric (wraps the borders)",
+  box: "Flat sides (boards)",
+  cylinder: "Around the part (round)",
+  uv: "The model's own layout",
+} as const;
+
 /** How a repeating pattern sits on the part: its fit to the main face (exact physical size, or whole repeats so the
  * edges do not cut it at random), where it is anchored, and a quarter turn (stripes front-to-back or side-to-side). */
 function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: (patch: MaterialEdit) => void }) {
@@ -262,6 +269,13 @@ function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: 
           <button key={id} type="button" role="radio" aria-checked={align === id} onClick={() => align !== id && onPattern({ align: id })} className={seg(align === id)}>{t(label)}</button>
         ))}
       </div>
+      <label className="block text-[11px] text-slate-600">
+        <span className="font-semibold text-slate-700">{t("Fabric mapping")}</span>
+        <select value={edit.projection ?? "auto"} onChange={(e) => onPattern({ projection: e.target.value as NonNullable<MaterialEdit["projection"]> })} className="mt-1 block h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs">
+          <option value="auto">{t("Automatic")}{edit.mapping && (edit.projection ?? "auto") === "auto" ? ` (${t(MAPPING_LABEL[edit.mapping])})` : ""}</option>
+          {(["upholstery", "box", "cylinder", "uv"] as const).map((id) => <option key={id} value={id}>{t(MAPPING_LABEL[id])}</option>)}
+        </select>
+      </label>
       <button type="button" onClick={() => onPattern({ rotation: ((edit.rotation ?? 0) + Math.PI / 2) % (2 * Math.PI) })} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-brand-navy hover:bg-slate-50">
         <RotateCw className="size-3.5" aria-hidden /> {t("Turn the pattern 90°")}
       </button>
@@ -376,6 +390,7 @@ export function PartControls({
   onPaint,
   onReset,
   onPattern,
+  onUnpaint,
   onUndo,
   onRedo,
   canUndo,
@@ -395,7 +410,7 @@ export function PartControls({
   look?: { url?: string; color?: string };
   name: string | null;
   edit: MaterialEdit | null;
-  mapping?: "uv" | "box";
+  mapping?: "uv" | "box" | "upholstery" | "cylinder";
   /** The selected part's surface area in m², for the material estimate. */
   area?: number | null;
   /** No longer shown (colour picking was removed); kept so callers compile. */
@@ -409,6 +424,8 @@ export function PartControls({
   /** No longer shown (the pattern controls were removed: fabrics and woods lay themselves out at their real
    * size); kept so callers compile. */
   onRepeat?: (repeat: [number, number]) => void;
+  /** Paint taken off the part: its board's look (the wood it is made of) shown again. */
+  onUnpaint?: (look: MaterialEdit) => void;
   /** A repeating pattern's placement on the part (fit, anchor, quarter turn). */
   onPattern?: (patch: MaterialEdit) => void;
   /** No longer shown: an uploaded texture's size is estimated by the vision model and its angle is the pattern's own
@@ -470,7 +487,7 @@ export function PartControls({
         <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
         {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
         <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
-        {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
+        {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
         {edited && (
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-brand-navy">
             <RotateCcw className="size-3.5" aria-hidden /> {t("Back to its original look")}
@@ -507,7 +524,7 @@ export function PartControls({
           <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} />
         {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && <PatternPlacement edit={edit} onPattern={onPattern} />}
           <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
-          {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} />}
+          {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-navy">
             <RotateCcw className="size-3.5" aria-hidden /> {t("Reset material")}
           </button>

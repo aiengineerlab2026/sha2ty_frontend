@@ -19,7 +19,8 @@ import { formatPrice } from "@/lib/plan/pricing";
 import { guideWithOptions } from "@/lib/designs/api";
 import { REGISTRY } from "@/lib/vendor/parts3d";
 import { paintOf, quote, withBoard, withPaint } from "@/lib/designs/materials";
-import { anchorPattern, boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, surfaceDomain, type Mapping } from "@/lib/vendor/tiling";
+import { anchorPattern, boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, surfaceDomain } from "@/lib/vendor/tiling";
+import { autoProjection, cylinderAxis, cylinderProject, upholsteryProject, type Projection } from "@/lib/vendor/surfaceMap";
 import { PartControls, PartList, kindOf, partLabel, type PartKind } from "./PartEditor";
 import { MaterialPicker } from "./MaterialPicker";
 import { PartVariants } from "./PartVariants";
@@ -409,14 +410,16 @@ function catalogueFit(mesh: Object3D): Vector3 | null {
   return null;
 }
 
-export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Mapping {
+export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Projection {
   const mesh = slot.mesh;
   dropCore(mesh); // a new pattern lays the whole part out again, including a sheet's edge
   const mat = standard(slotMaterial(slot));
   // Metres of the piece, not of a catalogue size that blew a 2 m table up to 190 m (patternScale).
   const scale = patternScale(mesh.getWorldScale(new Vector3()), catalogueFit(mesh));
-  const range = groupRange(slot);
   const original = originalGeometry.get(mesh) ?? mesh.geometry;
+  // The part's triangles in the geometry the layout starts from: all of the loaded geometry for a one-material mesh
+  // (a previous layout may have refined the current one), else its group in the current geometry.
+  const range = materials(mesh).length === 1 ? { start: 0, count: original.index ? original.index.count : original.getAttribute("position").count } : groupRange(slot);
   // Decided from the part's geometry every time (cached), not from the stored edit: a layout saved under an older,
   // looser rule is laid out again by the current one.
   const found = inspected(original, range, scale);
@@ -446,17 +449,27 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   // A customer's own picture is the same: the file's UVs already place one image across the face, so Repeat would
   // show that picture once. It is projected, and the tile size is the repeat.
   const wood = edit.material?.kind === "wood";
-  const mapping: Mapping = wood || edit.fit === "tile" ? "box" : found.mapping;
+  // How the pattern's coordinates are made, from the part's shape (or the person's choice): wood as boards, a round
+  // part around it, a rounded soft part as one continuous sheet of fabric, a flat or boxy part per side, or its own
+  // UVs when they are good. A tiled upload is not forced onto a box: that is what broke stripes over cushion borders.
+  const from = materials(mesh).length === 1 ? original : mesh.geometry;
+  const auto = autoProjection(original, range, scale, { wood, uvValid: found.mapping === "uv", uploaded: edit.fit === "tile" });
+  const chosen = edit.projection && edit.projection !== "auto" ? edit.projection : auto;
+  const round = chosen === "cylinder" ? cylinderAxis(original, range, scale) : null;
+  const mapping: Projection = chosen === "uv" && found.mapping !== "uv" ? "box" : chosen === "cylinder" && !round ? "box" : chosen;
   const image = texture.image as { width?: number; height?: number } | undefined;
   const tileU = edit.tile ?? DEFAULT_TILE;
   const tileV = tileU * ((image?.height ?? 1) / (image?.width ?? 1) || 1);
-  if (mapping === "box") {
+  if (mapping === "box" || mapping === "upholstery" || mapping === "cylinder") {
     // One material on the mesh: project from the loaded geometry, so repeated changes do not pile up copies.
-    const from = materials(mesh).length === 1 ? original : mesh.geometry;
+    // Coordinates are in square tiles (tileU both ways); the picture's own height comes from the texture's repeat
+    // (three.js scales after it rotates, so a turned pattern turns in metres and is never sheared). They are baked
+    // into the part's geometry, so the GLB, the room planner and AR show exactly this layout.
     const previous = mesh.geometry;
-    // Projected in square tiles (tileU both ways); the picture's own height comes from the texture's repeat.
-    // three.js scales after it rotates, so a turned pattern turns in metres and is never sheared.
-    mesh.geometry = boxProject(from, range, scale, tileU, tileU, wood ? longestAxis(from, scale) : undefined);
+    mesh.geometry =
+      mapping === "upholstery" ? upholsteryProject(from, range, scale, tileU)
+      : mapping === "cylinder" ? cylinderProject(from, range, scale, tileU, round!)
+      : boxProject(from, range, scale, tileU, tileU, wood ? longestAxis(from, scale) : undefined);
     if (previous !== original) previous.dispose();
     texture.userData.base = [1, tileU / tileV];
   } else {
@@ -466,7 +479,8 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
   // Anchor the repeat to the part's main face (not the mesh's coordinate origin): centred by default, and for an
   // uploaded pattern snapped to whole repeats, so the edges do not cut it at random. Decided from the geometry and
   // the edit each time, so a reload or an export lays it out exactly the same.
-  const domain = surfaceDomain(mesh.geometry, range, scale);
+  // The laid-out geometry may have more triangles (upholstery refines it): its own range.
+  const domain = surfaceDomain(mesh.geometry, groupRange(slot), scale);
   if (domain) {
     const base = texture.userData.base as [number, number];
     const extra = edit.repeat ?? [1, 1];
@@ -490,7 +504,9 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Ma
       // Upholstery: matte, not metal, with the weave's fine relief. A saved roughness/metal edit still wins (paint).
       mat.roughness = 0.88;
       mat.roughnessMap = grain.get(texture) ?? null; // an extracted texture's own roughness map
-      mat.normalScale.set(0.35, 0.35);
+      // A weave's relief, read from a photo: a hint, not a measured surface; on a soft part it must not draw folds.
+      const depth = mapping === "upholstery" ? 0.2 : 0.35;
+      mat.normalScale.set(depth, depth);
     }
     paint(mat, edit);
     // A sheet's cut edge wears the core. One part, so the face's edit rebuilds both; the GLB stores both materials.
@@ -1976,12 +1992,12 @@ export function ModelViewer({
     for (const item of selection) {
       if (coat) {
         // A paint goes OVER the part's board (kept for making and pricing), and nothing of a pattern stays under it.
-        const { mapUrl: _m, normalUrl: _n, roughnessUrl: _g, seamless: _s, placement: _c, origin: _i, tiling: _l, align: _a, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+        const { mapUrl: _m, normalUrl: _n, roughnessUrl: _g, seamless: _s, placement: _c, origin: _i, tiling: _l, align: _a, projection: _j, mapping: _p, tile: _t, repeat: _r, rotation: _o, offset: _f, ...rest } = next[item.id] ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
         next[item.id] = { ...rest, ...patch, material: withPaint(next[item.id]?.material, coat) };
       } else next[item.id] = { ...next[item.id], ...patch };
       const current = standard(slotMaterial(item))?.map;
       // A new size, fit, anchor or turn lays the pattern out again (its anchor depends on all of them).
-      const relayout = patch.tile != null || patch.tiling != null || patch.align != null || patch.rotation !== undefined;
+      const relayout = patch.tile != null || patch.tiling != null || patch.align != null || patch.rotation !== undefined || patch.projection != null;
       const pattern = textures?.get(item.id) ?? (relayout && next[item.id].mapUrl && next[item.id].fit !== "stretch" ? current : null);
       if (coat) dropCore(item.mesh);
       if (pattern) next[item.id] = { ...next[item.id], mapping: layPattern(item, pattern, next[item.id]) };
@@ -2611,14 +2627,20 @@ export function ModelViewer({
         onLibrary={(mapUrl, tile, picked) => {
           if (!slot) return;
           // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
-          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless, placement: picked?.placement, origin: picked?.origin, rotation: picked?.rotation, offset: picked?.offset, tiling: picked?.tiling, align: picked?.align };
+          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless, placement: picked?.placement, origin: picked?.origin, rotation: picked?.rotation, offset: picked?.offset, tiling: picked?.tiling, align: picked?.align, projection: picked?.projection };
           // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
           void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
         }}
-        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, placement: undefined, origin: undefined, tiling: undefined, align: undefined, mapping: undefined, tile: undefined, repeat: undefined, rotation: undefined, offset: undefined })}
+        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, mapping: undefined, tile: undefined, repeat: undefined, rotation: undefined, offset: undefined })}
         onRepeat={(repeat) => slot && changeSelected({ repeat })}
         onTile={(tile) => slot && changeSelected({ tile })}
         onPattern={(patch) => slot && changeSelected(patch)}
+        onUnpaint={(look) => {
+          if (!slot) return;
+          // The wood shows again: its look on every selected part, laid out as wood (the board stays what it was).
+          const next: MaterialEdit = { ...look, color: "#ffffff", placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, fit: undefined, seamless: undefined, roughnessUrl: undefined };
+          if (next.mapUrl) void track(Promise.all(selection.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
+        }}
         onRotation={(rotation) => slot && changeSelected({ rotation })}
         onOffset={(offset) => slot && changeSelected({ offset })}
         onReset={() => {
