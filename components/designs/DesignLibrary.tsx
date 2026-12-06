@@ -135,11 +135,11 @@ export function DesignLibrary() {
 
 const KIND_ICON = { item: Armchair, room: DoorOpen, apartment: Building2 };
 
-// The catalogue model's own product photo (as on its product page), one request per model, shared by every card.
+// The catalogue model's own product photo (the first on its product page: its photo, else its first variant photo), one request per model, shared by every card.
 // ponytail: one request per distinct source model; add an ids= filter to /api/plans/models if lists get long.
 const photos = new Map<string, Promise<string | null>>();
 function productPhoto(modelId: string) {
-  if (!photos.has(modelId)) photos.set(modelId, fetchCatalogModel(modelId).then((m) => m?.thumbnail ?? null, () => null));
+  if (!photos.has(modelId)) photos.set(modelId, fetchCatalogModel(modelId).then((m) => m?.thumbnail || m?.variants?.[0] || null, () => null));
   return photos.get(modelId)!;
 }
 function useProductPhoto(modelId: string | null) {
@@ -169,7 +169,7 @@ function DesignCard({ design, busy, onDuplicate, onDelete }: { design: Design; b
       <Link href={`/designs/${design.id}`} className="block outline-none" aria-label={`${title} · ${t("Open and edit")}`}>
         <div className="relative aspect-[4/3] overflow-hidden bg-[#F6F7F9]">
           <div className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.03]">
-            {src === undefined ? <span className="block size-full animate-pulse bg-[#EEF0F3]" aria-hidden /> : <DesignThumb src={src} kind={design.kind} frame="bg-[#F6F7F9] p-5" />}
+            {src === undefined ? <span className="block size-full animate-pulse bg-[#EEF0F3]" aria-hidden /> : <DesignThumb src={src} kind={design.kind} frame="bg-[#F6F7F9]" fit="cover" />}
           </div>
           <span className={`absolute start-3 top-3 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${design.draft ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
             <span className={`size-1.5 rounded-full ${design.draft ? "bg-amber-500" : "bg-emerald-500"}`} aria-hidden />

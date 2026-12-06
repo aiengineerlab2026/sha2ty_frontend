@@ -9,8 +9,10 @@ const ICON = { item: Armchair, room: DoorOpen, apartment: Building2 };
 
 /** A saved design's picture: a shimmer while it loads, and an intentional placeholder (never an empty grey block) when
  * there is no picture yet or it fails to load. Fills its parent (give the parent the aspect ratio). */
-export function DesignThumb({ src, kind = "item", frame = "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f8fafc_60%,#f1f5f9_100%)] p-2" }: {
+export function DesignThumb({ src, kind = "item", frame = "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f8fafc_60%,#f1f5f9_100%)] p-2", fit = "contain" }: {
   src?: string | null;
+  /** "cover": the picture fills its box (cut at the edges); "contain": all of it shows. */
+  fit?: "contain" | "cover";
   kind?: DesignKind;
   /** The picture's backdrop and inner padding. */
   frame?: string;
@@ -32,7 +34,7 @@ export function DesignThumb({ src, kind = "item", frame = "bg-[radial-gradient(e
     <span className={`relative block size-full ${frame}`}>
       {state === "loading" && <span className="absolute inset-0 animate-pulse bg-slate-100" aria-hidden />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" loading="lazy" decoding="async" onLoad={() => setState("ready")} onError={() => setState("failed")} className={`size-full object-contain mix-blend-multiply transition-opacity duration-300 ${state === "ready" ? "opacity-100" : "opacity-0"}`} />
+      <img src={src} alt="" loading="lazy" decoding="async" onLoad={() => setState("ready")} onError={() => setState("failed")} className={`size-full ${fit === "cover" ? "object-cover" : "object-contain mix-blend-multiply"} transition-opacity duration-300 ${state === "ready" ? "opacity-100" : "opacity-0"}`} />
     </span>
   );
 }

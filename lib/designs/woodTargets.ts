@@ -56,3 +56,18 @@ const PAINTED = /paint|lacquer|دهان|لاكيه/i;
  * look does not (withBoard). Glass, metal, fabric and stone parts are not made of wood at all. */
 const BOARD_ONLY = new Set(["paint", "colour", "painted_wood"]);
 export const boardOnly = (reason: string | null) => Boolean(reason && BOARD_ONLY.has(reason));
+
+/** What a part is made of, for the actions the customer is offered on it: wood (wood type, paint), fabric (fabrics,
+ * colour, own image), glass and metal (colour only). From its name and, when it is not wood, why (woodBlocked). */
+export type PartFamily = "wood" | "fabric" | "glass" | "metal" | "stone";
+const GLASS = /glass|mirror|زجاج|مرآة/i;
+const METAL = /metal|steel|iron|chrome|brass|alumin|معدن|حديد|ستانلس|نحاس/i;
+const STONE = /marble|stone|ceramic|رخام|حجر/i;
+export function partFamily(name: string, wood: boolean, reason: string | null): PartFamily {
+  if (wood) return "wood";
+  const said = `${name} ${reason ?? ""}`;
+  if (GLASS.test(said)) return "glass";
+  if (METAL.test(said)) return "metal";
+  if (STONE.test(said)) return "stone";
+  return "fabric"; // upholstery, leather, cane and anything unknown: fabrics, a colour or the customer's own image
+}

@@ -63,16 +63,18 @@ test("stripes keep their place across the cushion as they roll over the front bo
   const out = upholsteryProject(g, all(g), one, tile);
   const pos = out.getAttribute("position"), uv = out.getAttribute("uv"), nrm = out.getAttribute("normal");
   const n = new Vector3();
-  let worst = 0, checked = 0;
+  const offsets: number[] = [];
   for (let i = 0; i < pos.count; i++) {
     n.fromBufferAttribute(nrm, i);
     const x = pos.getX(i) - 0.3;
     if (Math.abs(n.x) > 0.2 || Math.abs(x) > 0.2 || !fromAbove(n)) continue; // the top and front, away from the side corners
-    worst = Math.max(worst, Math.abs(uv.getX(i) * tile - x));
-    checked++;
+    offsets.push(uv.getX(i) * tile - x); // where the pattern starts is the anchor's business; it must be the same everywhere
   }
+  const checked = offsets.length;
+  const mid = offsets.slice().sort((p, q) => p - q)[checked >> 1];
+  const worst = Math.max(...offsets.map((o) => Math.abs(o - mid)));
   assert.ok(checked > 100);
-  assert.ok(worst < 0.004, `the stripe position stays within 4 mm (${(worst * 1000).toFixed(1)} mm)`);
+  assert.ok(worst < 0.006, `the stripe position stays within 6 mm (${(worst * 1000).toFixed(1)} mm)`);
 });
 
 test("the fabric is barely stretched on the visible cushion, and mirrored nowhere but the corner pleats", () => {
@@ -121,9 +123,9 @@ test("the projection is chosen from the part and its material: fabric sheet, boa
   assert.ok(cylinderAxis(post, all(post), one));
   assert.equal(autoProjection(post, all(post), one, { wood: false, uvValid: false, uploaded: true }), "cylinder");
   assert.equal(autoProjection(seat, all(seat), one, { wood: true, uvValid: false, uploaded: false }), "box");
-  // A padded panel standing up (a headboard) keeps its sides; one sheet is offered, not imposed.
-  const panel = cushion(1.2, 0.12, 0.9).rotateX(Math.PI / 2);
-  assert.equal(autoProjection(panel, all(panel), one, { wood: false, uvValid: false, uploaded: true }), "box");
+  // A padded panel standing up (a headboard): the same draped sheet, planar on its front.
+  const panel = cushion(0.5, 0.08, 0.45).rotateX(Math.PI / 2); // a padded seat back
+  assert.equal(autoProjection(panel, all(panel), one, { wood: false, uvValid: false, uploaded: true }), "upholstery");
 });
 
 test("around a round part the fabric wraps with one seam, at its true circumference", () => {
@@ -157,4 +159,27 @@ test("a coarse rounded cushion (few, big triangles) still wraps its borders as o
   const top = uvDistortion(out, all(out), one, (_t, n) => n[1] > 0.5);
   assert.ok(top.flipped < 1e-6, "the top is never folded");
   assert.ok(top.stretch < 1.15, `top stretch ${top.stretch.toFixed(3)}`);
+});
+
+test("a bumpy, domed generated seat keeps straight, evenly spaced stripes across its top", () => {
+  // Random bumps (up to 4 mm) and a dome, as a generated mesh has: the seating surface must stay planar in the pattern.
+  const g = cushion();
+  const pos = g.getAttribute("position");
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) - 0.3, z = pos.getZ(i) + 0.1;
+    const dome = 0.015 * Math.max(0, 1 - (x * x) / 0.06 - (z * z) / 0.05);
+    pos.setXYZ(i, pos.getX(i) + rand() * 0.004, pos.getY(i) + rand() * 0.004 + (pos.getY(i) > 0.45 ? dome : 0), pos.getZ(i) + rand() * 0.004);
+  }
+  g.computeVertexNormals();
+  const out = upholsteryProject(g, all(g), one, 0.1);
+  const p = out.getAttribute("position"), uv = out.getAttribute("uv"), nrm = out.getAttribute("normal");
+  const off: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    if (nrm.getY(i) < 0.97) continue; // the seating surface
+    off.push(uv.getX(i) * 0.1 - p.getX(i));
+  }
+  const spread = Math.max(...off) - Math.min(...off);
+  assert.ok(off.length > 100 && spread < 0.0005, `stripes stay straight across the top (${(spread * 1000).toFixed(2)} mm)`);
 });

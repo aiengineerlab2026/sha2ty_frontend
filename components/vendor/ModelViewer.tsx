@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
@@ -21,7 +21,8 @@ import { REGISTRY } from "@/lib/vendor/parts3d";
 import { paintOf, quote, withBoard, withPaint } from "@/lib/designs/materials";
 import { anchorPattern, boxProject, fabricNormals, inspectUv, patternScale, seamlessFabric, splitSheetEdge, surfaceDomain } from "@/lib/vendor/tiling";
 import { autoProjection, cylinderAxis, cylinderProject, upholsteryProject, type Projection } from "@/lib/vendor/surfaceMap";
-import { PartControls, PartList, kindOf, partLabel, type PartKind } from "./PartEditor";
+import { CustomTexture, PartControls, PartList, PatternPlacement, kindOf, partLabel, type PartKind } from "./PartEditor";
+import { Inspector, type InspectorAction } from "./Inspector";
 import { MaterialPicker } from "./MaterialPicker";
 import { PartVariants } from "./PartVariants";
 import { PartSizes } from "./PartSizes";
@@ -34,7 +35,7 @@ import { animationClips, animationOf, applyAnimations, attachmentsFrom, boxInMod
 import { MIN_SIZE, resized, sizeCm } from "@/lib/designs/resize";
 import { restoreMaterial } from "@/lib/designs/materialRestore";
 import { TurnIcon } from "./TurnIcon";
-import { boardOnly, specClasses, woodBlocked } from "@/lib/designs/woodTargets";
+import { boardOnly, partFamily, specClasses, woodBlocked } from "@/lib/designs/woodTargets";
 import { ownLayerName, type Look } from "@/lib/vendor/layers";
 
 export type Slot = { id: string; name: string; nameAr?: string | null; analysisId?: string; naming?: PartInfo["naming"]; variants?: PartVariant[]; mesh: Mesh; materialIndex: number };
@@ -505,7 +506,8 @@ export function layPattern(slot: Slot, texture: Texture, edit: MaterialEdit): Pr
       mat.roughness = 0.88;
       mat.roughnessMap = grain.get(texture) ?? null; // an extracted texture's own roughness map
       // A weave's relief, read from a photo: a hint, not a measured surface; on a soft part it must not draw folds.
-      const depth = mapping === "upholstery" ? 0.2 : 0.35;
+      // A relief generated from a photo is a hint, not a surface: on a draped part it must not draw wrinkles.
+      const depth = mapping === "upholstery" ? 0.08 : edit.fit ? 0.2 : 0.35;
       mat.normalScale.set(depth, depth);
     }
     paint(mat, edit);
@@ -1650,6 +1652,10 @@ export function ModelViewer({
   // parts list popup from the toolbar.
   const [railed, setRailed] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
+  // The inspector's open action (null: its home of action cards). A new part starts at its home.
+  const [opened, setOpened] = useState<{ id: string | null; at: string | null }>({ id: null, at: null });
+  const view = opened.at === selected ? opened.id : null;
+  const setView = (id: string | null) => setOpened({ id, at: selected });
   const inspectorOpen = dock && tab !== "parts";
   useEffect(() => {
     if (!dock) return;
@@ -1830,10 +1836,10 @@ export function ModelViewer({
   // turned into wood, even before the customer picks its fabric.
   // A part painted or coloured (by the vendor, the customer or its own file), or made of glass, mirror, metal, fabric
   // or stone (its file's material or the photo reading's material spec), keeps that finish: wood is never laid over it.
-  const woodBlock = (item: Slot) => {
+  const woodBlock = (item: Slot, own = true) => {
     const loaded = (originals.get(item.mesh)?.[item.materialIndex] ?? slotMaterial(item)) as Material & { metalness?: number; transmission?: number; sheen?: number };
     const look = { name: loaded.name, materialClass: (loaded.userData?.materialClass as string | undefined) ?? null, metalness: loaded.metalness, opacity: loaded.opacity, transparent: loaded.transparent, transmission: loaded.transmission, sheen: loaded.sheen };
-    return woodBlocked(look, edits[item.id], specClasses(server, item.analysisId, slots.length === 1));
+    return woodBlocked(look, own ? edits[item.id] : undefined, specClasses(server, item.analysisId, slots.length === 1));
   };
   const woodCandidates = slots.filter((item) => !removed.has(item.id) && !hidden.has(item.id) && !SOFT.test(item.name) && !NOT_WOOD.test(item.name));
   const woodParts = useMemo(
@@ -1893,6 +1899,40 @@ export function ModelViewer({
     for (const item of slots) restore(item);
     for (const item of slots) {
       const editOf = map[item.id];
+      if (!editOf) continue;
+      paint(slotMaterial(item), editOf);
+      if (editOf.mapUrl) void track(loadMap(editOf.mapUrl, editOf).then((texture) => layPattern(item, texture, editOf)));
+    }
+  };
+
+  // A texture shown live on the selected parts while the person sizes it (Texture Studio, the size slider): laid out
+  // on the mesh but not recorded. Ending it either keeps what was applied meanwhile or puts the saved look back.
+  const preview = useRef<{ url: string; parts: Slot[]; textures: Map<string, Texture> } | null>(null);
+  const previewTurn = useRef(0);
+  const showPreview = async (patch: MaterialEdit) => {
+    if (!patch.mapUrl || !selection.length) return;
+    let current = preview.current;
+    if (!current || current.url !== patch.mapUrl) {
+      const parts = selection;
+      const turn = ++previewTurn.current;
+      const pairs = await Promise.all(parts.map((item) => loadMap(patch.mapUrl!, patch).then((texture) => [item.id, texture] as const))).catch(() => null);
+      if (!pairs || turn !== previewTurn.current) return; // failed, or ended (or replaced) while loading: leave the part alone
+      current = { url: patch.mapUrl, parts, textures: new Map(pairs) };
+      preview.current = current;
+    }
+    for (const item of current.parts) {
+      const texture = current.textures.get(item.id);
+      if (texture) layPattern(item, texture, { ...editsRef.current[item.id], ...patch });
+    }
+  };
+  const endPreview = (putBack: boolean) => {
+    previewTurn.current++;
+    const current = preview.current;
+    preview.current = null;
+    if (!current || !putBack) return;
+    for (const item of current.parts) {
+      restore(item);
+      const editOf = editsRef.current[item.id];
       if (!editOf) continue;
       paint(slotMaterial(item), editOf);
       if (editOf.mapUrl) void track(loadMap(editOf.mapUrl, editOf).then((texture) => layPattern(item, texture, editOf)));
@@ -2261,10 +2301,11 @@ export function ModelViewer({
           <Bounds fit clip observe margin={shopper && fill ? (guides ? (narrowCanvas ? 1.8 : 1.65) : narrowCanvas ? 1.45 : 1.4) : edit && designSize ? (narrowCanvas ? 1.75 : 1.45) : 1.25}>
             <group ref={sizer} name={SIZER} scale={factor}>
               <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onPick={(id, add) => {
-                // Phones: tapping the selected part again while its properties show deselects it and lowers the sheet.
-                if (fill && id === selected && !add && !several && also.size === 0 && sheet !== "peek" && window.matchMedia("(max-width: 1023px)").matches) {
+                // Clicking the selected part again deselects it (phones: the sheet lowers with it).
+                if (id && id === selected && !add && !several && also.size === 0) {
                   pick(null);
-                  setSheet("peek");
+                  setMenu(null);
+                  if (dock) setSheet("peek");
                   return;
                 }
                 pick(id, add);
@@ -2585,6 +2626,63 @@ export function ModelViewer({
     ...partsEditor.added.map((a) => addable.find((x) => x.type === a.type)?.price_delta),
   ];
   const estimate = guideWithOptions(priceGuide, optionDeltas);
+  // The selected parts' material changes (the inspector's views and the older panels share them).
+  const onLibrary = (mapUrl: string, tile: number, picked?: MaterialEdit) => {
+    if (!slot) return;
+    // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
+    const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless, placement: picked?.placement, origin: picked?.origin, rotation: picked?.rotation, offset: picked?.offset, tiling: picked?.tiling, align: picked?.align, projection: picked?.projection };
+    // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
+    void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
+  };
+  // A colour being picked: shown flat on the selected parts at once, not recorded (the pick that follows is).
+  const previewColour = (hex: string) => {
+    if (!selection.length) return;
+    if (preview.current?.url !== "colour") {
+      previewTurn.current++;
+      preview.current = { url: "colour", parts: selection, textures: new Map() };
+    }
+    for (const item of preview.current.parts) {
+      const std = standard(slotMaterial(item));
+      if (!std) continue;
+      std.map = null;
+      std.normalMap = null;
+      std.color.set(hex);
+      std.roughness = 0.45; // as the colour will be once picked (paint's finish, no fabric sheen)
+      std.metalness = 0;
+      const physical = std as MeshStandardMaterial & { sheen?: number };
+      if (physical.sheen != null) physical.sheen = 0;
+      std.needsUpdate = true;
+    }
+  };
+  const onPaintPart = (picked: MaterialEdit) => slot && (endPreview(false), changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, mapping: undefined, tile: undefined, repeat: undefined, rotation: undefined, offset: undefined }));
+  const onTile = (tile: number) => slot && changeSelected({ tile });
+  const onPattern = (patch: MaterialEdit) => slot && changeSelected(patch);
+  const onPreview = (patch: MaterialEdit) => void showPreview(patch);
+  const onUnpaint = (look: MaterialEdit) => {
+    if (!slot) return;
+    // The wood shows again: its look on every selected part, laid out as wood (the board stays what it was).
+    const next: MaterialEdit = { ...look, color: "#ffffff", placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, fit: undefined, seamless: undefined, roughnessUrl: undefined };
+    if (next.mapUrl) void track(Promise.all(selection.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
+  };
+  const onResetPart = () => {
+    if (!slot) return;
+    history.current.push(editsRef.current);
+    ahead.current = [];
+    dirty.current = true;
+    const next = { ...editsRef.current };
+    for (const item of selection) delete next[item.id];
+    applyAll(next);
+    setEdits(next);
+    setPast(history.current.length);
+    setFuture(0);
+  };
+  // The model's wood, on every wooden part (painted ones keep their paint: only their board changes).
+  const onWood = (picked: MaterialEdit) => {
+    const next = { ...picked, color: "#ffffff" };
+    // Each part its own texture (its tiling is its own); the image is loaded and prepared once.
+    void track(Promise.all(woodParts.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeWood(next, new Map(pairs))));
+  };
+  const partEdit: MaterialEdit | null = slot ? { color: `#${(standard(slotMaterial(slot))?.color.getHexString() ?? "cccccc")}`, roughness: standard(slotMaterial(slot))?.roughness, metalness: standard(slotMaterial(slot))?.metalness, ...edits[slot.id] } : null;
   const controls = (
     <>
       {shopper && priceGuide !== undefined && !(fill && phoneAction) && (
@@ -2617,44 +2715,24 @@ export function ModelViewer({
         edited={selection.some((item) => Boolean(edits[item.id]))}
         look={slot ? { url: edits[slot.id]?.mapUrl ?? undefined, color: edits[slot.id]?.color ?? `#${standard(slotMaterial(slot))?.color.getHexString() ?? "cccccc"}` } : undefined}
         name={slot ? (selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : partLabel(t, slot.name, slot.nameAr)) : null}
-        edit={slot ? { color: `#${(standard(slotMaterial(slot))?.color.getHexString() ?? "cccccc")}`, roughness: standard(slotMaterial(slot))?.roughness, metalness: standard(slotMaterial(slot))?.metalness, ...edits[slot.id] } : null}
+        edit={partEdit}
         mapping={slot ? edits[slot.id]?.mapping : undefined}
         area={area}
         canUndo={past > 0}
         canRedo={future > 0}
         onUndo={shopper && fill ? undefined : undo}
         onRedo={shopper && fill ? undefined : redo}
-        onLibrary={(mapUrl, tile, picked) => {
-          if (!slot) return;
-          // `fit` is only an uploaded image. A library fabric or wood clears it, or the old choice would stay.
-          const next = { ...picked, mapUrl, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit, normalUrl: picked?.normalUrl, roughnessUrl: picked?.roughnessUrl, seamless: picked?.seamless, placement: picked?.placement, origin: picked?.origin, rotation: picked?.rotation, offset: picked?.offset, tiling: picked?.tiling, align: picked?.align, projection: picked?.projection };
-          // Each selected part its own texture (its tiling is its own); the image is loaded and prepared once.
-          void track(Promise.all(selection.map((item) => loadMap(mapUrl, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
-        }}
-        onPaint={(picked) => slot && changeSelected({ ...picked, mapUrl: undefined, normalUrl: undefined, roughnessUrl: undefined, seamless: undefined, placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, mapping: undefined, tile: undefined, repeat: undefined, rotation: undefined, offset: undefined })}
+        onLibrary={onLibrary}
+        onPaint={onPaintPart}
         onRepeat={(repeat) => slot && changeSelected({ repeat })}
-        onTile={(tile) => slot && changeSelected({ tile })}
-        onPattern={(patch) => slot && changeSelected(patch)}
-        onUnpaint={(look) => {
-          if (!slot) return;
-          // The wood shows again: its look on every selected part, laid out as wood (the board stays what it was).
-          const next: MaterialEdit = { ...look, color: "#ffffff", placement: undefined, origin: undefined, tiling: undefined, align: undefined, projection: undefined, fit: undefined, seamless: undefined, roughnessUrl: undefined };
-          if (next.mapUrl) void track(Promise.all(selection.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeSelected(next, new Map(pairs))));
-        }}
+        onTile={onTile}
+        onPattern={onPattern}
+        onPreview={onPreview}
+        onEndPreview={endPreview}
+        onUnpaint={onUnpaint}
         onRotation={(rotation) => slot && changeSelected({ rotation })}
         onOffset={(offset) => slot && changeSelected({ offset })}
-        onReset={() => {
-          if (!slot) return;
-          history.current.push(editsRef.current);
-          ahead.current = [];
-          dirty.current = true;
-          const next = { ...editsRef.current };
-          for (const item of selection) delete next[item.id];
-          applyAll(next);
-          setEdits(next);
-          setPast(history.current.length);
-          setFuture(0);
-        }}
+        onReset={onResetPart}
       />
       {slot && selection.length === 1 && takesVariants(slot) && (onUploadVariant || slot.variants?.some((v) => v.offered !== false)) && (
         <PartVariants
@@ -2690,13 +2768,7 @@ export function ModelViewer({
             area={woodArea}
             woodVendor={woodVendor}
             woodModel={woodModel}
-            onPick={(picked) => {
-              const next = { ...picked, color: "#ffffff" };
-              // Each part its own texture (its tiling is its own); the image is loaded and prepared once.
-              void track(
-                Promise.all(woodParts.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeWood(next, new Map(pairs))),
-              );
-            }}
+            onPick={onWood}
           />
         </div>
       )}
@@ -2760,13 +2832,7 @@ export function ModelViewer({
             area={woodArea}
             woodVendor={woodVendor}
             woodModel={woodModel}
-            onPick={(picked) => {
-              const next = { ...picked, color: "#ffffff" };
-              // Each part its own texture (its tiling is its own); the image is loaded and prepared once.
-              void track(
-                Promise.all(woodParts.map((item) => loadMap(next.mapUrl!, next).then((texture) => [item.id, texture] as const))).then((pairs) => changeWood(next, new Map(pairs))),
-              );
-            }}
+            onPick={onWood}
           />
         </div>
       )}
@@ -2846,7 +2912,6 @@ export function ModelViewer({
       setSheet((now) => (now === "peek" ? "half" : now));
       setPartsOpen(true);
     };
-    const seg = (on: boolean) => `h-8 min-w-0 flex-1 truncate rounded-lg px-3 text-[13px] transition ${on ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)]" : "text-slate-500 hover:text-brand-navy"}`;
     const menuSlot = menu ? slots.find((s) => s.id === menu.id) ?? null : null;
     const menuMover = menu ? anim?.animations.find((a) => a.enabled && a.component === menu.id) : undefined;
     const menuKind = menuSlot ? kindOf(menuSlot) : null;
@@ -2860,6 +2925,87 @@ export function ModelViewer({
     const name = selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : t("Customise your piece");
     const DRAWER_H = { peek: slot ? "max-lg:h-[7.25rem]" : "max-lg:h-[8.5rem]", /* room for the two-line tap-a-part hint */ half: "max-lg:h-[46%]", full: "max-lg:h-[70%]" } as const;
     const step = (dir: 1 | -1) => setSheet((now) => (["peek", "half", "full"] as const)[Math.min(2, Math.max(0, ["peek", "half", "full"].indexOf(now) + dir))]);
+    // The inspector: what the selected part is made of decides its actions; the whole piece's are kept apart.
+    const openView = (id: string | null) => {
+      open("properties");
+      setView(id);
+      if (id) setSheet("full");
+    };
+    const familyOf = (item: Slot) => {
+      const why = woodBlock(item, false); // what its file is made of, not what the customer put on it
+      return partFamily(`${item.name} ${item.nameAr ?? ""}`, !SOFT.test(item.name) && !NOT_WOOD.test(item.name) && (!why || boardOnly(why)), why);
+    };
+    const family = slot ? familyOf(slot) : null;
+    const own = slot ? edits[slot.id] : undefined;
+    const coat = paintOf(own?.material);
+    const woodName = woodEdit?.material?.name ? t(woodEdit.material.name) : t("As made");
+    const lookName = !own ? t("Original finish")
+      : coat ? (own.material?.kind === "wood" ? t("{colour} paint on {wood}", { colour: t(coat.color_name ?? coat.color ?? ""), wood: t(own.material.name) }) : t("{colour} paint", { colour: t(coat.color_name ?? coat.color ?? "") }))
+      : own.fit && own.mapUrl ? t("Your own texture")
+      : own.material ? t(own.material.name)
+      : t("Custom colour");
+    const ownImage = Boolean(own?.fit && own.mapUrl);
+    const fabricAction: InspectorAction = {
+      id: "fabric", icon: SwatchBook, label: "Fabric",
+      value: own?.material?.kind === "fabric" ? t(own.material.name) : ownImage ? t("Your own texture") : t("Choose a fabric or upload your own"),
+      swatch: own?.material?.kind === "fabric" || ownImage ? { url: own!.mapUrl } : null,
+      body: (
+        <MaterialPicker plain mode="fabric" edit={partEdit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onResetPart}
+          upload={
+            <div className="space-y-3">
+              <CustomTexture edit={partEdit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={endPreview} />
+              {ownImage && partEdit?.fit === "tile" && (
+                <details className="group rounded-xl border border-slate-200">
+                  <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                    {t("Advanced settings")}
+                    <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+                  </summary>
+                  <div className="px-2.5 pb-2.5"><PatternPlacement edit={partEdit} onPattern={onPattern} /></div>
+                </details>
+              )}
+            </div>
+          } />
+      ),
+    };
+    const paintAction: InspectorAction = {
+      id: "paint", icon: Paintbrush, label: family === "wood" ? "Paint & colour" : family === "fabric" ? "Fabric colour" : "Colour",
+      value: coat ? t(coat.color_name ?? coat.color ?? "") : t(family === "fabric" ? "The fabric's own colour" : "No paint"),
+      swatch: coat?.color ? { color: coat.color } : null,
+      body: <MaterialPicker plain mode="paint" terms={family === "fabric" ? "fabric" : "paint"} edit={partEdit} area={area} onPick={onPaintPart} onUnpaint={onUnpaint} onLive={previewColour} />,
+    };
+    const woodBody = (
+      <div className="space-y-3">
+        {woodParts.length === 0 && boardParts.length > 0 && <p className="text-xs text-slate-500">{t("The painted parts keep their paint: the wood you choose is what they are made of (and priced as).")}</p>}
+        {woodParts.length > 0 && woodKept > 0 && <p className="text-xs text-slate-500">{t("Wood goes on the wooden parts only: {n} painted or other-material parts keep their finish.", { n: woodKept })}</p>}
+        <MaterialPicker plain mode="wood" edit={woodEdit} area={woodArea} woodVendor={woodVendor} woodModel={woodModel} onPick={onWood} />
+      </div>
+    );
+    const offered = slot && selection.length === 1 && takesVariants(slot) ? (slot.variants ?? []).filter((v) => v.offered !== false) : [];
+    const shapeAction: InspectorAction | null = slot && offered.length ? {
+      id: "shape", icon: Shapes, label: "Shape",
+      value: t(offered.find((v) => v.id === choices[slot.id])?.name ?? "Original"),
+      body: <PartVariants key={slot.id} flat variants={offered} onValidate={(url) => variantFileProblem(slot, url, slot.variants ?? [], t)} chosen={choices[slot.id] ?? null} busy={variantBusy} error={variantError} onChoose={(variant) => chooseVariant(slot, variant)} onChange={(next) => setPartVariants(slot.id, next)} />,
+    } : null;
+    const partActions = (
+      family === "wood" ? [{ id: "part-wood", icon: Trees, label: "Wood type", value: woodName, note: "All wooden parts", swatch: woodEdit?.mapUrl ? { url: woodEdit.mapUrl } : null, body: woodBody } as InspectorAction, paintAction]
+      : family === "fabric" ? [fabricAction, paintAction]
+      : family ? [paintAction] // glass, metal, stone: their colour only
+      : []
+    ).concat(shapeAction ? [shapeAction] : []);
+    const pieceActions: InspectorAction[] = [
+      ...(woodParts.length + boardParts.length > 0 && family !== "wood" ? [{ id: "wood", icon: Trees, label: "Wood type", value: woodName, note: "All wooden parts", swatch: woodEdit?.mapUrl ? { url: woodEdit.mapUrl } : null, body: woodBody }] : []),
+      ...(actions ? [{ id: "size", icon: Ruler, label: "Dimensions", value: size ? `${sizeCm(size)} ${t("cm")}` : null, body: actions }] : []),
+      ...(shopper ? [{
+        id: "add", icon: SquarePlus, label: "Add parts", value: partsEditor.added.length ? t("{n} added", { n: partsEditor.added.length }) : t("Shelves, drawers, legs…"),
+        body: (
+          <AddComponentsPanel allowed={addable} editor={partsEditor} selected={selected} mpu={realScale} unit={guideUnit} focus={dimFocus}
+            onPaint={() => openView(null)}
+            parts={slots.map((item) => ({ id: item.id, name: item.name, box: new Box3().setFromObject(item.mesh) }))}
+            movers={(anim?.animations ?? []).filter((a) => a.enabled && !partsEditor.added.some((x) => x.id === a.component && x.type === "custom_piece")).map((a) => ({ id: a.component, label: a.label }))}
+            onCopyMaterial={copyMaterial} />
+        ),
+      } as InspectorAction] : []),
+    ];
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,#ffffff_0%,#f8fafc_55%,#f1f5f9_100%)]">
         {/* One slim top bar (never over the 3D view). Start: the title. Centre: the view tools, grouped. End: Save, Get
@@ -2872,8 +3018,8 @@ export function ModelViewer({
             <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70 lg:hidden" aria-hidden />
             <span className="flex lg:hidden">
               <CamButton icon={Layers} label="Parts" hint="Every part: pick, hide or remove" onClick={() => (partsOpen && inspectorOpen ? close() : showParts())} on={partsOpen && inspectorOpen} />
-              <CamButton icon={Palette} label="Materials & colours" onClick={() => (tab === "properties" && !partsOpen ? close() : open("properties"))} on={tab === "properties" && !partsOpen} />
-              {actions && <CamButton icon={SlidersHorizontal} label={actionsLabel} onClick={() => (tab === "actions" && !partsOpen ? close() : open("actions"))} on={tab === "actions" && !partsOpen} />}
+              <CamButton icon={Palette} label="Customise" onClick={() => (tab === "properties" && !partsOpen && view !== "size" ? close() : openView(null))} on={tab === "properties" && !partsOpen && view !== "size"} />
+              {actions && <CamButton icon={SlidersHorizontal} label="Dimensions" onClick={() => (view === "size" && tab === "properties" && !partsOpen ? close() : openView("size"))} on={view === "size" && tab === "properties" && !partsOpen} />}
             </span>
             <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70" aria-hidden />
             <CamButton icon={ZoomOut} label="Zoom out" hint="Or pinch / scroll" onClick={() => zoom(false)} wide />
@@ -2915,8 +3061,8 @@ export function ModelViewer({
               <div className={`hidden flex-col items-center gap-1 py-2 ${railed ? "lg:flex" : ""}`}>
                 <PanelIcon icon={PanelRightOpen} label="Expand panel" onClick={() => setRailed(false)} mirror />
                 <PanelIcon icon={Layers} label="Parts" onClick={showParts} on={partsOpen} />
-                <PanelIcon icon={Palette} label="Materials & colours" onClick={() => open("properties")} on={tab === "properties"} />
-                {actions && <PanelIcon icon={SlidersHorizontal} label={actionsLabel} onClick={() => open("actions")} on={tab === "actions"} />}
+                <PanelIcon icon={Palette} label="Customise" onClick={() => openView(null)} on={tab === "properties" && view !== "size"} />
+                {actions && <PanelIcon icon={SlidersHorizontal} label="Dimensions" onClick={() => openView("size")} on={view === "size"} />}
               </div>
               <div className={`flex min-h-0 flex-1 flex-col ${railed ? "lg:hidden" : ""}`}>
                 {partsOpen ? (
@@ -2935,7 +3081,8 @@ export function ModelViewer({
                   </>
                 ) : (
                 <>
-                <div className="flex shrink-0 items-center gap-1.5 px-3 pb-2 lg:pt-3">
+                {/* Phones: inside an action the subpage's own header takes this row's place (room for its controls). */}
+                <div className={`flex shrink-0 items-center gap-1.5 px-3 pb-2 lg:pt-3 ${view ? "max-lg:hidden" : ""}`}>
                   <button type="button" onClick={showParts} title={t("Every part: pick, hide or remove")} className="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-brand-navy pe-2 ps-3 text-[13px] font-semibold text-white shadow-[0_4px_12px_rgba(27,34,48,0.18)] transition hover:bg-brand-navy-hover"><Layers className="size-4" aria-hidden />{t("Parts")}<span className="rounded-md bg-white/15 px-1.5 text-[11px] tabular-nums">{list.length}</span></button>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-semibold text-brand-navy">{name}</p>
@@ -2949,31 +3096,35 @@ export function ModelViewer({
                   <span className="max-lg:hidden"><PanelIcon icon={PanelRightClose} label="Fold the panel" onClick={() => setRailed(true)} mirror /></span>
                   <span className="lg:hidden"><PanelIcon icon={X} label="Close" onClick={close} /></span>
                 </div>
-                <div role="tablist" aria-label={t("Customise")} className="mx-3 flex shrink-0 gap-0.5 rounded-xl bg-slate-100 p-[3px]">
-                  <button type="button" role="tab" aria-selected={tab === "properties"} onClick={() => open("properties")} className={seg(tab === "properties")}>{t("Materials & colours")}</button>
-                  {actions && <button type="button" role="tab" aria-selected={tab === "actions"} onClick={() => open("actions")} className={seg(tab === "actions")}>{t(actionsLabel)}</button>}
-                </div>
-                <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-4 [scrollbar-width:thin] ${sheet === "peek" ? "max-lg:hidden" : ""}`}>
-                  {tab === "properties" && (
-                    <div className="space-y-4">
-                      {applyTo.length > 1 && (
-                        <div className="space-y-1.5">
-                          <p className="text-xs font-semibold text-slate-500">{t("Apply to")}</p>
-                          <div role="radiogroup" aria-label={t("Apply to")} className="flex gap-1 rounded-xl bg-slate-100 p-1">
-                            {applyTo.map((option) => (
-                              <button key={option.label} type="button" role="radio" aria-checked={same(option.members)} onClick={() => selectAll(option.members)} className={`flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] transition ${same(option.members) ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)] ring-2 ring-brand-amber" : "text-slate-500 hover:bg-white/60 hover:text-brand-navy"}`}>
-                                {same(option.members) && <Check className="size-3.5 shrink-0 text-brand-amber" strokeWidth={3} aria-hidden />}
-                                <span className="truncate">{t(option.label)}</span>
-                                {option.members.length > 1 && <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] tabular-nums text-slate-600">{option.members.length}</span>}
-                              </button>
-                            ))}
-                          </div>
+                <div key={view ?? "home"} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2 [scrollbar-width:thin] ${sheet === "peek" ? "max-lg:hidden" : ""}`}>
+                  <Inspector
+                    view={view}
+                    // Phones: an action gets the drawer's tall height (the model stays in view above it); its home, half.
+                    onView={(id) => { setView(id); setSheet(id ? "full" : "half"); }}
+                    part={slot ? { name: selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : partLabel(t, slot.name, slot.nameAr), kind: t(family === "wood" ? "Wood" : family === "glass" ? "Glass" : family === "metal" ? "Metal" : family === "stone" ? "Stone" : "Upholstery"), value: lookName, swatch: own?.mapUrl ? { url: own.mapUrl } : own?.color ? { color: own.color } : family === "wood" && woodEdit?.mapUrl ? { url: woodEdit.mapUrl } : { color: `#${standard(slotMaterial(slot))?.color.getHexString() ?? "cccccc"}` } } : null}
+                    partActions={partActions}
+                    pieceActions={pieceActions}
+                    empty={<PartControls flat name={null} edit={null} onLibrary={onLibrary} onReset={onResetPart} canUndo={false} canRedo={false} onBrowse={showParts} />}
+                    top={applyTo.length > 1 && (
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-semibold text-slate-500">{t("Apply to")}</p>
+                        <div role="radiogroup" aria-label={t("Apply to")} className="flex gap-1 rounded-xl bg-slate-100 p-1">
+                          {applyTo.map((option) => (
+                            <button key={option.label} type="button" role="radio" aria-checked={same(option.members)} onClick={() => selectAll(option.members)} className={`flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] transition ${same(option.members) ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)] ring-2 ring-brand-amber" : "text-slate-500 hover:bg-white/60 hover:text-brand-navy"}`}>
+                              {same(option.members) && <Check className="size-3.5 shrink-0 text-brand-amber" strokeWidth={3} aria-hidden />}
+                              <span className="truncate">{t(option.label)}</span>
+                              {option.members.length > 1 && <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] tabular-nums text-slate-600">{option.members.length}</span>}
+                            </button>
+                          ))}
                         </div>
-                      )}
-                      <div className="divide-y divide-slate-100 [&>*:empty]:hidden [&>*]:py-4 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">{controls}</div>
-                    </div>
-                  )}
-                  {tab === "actions" && actions}
+                      </div>
+                    )}
+                    partFooter={own && (
+                      <button type="button" onClick={onResetPart} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-brand-navy">
+                        <RotateCcw className="size-3.5" aria-hidden /> {t("Back to its original look")}
+                      </button>
+                    )}
+                  />
                 </div>
                 </>
                 )}
@@ -3015,8 +3166,8 @@ export function ModelViewer({
               style={{ left: Math.min(menu.x, window.innerWidth - 252), top: Math.min(menu.y, window.innerHeight - 340) }}
             >
               <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold text-slate-500">{selection.length > 1 ? t("{n} parts selected", { n: selection.length }) : partLabel(t, menuSlot.name, menuSlot.nameAr)}</p>
-              <MenuItem onDone={() => setMenu(null)} icon={Palette} label={t("Change material and colour")} onClick={() => open("properties")} on />
-              {actions && <MenuItem onDone={() => setMenu(null)} icon={Ruler} label={t("Dimensions")} onClick={() => open("actions")} />}
+              <MenuItem onDone={() => setMenu(null)} icon={Palette} label={t("Change material and colour")} onClick={() => openView(null)} on />
+              {actions && <MenuItem onDone={() => setMenu(null)} icon={Ruler} label={t("Dimensions")} onClick={() => openView("size")} />}
               {menuMover && <MenuItem onDone={() => setMenu(null)} icon={DoorOpen} label={t(shownOpen(menuMover, openTarget[menuMover.id] ?? 0) ? "Close" : "Open")} onClick={() => toggleOpen(menuMover.id)} />}
               <MenuItem onDone={() => setMenu(null)} icon={EyeOff} label={t("Hide")} onClick={() => { toggle(menu.id, false); pick(null); setSheet("peek"); }} />
               <span className="mx-1.5 my-1 h-px bg-slate-100" aria-hidden />
