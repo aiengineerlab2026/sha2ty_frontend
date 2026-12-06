@@ -250,7 +250,7 @@ const MAPPING_LABEL = {
 
 /** How a repeating pattern sits on the part: its fit to the main face (exact physical size, or whole repeats so the
  * edges do not cut it at random), where it is anchored, and a quarter turn (stripes front-to-back or side-to-side). */
-function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: (patch: MaterialEdit) => void }) {
+export function PatternPlacement({ edit, onPattern }: { edit: MaterialEdit; onPattern: (patch: MaterialEdit) => void }) {
   const t = useT();
   const tiling = edit.tiling ?? (edit.fit === "tile" ? "complete" : "real");
   const align = edit.align ?? "center";
@@ -325,7 +325,7 @@ export function SizeSlider({ cm, onInput, onCommit, hint }: { cm: number; onInpu
   );
 }
 
-function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
+export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
   edit: MaterialEdit | null;
   onApply: (patch: MaterialEdit) => void;
   onTile?: (metres: number) => void;
@@ -378,25 +378,22 @@ function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
   };
   const tiled = custom && edit?.fit === "tile";
   return (
-    <div className="space-y-2.5 rounded-xl border border-slate-200 p-2.5">
-      <p className="text-[13px] font-semibold text-brand-navy">{t("Your image")}</p>
-      <div className="flex gap-2">
-        <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-brand-navy hover:bg-slate-100">
-          <ImageUp className="size-4" aria-hidden />
-          {t(custom ? "Use another photo" : "Upload texture")}
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
-        </label>
-        <button type="button" onClick={() => void pasteFromClipboard()} title={t("Paste an image you copied (or press Ctrl/⌘+V)")} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-brand-navy hover:bg-slate-50">
-          <ClipboardPaste className="size-3.5" aria-hidden /> {t("Paste")}
-        </button>
-      </div>
-      {custom && edit?.mapUrl && (
-        <div className="flex items-center gap-2">
-          {/* eslint-disable-next-line @next/next/no-img-element -- the texture on the part */}
-          <img src={edit.mapUrl} alt="" className="size-12 shrink-0 rounded-lg bg-slate-100 object-cover" />
-          {edit.origin === "ai" && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800 ring-1 ring-violet-200">{t("AI approximation")}</span>}
-        </div>
-      )}
+    <div className="space-y-3">
+      {/* The obvious way in: a big target for a photo of any fabric or pattern; paste works too. */}
+      <label className="group flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed border-brand-amber/50 bg-brand-amber-soft/30 p-3 transition hover:border-brand-amber hover:bg-brand-amber-soft/60">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-amber text-brand-navy shadow-[0_4px_12px_rgba(242,163,58,0.35)]" aria-hidden>
+          <ImageUp className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-bold text-brand-navy">{t(custom ? "Upload another texture" : "Upload your own texture")}</span>
+          <span className="block text-xs text-slate-600">{t("A photo of any fabric or pattern · PNG, JPG or WEBP")}</span>
+        </span>
+        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+      </label>
+      <button type="button" onClick={() => void pasteFromClipboard()} title={t("Paste an image you copied (or press Ctrl/⌘+V)")} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-brand-navy">
+        <ClipboardPaste className="size-3.5" aria-hidden /> {t("Or paste a copied image")}
+      </button>
+      {custom && edit?.origin === "ai" && <span className="inline-block rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-800 ring-1 ring-violet-200">{t("AI approximation")}</span>}
       {tiled && onTile && (
         <SizeSlider
           cm={Math.round((edit?.tile ?? 0.3) * 1000) / 10}

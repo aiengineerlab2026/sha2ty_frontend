@@ -236,7 +236,7 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
   return (
     // Not modal and off to the side: the part stays in view (and can be turned) while the slider sizes the image on it.
     <Dialog modal={false} open={Boolean(file)} onOpenChange={(open) => !open && busy !== "apply" && onClose()}>
-      <DialogContent onInteractOutside={(e) => e.preventDefault()} className="flex max-h-[calc(100dvh-1rem)] w-full flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:max-w-md lg:top-20 lg:left-6 lg:max-h-[calc(100dvh-6rem)] lg:translate-x-0 lg:translate-y-0">
+      <DialogContent onInteractOutside={(e) => e.preventDefault()} className="flex max-h-[calc(100dvh-1rem)] w-full flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:max-w-md max-lg:top-auto max-lg:bottom-0 max-lg:max-h-[58dvh] max-lg:max-w-full max-lg:translate-y-0 max-lg:rounded-b-none lg:top-20 lg:left-6 lg:max-h-[calc(100dvh-6rem)] lg:translate-x-0 lg:translate-y-0">
         <div className="border-b border-gray-200 px-4 py-3 pe-12">
           <DialogTitle className="text-lg font-bold text-brand-navy">{t("Apply your image")}</DialogTitle>
           <DialogDescription className="mt-0.5 text-[13px] text-gray-500">{t("It is shown on the part now. Size it, then apply.")}</DialogDescription>
@@ -244,7 +244,7 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
           {/* The image */}
-          <div className="relative flex h-48 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-[#F7F8FA]">
+          <div className="relative flex h-24 items-center sm:h-48 justify-center overflow-hidden rounded-xl border border-gray-200 bg-[#F7F8FA]">
             {source && (
               tile
                 ? <div className="absolute inset-0" style={{ backgroundImage: `url(${source})`, backgroundSize: `${Math.max(16, Math.min(320, 4 * cm))}px ${Math.max(16, Math.min(320, 4 * cm)) * aspect}px`, backgroundRepeat: "repeat", backgroundPosition: "center" }} role="img" aria-label={t("Your image, repeated")} />
