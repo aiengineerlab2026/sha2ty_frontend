@@ -91,7 +91,8 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
 }) {
   const t = useT();
   const [mode, setMode] = useState<"tile" | "single">(initialMode);
-  const [enhance, setEnhance] = useState(false);
+  // A fabric photo becomes one seamless repeating tile (the extraction) unless the person turns it off.
+  const [enhance, setEnhance] = useState(true);
   const [method, setMethod] = useState<Method>("standard");
   const [redraw, setRedraw] = useState(false);
   const [kind, setKind] = useState<Kind>("auto");
@@ -173,6 +174,15 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
     }
   }, [file, t]);
   const options = (patch: Partial<Options> = {}): Options => ({ mode, method, redraw, kind, direction, quad: manual ? quad : null, repeat, light, glare, relief, ...patch });
+  // The tile is read out of the photo as soon as it is chosen (after this render, not inside it).
+  useEffect(() => {
+    if (!file || !enhance) return;
+    let live = true;
+    void Promise.resolve().then(() => (live ? extract(options()) : undefined));
+    return () => {
+      live = false;
+    };
+  }, [file]); // eslint-disable-line react-hooks/exhaustive-deps -- once per photo
 
   // What goes on the part: the image as uploaded, or the cleaned-up one.
   const cleaned = enhance && result ? result : null;
@@ -277,8 +287,8 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
           <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 p-3 text-[13px] text-gray-700">
             <input type="checkbox" checked={enhance} onChange={(e) => { setEnhance(e.target.checked); if (e.target.checked && !result) void extract(options()); }} className="mt-0.5 size-4 accent-[#EA580C]" />
             <span>
-              <span className="block font-semibold text-gray-800">{t("Clean up the photo")}</span>
-              <span className="block text-[11px] leading-snug text-gray-500">{t("Straighten it, even out the light and make a seamless repeat. Off: your image is used exactly as it is.")}</span>
+              <span className="block font-semibold text-gray-800">{t("Make a seamless tile from the photo")}</span>
+              <span className="block text-[11px] leading-snug text-gray-500">{t("Finds the fabric's repeating pattern, straightens it and evens out the light, so it repeats without seams. Off: your photo is used exactly as it is.")}</span>
             </span>
           </label>
           {enhance && failed.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900">{t("The clean-up did not pass all its checks (see Advanced settings). Approve it there, or turn the clean-up off to use your image as it is.")}</p>}

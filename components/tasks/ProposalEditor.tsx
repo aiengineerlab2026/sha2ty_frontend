@@ -49,7 +49,7 @@ export function ProposalEditor({ taskId }: { taskId: string }) {
   useEffect(() => {
     void authSession().then(async ({ data }) => {
       if (!data.session) {
-        router.push(`/vendor/login?next=${encodeURIComponent(location.pathname)}`);
+        router.push(`/login?next=${encodeURIComponent(location.pathname)}`);
         return;
       }
       setUserId(data.session.user.id);

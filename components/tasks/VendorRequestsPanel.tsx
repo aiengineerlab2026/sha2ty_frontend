@@ -7,6 +7,7 @@ import { ArrowRight, CalendarDays, Hammer, Package, Wallet } from "lucide-react"
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { TaskRow } from "@/lib/tasks";
+import { mySummaries, stage, type Summary } from "@/lib/implementation";
 
 const SHOWN = 5;
 
@@ -17,9 +18,19 @@ export function VendorRequestsPanel() {
   const [tasks, setTasks] = useState<TaskRow[] | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Projects this vendor was hired for (with an agreement): the ones waiting on them first.
+  const [projects, setProjects] = useState<{ task: TaskRow; summary: Summary }[]>([]);
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
+    void mySummaries().then(async (sums) => {
+      const ids = Object.keys(sums);
+      if (!ids.length) return;
+      const { data } = await supabase().from("freelance_tasks").select("*").in("id", ids);
+      const rows = ((data ?? []) as TaskRow[]).map((task) => ({ task, summary: sums[task.id] })).filter((r) => r.summary.status === "active" || r.summary.status === "paused");
+      rows.sort((a, b) => Number(!a.summary.vendor_next) - Number(!b.summary.vendor_next) || b.summary.updated_at.localeCompare(a.summary.updated_at));
+      setProjects(rows);
+    });
     void supabase()
       .from("freelance_tasks")
       .select("*", { count: "exact" })
@@ -34,6 +45,32 @@ export function VendorRequestsPanel() {
   }, []);
 
   return (
+    <>
+    {projects.length > 0 && (
+      <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-semibold text-brand-navy">{t("Active projects")}</h2>
+        <p className="mt-1 text-sm text-slate-500">{t("Requests you were hired for, with their current milestone.")}</p>
+        <ul className="mt-4 divide-y divide-slate-100">
+          {projects.map(({ task, summary }) => {
+            const now = stage(summary, "vendor");
+            return (
+              <li key={task.id}>
+                <Link href={`/tasks/${task.id}`} className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2.5 transition hover:bg-slate-50">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-brand-navy">{task.title}</span>
+                    <span className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                      <span className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-brand-amber" style={{ width: `${now.percent}%` }} /></span>
+                      {t(now.label)}
+                    </span>
+                  </span>
+                  {now.action ? <span className="shrink-0 rounded-full bg-[#F59E0B] px-2.5 py-1 text-xs font-bold text-white">{t(now.action)}</span> : <span className="shrink-0 text-xs text-slate-400">{t(now.waiting ?? now.label)}</span>}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    )}
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -77,5 +114,6 @@ export function VendorRequestsPanel() {
         })}
       </ul>
     </section>
+    </>
   );
 }

@@ -5,7 +5,7 @@ import { CARPETS_ENABLED, WINDOWS_ENABLED } from "@/lib/features";
 import { setLocale, useLocale, useT } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Check, ChevronDown, LogOut, Menu, PackageCheck, Shapes, Shield } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { getUser, logout, onAuthChange, type AuthUser } from "@/lib/auth/client";
@@ -24,10 +24,8 @@ const GET_APP = "#get-app";
 /** Guests and customers: the catalogue, the plan builder and their requests. */
 const CATALOG_NAV: NavItem[] = [
   { href: "/catalog/models", label: "Models" },
-  { href: "/catalog/paints", label: "Paints" },
   ...(CARPETS_ENABLED ? [{ href: "/catalog/carpets", label: "Carpets" }] : []),
   ...(WINDOWS_ENABLED ? [{ href: "/catalog/windows", label: "Windows" }] : []),
-  { href: "/plan", label: "Plan" },
   { href: "/tasks", label: "Requests" },
   { href: GET_APP, label: "Get the app" },
 ];
@@ -51,7 +49,6 @@ function activeHref(pathname: string, nav: NavItem[]) {
 // ponytail: `vendor` kept so callers compile; the header is the same for everyone now.
 export function Header({ actions }: { vendor?: VendorProfile | null; actions?: ReactNode }) {
   const t = useT();
-  const router = useRouter();
   const pathname = usePathname();
   const [getApp, setGetApp] = useState(false);
   // Anyone signed in (customer or vendor).
@@ -112,12 +109,10 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
       .catch(() => setAdmin(false));
   }, [user]);
 
-  const signOut = async () => {
+  const signOut = () => {
     setAdmin(false);
     setUser(null);
-    await logout();
-    router.push("/");
-    router.refresh();
+    return logout();
   };
 
   return (
@@ -219,7 +214,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
             </>
           ) : (
             <>
-              <Link href={`/vendor/login${here}`} className="hidden h-9 items-center rounded-lg px-3 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy sm:inline-flex">
+              <Link href={`/login${here}`} className="hidden h-9 items-center rounded-lg px-3 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy sm:inline-flex">
                 {t("Log in")}
               </Link>
               <Link
@@ -344,7 +339,7 @@ function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, who, acc
             {/* On phones the bar shows only Sign up; Log in lives here. */}
             <DropdownMenuSeparator className="sm:hidden" />
             <DropdownMenuItem asChild className="sm:hidden">
-              <Link href="/vendor/login" className="cursor-pointer">
+              <Link href="/login" className="cursor-pointer">
                 {t("Log in")}
               </Link>
             </DropdownMenuItem>
@@ -445,7 +440,6 @@ function EgyptFlag() {
  * opening their pages, the main sections and sign out (guests: log in / sign up). */
 export function AccountMenu() {
   const t = useT();
-  const router = useRouter();
   const pathname = usePathname();
   const rtl = useLocale() === "ar";
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -477,22 +471,18 @@ export function AccountMenu() {
           </>
         )}
         <DropdownMenuItem asChild className={item}><Link href="/catalog/models">{t("Models")}</Link></DropdownMenuItem>
-        <DropdownMenuItem asChild className={item}><Link href="/plan">{t("Plan")}</Link></DropdownMenuItem>
         {user && <DropdownMenuItem asChild className={item}><Link href="/tasks">{t("Requests")}</Link></DropdownMenuItem>}
         <DropdownMenuSeparator />
         {user ? (
           <DropdownMenuItem
             className={`${item} text-red-600`}
-            onSelect={() => void logout().then(() => {
-              router.push("/");
-              router.refresh();
-            })}
+            onSelect={() => void logout()}
           >
             <LogOut className="size-4" aria-hidden />{t("Sign out")}
           </DropdownMenuItem>
         ) : (
           <>
-            <DropdownMenuItem asChild className={item}><Link href={`/vendor/login${next}`}>{t("Log in")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={item}><Link href={`/login${next}`}>{t("Log in")}</Link></DropdownMenuItem>
             <DropdownMenuItem asChild className={`${item} font-semibold`}><Link href={`/vendor/signup${next}`}>{t("Sign up")}</Link></DropdownMenuItem>
           </>
         )}

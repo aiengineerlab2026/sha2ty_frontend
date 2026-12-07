@@ -12,7 +12,20 @@ function base(): string {
 
 export const API = base();
 
-export const apiFetch = (path: string, init: RequestInit = {}) => fetch(`${API}${path}`, { credentials: "include", ...init });
+let inFlight = new AbortController();
+
+/** Every pending API call, signal-wise: `abortRequests()` cancels them all (signing out). */
+export function requestSignal(own?: AbortSignal | null): AbortSignal {
+  return own ? AbortSignal.any([own, inFlight.signal]) : inFlight.signal;
+}
+
+export function abortRequests() {
+  inFlight.abort();
+  inFlight = new AbortController();
+}
+
+export const apiFetch = (path: string, init: RequestInit = {}) =>
+  fetch(`${API}${path}`, { credentials: "include", ...init, signal: requestSignal(init.signal) });
 
 /** A stored file link. Local dev has advertised :8010 while this app calls :8000; load the file from the API that is up. */
 export function assetUrl(url: string): string {

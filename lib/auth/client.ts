@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "@/lib/api";
+import { abortRequests, apiFetch } from "@/lib/api";
 /**
  * Browser auth. The session is two httpOnly cookies set by the backend's /api/auth (access JWT + refresh token),
  * so nothing here can read a token: it asks the server who is signed in, and every Supabase /
@@ -59,9 +59,21 @@ export async function login(email: string, password: string) {
   return result;
 }
 
+const USER_KEYS = /^shatably\.(cart\.|lastPlan$|pendingPlan$)/;
+
+/** Signs out, then drops everything of the user's in this tab: pending requests, their saved keys, and (by loading
+ * the home page afresh) every in-memory store. Display preferences such as the language stay. */
 export async function logout() {
+  abortRequests();
   await post("logout");
-  await changed();
+  try {
+    Object.keys(localStorage).filter((k) => USER_KEYS.test(k)).forEach((k) => localStorage.removeItem(k));
+    sessionStorage.clear();
+  } catch {
+    // blocked storage: nothing was saved there
+  }
+  current = null;
+  window.location.replace("/");
 }
 
 export const requestPasswordReset = (email: string, redirectTo: string) => post("recover", { email, redirectTo });

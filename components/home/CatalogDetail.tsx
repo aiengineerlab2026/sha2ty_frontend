@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Box, Check, ChevronLeft, Images, Info, LayoutGrid, Paintbrush, PencilRuler, ShoppingCart, Tag } from "lucide-react";
+import { ArrowLeft, Box, Check, ChevronLeft, Images, Info, Paintbrush, PencilRuler, ShoppingCart } from "lucide-react";
 import { addToCart, type CartLine } from "@/lib/cart";
 import { Header } from "@/components/shatably/Header";
 import { safeHtml } from "@/components/plan/ModelDetails";
@@ -65,24 +65,28 @@ export function CatalogDetail({ kind, id }: { kind: CatalogKind; id: string }) {
   }, [kind, id]);
 
   return (
-    <div className="min-h-full bg-[#F8F9FA]">
+    // Wide screens: exactly the window's height (no page scroll); the details column scrolls on its own.
+    <div className="min-h-full bg-[#F8F9FA] lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
       <Header vendor={vendor} />
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">
+      <main className="mx-auto w-full max-w-[1800px] px-4 py-6 sm:px-6 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:px-10 lg:pb-5 lg:pt-4">
         <BackLink />
         {error && <p className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
         {!item && !error && <p className="mt-6 text-sm text-slate-500">{t("Loading…")}</p>}
-        {item?.kind === "models" && <ModelView model={item.data} signedIn={signedIn} />}
-        {item?.kind === "paints" && <PaintView paint={item.data} signedIn={signedIn} />}
-        {item?.kind === "carpets" && <CarpetView carpet={item.data} signedIn={signedIn} />}
-        {item?.kind === "windows" && <WindowView win={item.data} signedIn={signedIn} />}
-        {/* Stars and comments from shoppers, for every kind of catalogue item. */}
-        {item && <Reviews kind={({ models: "model", paints: "paint", carpets: "carpet", windows: "window" } as const)[item.kind]} itemId={item.data.id} />}
+        {(() => {
+          if (!item) return null;
+          // Stars and comments from shoppers, for every kind of catalogue item: in the details column.
+          const reviews = <Reviews kind={({ models: "model", paints: "paint", carpets: "carpet", windows: "window" } as const)[item.kind]} itemId={item.data.id} stacked />;
+          if (item.kind === "models") return <ModelView model={item.data} signedIn={signedIn} reviews={reviews} />;
+          if (item.kind === "paints") return <PaintView paint={item.data} signedIn={signedIn} reviews={reviews} />;
+          if (item.kind === "carpets") return <CarpetView carpet={item.data} signedIn={signedIn} reviews={reviews} />;
+          return <WindowView win={item.data} signedIn={signedIn} reviews={reviews} />;
+        })()}
       </main>
     </div>
   );
 }
 
-function ModelView({ model, signedIn }: { model: CatalogModel; signedIn: boolean }) {
+function ModelView({ model, signedIn, reviews }: { model: CatalogModel; signedIn: boolean; reviews: ReactNode }) {
   const t = useT();
   const photos = useMemo(() => [...new Set([model.thumbnail, ...(model.variants ?? [])].filter((u): u is string => Boolean(u)))], [model]);
   const [shown, setShown] = useState<"3d" | number>(photos.length || !model.glb_url ? 0 : "3d");
@@ -95,6 +99,7 @@ function ModelView({ model, signedIn }: { model: CatalogModel; signedIn: boolean
   return (
     <Layout
       signedIn={signedIn}
+      reviews={reviews}
       media={
         <div className="space-y-3">
           {shown === "3d" ? (
@@ -176,12 +181,13 @@ function ModelView({ model, signedIn }: { model: CatalogModel; signedIn: boolean
   );
 }
 
-function PaintView({ paint, signedIn }: { paint: Paint; signedIn: boolean }) {
+function PaintView({ paint, signedIn, reviews }: { paint: Paint; signedIn: boolean; reviews: ReactNode }) {
   const t = useT();
   const floor = paint.surface === "floor";
   return (
     <Layout
       signedIn={signedIn}
+      reviews={reviews}
       media={<PaintMedia paint={paint} />}
       price={paint.price == null ? null : formatPrice(Number(paint.price), paint.price_unit ?? "m2")}
       tag={floor ? t("Floor finish") : paint.kind === "color" ? t("Wall paint") : t("Wall texture")}
@@ -199,11 +205,12 @@ function PaintView({ paint, signedIn }: { paint: Paint; signedIn: boolean }) {
   );
 }
 
-function CarpetView({ carpet, signedIn }: { carpet: Carpet; signedIn: boolean }) {
+function CarpetView({ carpet, signedIn, reviews }: { carpet: Carpet; signedIn: boolean; reviews: ReactNode }) {
   const t = useT();
   return (
     <Layout
       signedIn={signedIn}
+      reviews={reviews}
       media={<CutoutMedia kind="carpet" id={carpet.id} image={carpet.image_url} name={carpet.name} />}
       tag={t("Carpet")}
       price={carpet.price == null ? null : formatPrice(Number(carpet.price), carpet.price_unit ?? "item")}
@@ -220,11 +227,12 @@ function CarpetView({ carpet, signedIn }: { carpet: Carpet; signedIn: boolean })
   );
 }
 
-function WindowView({ win, signedIn }: { win: WindowItem; signedIn: boolean }) {
+function WindowView({ win, signedIn, reviews }: { win: WindowItem; signedIn: boolean; reviews: ReactNode }) {
   const t = useT();
   return (
     <Layout
       signedIn={signedIn}
+      reviews={reviews}
       media={<CutoutMedia kind="window" id={win.id} image={win.image_url} name={win.name} />}
       tag={t("Window")}
       price={win.price == null ? null : formatPrice(Number(win.price), win.price_unit ?? "item")}
@@ -275,8 +283,11 @@ function Layout({
   primary,
   secondaryCart,
   after,
+  reviews,
   children,
 }: {
+  /** Shoppers' stars and comments, at the end of the details column. */
+  reviews?: ReactNode;
   /** The vendor's public page and city, beside their name. */
   tagHref?: string;
   tagPlace?: string;
@@ -302,9 +313,11 @@ function Layout({
 }) {
   const t = useT();
   return (
-    <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-12">
-      <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">{media}</div>
-      <div className="flex min-w-0 flex-col gap-6">
+    // Two columns on wide screens: the pictures stay put, everything else (details, actions, reviews) scrolls beside
+    // them in its own column. Narrow screens: one column, the page scrolls.
+    <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-10">
+      <div className="min-w-0 lg:max-h-full lg:self-start lg:overflow-y-auto [scrollbar-width:none]">{media}</div>
+      <div className="flex min-w-0 flex-col gap-6 *:shrink-0 lg:-me-3 lg:overflow-y-auto lg:overflow-x-hidden lg:overscroll-contain lg:pb-6 lg:pe-3 [scrollbar-gutter:stable] [scrollbar-width:thin]">
         <div>
           {/* Who makes it, then the name and the price cue. */}
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500">
@@ -316,13 +329,8 @@ function Layout({
             {tagPlace && <span>· {tagPlace}</span>}
           </span>
           <h1 className="mt-2 text-[28px] font-bold leading-tight tracking-tight text-[#111827] sm:text-3xl"><bdi>{title}</bdi></h1>
-          {price ? (
-            <p className="mt-3 text-2xl font-bold tabular-nums text-[#111827]"><bdi>{price}</bdi></p>
-          ) : (
-            <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-800 ring-1 ring-amber-200/70">
-              <Tag className="size-4" aria-hidden /> {t("Price determined by vendor bids")}
-            </p>
-          )}
+          {/* A listed price when there is one; otherwise nothing (vendors price it in their offers). */}
+          {price && <p className="mt-3 text-2xl font-bold tabular-nums text-[#111827]"><bdi>{price}</bdi></p>}
           <div className="mt-4 text-[15px] leading-7 text-gray-600">{children}</div>
         </div>
 
@@ -352,19 +360,13 @@ function Layout({
         )}
 
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3">
             {primary ?? <AddToCart line={cart} />}
-            {/* Anyone can design; saving the plan asks guests to log in. */}
-            <Link
-              href="/plan"
-              className="inline-flex h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-5 text-sm font-semibold text-brand-navy shadow-xs transition hover:border-gray-300 hover:bg-gray-50"
-            >
-              <LayoutGrid className="size-4" aria-hidden /> {t("Use it in the plan builder")}
-            </Link>
-            {primary && secondaryCart && <div className="sm:col-span-2"><AddToCart line={cart} secondary /></div>}
+            {primary && secondaryCart && <AddToCart line={cart} secondary />}
           </div>
           {after}
         </div>
+        {reviews}
       </div>
     </div>
   );
@@ -389,11 +391,11 @@ function CustomiseButton({ modelId }: { modelId: string }) {
     <button
       type="button"
       onClick={() =>
-        void authSession().then(({ data }) => router.push(data.session ? target : `/vendor/login?next=${encodeURIComponent(target)}`))
+        void authSession().then(({ data }) => router.push(data.session ? target : `/login?next=${encodeURIComponent(target)}`))
       }
       className="inline-flex h-12 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-amber px-6 text-[15px] font-bold text-brand-navy shadow-[0_6px_18px_rgba(242,163,58,0.4)] transition hover:-translate-y-px hover:bg-[#e8952a] hover:shadow-[0_10px_24px_rgba(242,163,58,0.45)]"
     >
-      <Paintbrush className="size-4" aria-hidden /> {t("Customise and request bids")}
+      <Paintbrush className="size-4" aria-hidden /> {t("Design it your way")}
     </button>
   );
 }

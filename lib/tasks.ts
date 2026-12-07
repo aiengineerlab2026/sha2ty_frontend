@@ -80,6 +80,23 @@ export interface BidTerms {
   warranty: string;
   payment_terms: string;
   note: string;
+  /** Structured terms (supabase/implementation.sql). Set on new bids: accepting one freezes them into an agreement
+   * and starts the implementation milestones. Absent on older bids (their terms stay text in payment_terms). */
+  initial_payment_type?: "none" | "fixed" | "percent" | null;
+  initial_payment_value?: number | null;
+  material_provider?: "vendor" | "customer" | "shared" | null;
+  material_days?: number | null;
+  implementation_days?: number | null;
+  delivery_days?: number | null;
+  delivery_terms?: string;
+  remaining_payment_terms?: string;
+}
+
+/** A structured bid's initial payment in money (0 when none), as the database computes it. */
+export function bidInitial(bid: Pick<BidTerms, "initial_payment_type" | "initial_payment_value">, total: number): number {
+  if (bid.initial_payment_type === "fixed") return Math.round((bid.initial_payment_value ?? 0) * 100) / 100;
+  if (bid.initial_payment_type === "percent") return Math.round(total * (bid.initial_payment_value ?? 0)) / 100;
+  return 0;
 }
 
 export interface BidRow extends BidTerms {

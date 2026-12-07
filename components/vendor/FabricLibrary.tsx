@@ -100,7 +100,7 @@ export function FabricLibrary({ kind = "fabric" }: { kind?: MaterialKind }) {
     if (!supabaseConfigured()) return;
     void authSession().then(async ({ data }) => {
       if (!data.session) {
-        window.location.href = "/vendor/login";
+        window.location.href = "/login";
         return;
       }
       const id = data.session.user.id;

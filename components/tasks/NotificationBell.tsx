@@ -4,8 +4,9 @@ import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, MessageSquare } from "lucide-react";
+import { Bell, CircleDot, MessageSquare } from "lucide-react";
 import { onMessages, unreadMessages, vendorProfile, type Unread } from "@/lib/tasks";
+import { markNotificationsRead, myNotifications, NOTIFICATION_TEXT, type AppNotification } from "@/lib/implementation";
 
 /** In-app notifications: unread chat messages in the user's requests (a customer: from vendors, including their
  * questions before bidding; a vendor: from customers). Live over Realtime; each opens its conversation. */
@@ -18,10 +19,19 @@ export function NotificationBell({ me }: { me: string }) {
   const [toast, setToast] = useState<Unread | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(() => unreadMessages(me).then(setItems, () => undefined), [me]);
+  // Updates on the person's requests (payments, milestones, complaints: supabase/implementation.sql).
+  const [updates, setUpdates] = useState<AppNotification[]>([]);
+  const load = useCallback(() => Promise.all([unreadMessages(me).then(setItems, () => undefined), myNotifications().then(setUpdates)]), [me]);
   useEffect(() => {
     void load();
+    const every = setInterval(() => void load(), 60_000);
+    return () => clearInterval(every);
   }, [load, path]); // reading a chat marks it read: re-count on navigation
+  // Opening a request's page reads its updates.
+  useEffect(() => {
+    const seen = updates.filter((n) => n.task_id && path?.startsWith(`/tasks/${n.task_id}`)).map((n) => n.id);
+    if (seen.length) void markNotificationsRead(seen).then(() => setUpdates((list) => list.filter((n) => !seen.includes(n.id))));
+  }, [path, updates]);
 
   useEffect(
     () =>
@@ -65,15 +75,27 @@ export function NotificationBell({ me }: { me: string }) {
         className="relative inline-flex size-9 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
       >
         <Bell className="size-4" aria-hidden />
-        {items.length > 0 && (
-          <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-red-600 px-1 text-[10px] font-bold leading-4 text-white">{items.length > 9 ? "9+" : items.length}</span>
+        {items.length + updates.length > 0 && (
+          <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-red-600 px-1 text-[10px] font-bold leading-4 text-white">{items.length + updates.length > 9 ? "9+" : items.length + updates.length}</span>
         )}
       </button>
       {open && (
         <div className="absolute end-0 top-11 z-50 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
           <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-semibold text-brand-navy">{t("Notifications")}</p>
-          {items.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">{t("You're all caught up.")}</p>}
+          {items.length + updates.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">{t("You're all caught up.")}</p>}
           <ul className="max-h-96 overflow-y-auto">
+            {updates.map((n) => (
+              <li key={n.id}>
+                <Link href={n.task_id ? `/tasks/${n.task_id}` : "/tasks"} onClick={() => { setOpen(false); void markNotificationsRead([n.id]); }} className="flex gap-3 px-4 py-3 hover:bg-slate-50">
+                  <CircleDot className="mt-0.5 size-4 shrink-0 text-brand-amber" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block text-sm text-slate-800">{t(NOTIFICATION_TEXT[n.kind] ?? "Your request was updated")}</span>
+                    {n.task?.title && <span className="block truncate text-xs text-slate-500">{n.task.title}</span>}
+                    <span className="block text-[11px] text-slate-400">{new Date(n.created_at).toLocaleString()}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
             {items.map((m) => (
               <li key={m.id}>
                 <Link href={href(m)} onClick={() => setOpen(false)} className="flex gap-3 px-4 py-3 hover:bg-slate-50">

@@ -274,6 +274,8 @@ export interface CatalogModel {
   /** A wardrobe's open state (supabase/model_states.sql); glb_url is its closed state. */
   open_glb_url?: string | null;
   thumbnail: string | null;
+  /** The saved 3D model's own render, on a transparent background (null: only photos). */
+  render_url?: string | null;
   company_id: string;
   company: string;
   company_logo?: string | null;

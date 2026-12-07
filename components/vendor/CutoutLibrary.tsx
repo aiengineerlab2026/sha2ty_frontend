@@ -113,7 +113,7 @@ export function CutoutLibrary({ kind }: { kind: CutoutKind }) {
     void authSession()
       .then(async ({ data }) => {
         if (!data.session) {
-          window.location.href = "/vendor/login";
+          window.location.href = "/login";
           return;
         }
         const id = data.session.user.id;

@@ -12,7 +12,7 @@ import { formatPrice } from "@/lib/plan/pricing";
 import { supabaseConfigured } from "@/lib/supabase/client";
 
 const KIND = { model: "Furniture", carpet: "Carpet", wall: "Wall finish", floor: "Floor finish", window: "Window", door: "Door", fabric: "Fabric", paint: "Paint" } as const;
-const HREF: Partial<Record<keyof typeof KIND, string>> = { model: "models", carpet: "carpets", wall: "paints", floor: "paints", window: "windows" }; // doors have no catalogue page yet
+const HREF: Partial<Record<keyof typeof KIND, string>> = { model: "models", carpet: "carpets", window: "windows" }; // doors and paints have no catalogue page
 
 /** Bought items: every order the user placed since signing up, newest first. */
 export function OrdersPage() {
@@ -24,7 +24,7 @@ export function OrdersPage() {
     if (!supabaseConfigured()) return;
     void authSession().then(({ data }) => {
       if (!data.session) {
-        window.location.href = "/vendor/login?next=/orders";
+        window.location.href = "/login?next=/orders";
         return;
       }
       void fetchOrders().then(setOrders);

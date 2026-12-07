@@ -58,9 +58,12 @@ export const FURNITURE_TYPES: { id: string; label: string; words: RegExp }[] = [
   { id: "storage", label: "Wardrobes & storage", words: /wardrobe|cupboard|closet|cabinet|خزانة|دولاب|نيش/i },
   { id: "doors", label: "Doors", words: /door|باب/i },
 ];
-/** A listing's type: the vendor's (models.furniture_type), else read from its name. */
-export const furnitureType = (m: string | { title: string; furniture_type?: string | null }) =>
-  (typeof m === "string" ? null : m.furniture_type) ?? FURNITURE_TYPES.find((type) => type.words.test(typeof m === "string" ? m : m.title))?.id ?? null;
+/** A listing's type: the vendor's (models.furniture_type), else read from its name ("other" says nothing either:
+ * a wardrobe filed as "other" is still found under wardrobes). */
+export const furnitureType = (m: string | { title: string; furniture_type?: string | null }) => {
+  const given = typeof m === "string" ? null : m.furniture_type;
+  return (given && given !== "other" ? given : null) ?? FURNITURE_TYPES.find((type) => type.words.test(typeof m === "string" ? m : m.title))?.id ?? given ?? null;
+};
 
 /** What shoppers see: a listing its vendor did not hide (models.listed, also applied by the backend), with a name,
  * a picture and a full, plausible size (every side set, the longest at least 35 cm). */

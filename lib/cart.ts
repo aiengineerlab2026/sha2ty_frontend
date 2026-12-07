@@ -137,7 +137,7 @@ export async function addToCart(added: CartLine[]) {
   init();
   await ready;
   if (!owner) {
-    window.location.href = `/vendor/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    window.location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
     return;
   }
   write(merge(lines, added));

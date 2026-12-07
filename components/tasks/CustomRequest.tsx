@@ -57,7 +57,7 @@ export function CustomRequestForm() {
   useEffect(() => {
     void authSession().then(({ data }) => {
       if (!data.session) {
-        router.replace(`/vendor/login?next=${encodeURIComponent(`/tasks/new${window.location.search}`)}`);
+        router.replace(`/login?next=${encodeURIComponent(`/tasks/new${window.location.search}`)}`);
         return;
       }
       setMe(data.session.user.id);

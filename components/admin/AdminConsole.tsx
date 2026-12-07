@@ -7,6 +7,7 @@ import { Box, Check, Clock, Eye, LoaderCircle, LogOut, Mail, MapPin, Plus, Spark
 import { Button } from "@/components/ui/button";
 import { ReportButton } from "@/components/tasks/ReportButton";
 import { AdminTaskDetail } from "./AdminTaskDetail";
+import { CATEGORY, COMPLAINT_STATUS } from "@/components/tasks/Implementation";
 import { Logo } from "@/components/shatably/Logo";
 import { LanguageSwitch } from "@/components/shatably/Header";
 import { AdminWoods } from "./AdminWoods";
@@ -18,7 +19,7 @@ import type { VendorProfile } from "@/lib/vendor/types";
 type Status = NonNullable<VendorProfile["status"]>;
 
 /** Admins sign in on the same page as everyone else, then come back here. */
-const ADMIN_LOGIN = `/vendor/login?next=${encodeURIComponent("/admin")}`;
+const ADMIN_LOGIN = `/login?next=${encodeURIComponent("/admin")}`;
 
 const TABS: (Status | "all")[] = ["pending", "approved", "rejected", "all"];
 const LABEL: Record<Status | "all", string> = { pending: "Pending", approved: "Approved", rejected: "Rejected", all: "All" };
@@ -81,7 +82,7 @@ export function AdminRequests() {
 
   const signOut = async () => {
     await apiFetch("/api/auth/admin-logout", { method: "POST" });
-    router.push("/vendor/login");
+    router.push("/login");
   };
 
   const statusOf = (v: VendorProfile): Status => v.status ?? "approved";
@@ -308,6 +309,15 @@ function AdminTasks({ call }: { call: (path: string, init?: RequestInit) => Prom
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null); // the request whose details are open
+  // Complaints still being handled, and the console's unread notifications (new complaints and their updates).
+  type ComplaintRow = { id: string; task_id: string; category: string; status: string; raised_role: string; milestone: number; updated_at: string; task?: { title: string } };
+  const [complaints, setComplaints] = useState<ComplaintRow[]>([]);
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    call("/complaints").then((body) => body && setComplaints(body.complaints as ComplaintRow[]), () => undefined);
+    call("/notifications").then((body) => body && setUnread((body.notifications as unknown[]).length), () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
   const [deleting, setDeleting] = useState<string | null>(null);
   // Deleted from the database with its bids, chat, proposals and review (backend DELETE /api/admin/tasks/{id}).
   const remove = async (r: Row) => {
@@ -336,6 +346,31 @@ function AdminTasks({ call }: { call: (path: string, init?: RequestInit) => Prom
       <h2 className="text-lg font-semibold text-brand-navy">{t("Implementation requests")}</h2>
       <p className="mt-1 text-sm text-slate-500">{t("Customers' requests to have a model made. Open one to see it from the customer's side and every vendor's, or download its one-page report.")}</p>
       {opened && <AdminTaskDetail id={opened} call={call} onClose={() => setOpened(null)} />}
+      {(complaints.length > 0 || unread > 0) && (
+        <div className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-red-800">{t("Complaints to handle ({n})", { n: complaints.length })}</h3>
+            {unread > 0 && (
+              <button type="button" onClick={() => void call("/notifications/read", { method: "POST" }).then(() => setUnread(0))} className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-semibold text-white">
+                {t("{n} new · mark read", { n: unread })}
+              </button>
+            )}
+          </div>
+          <ul className="divide-y divide-red-100">
+            {complaints.map((c) => (
+              <li key={c.id}>
+                <button type="button" onClick={() => setOpened(c.task_id)} className="flex w-full flex-wrap items-center justify-between gap-2 py-2 text-start text-sm hover:bg-white/60">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-brand-navy">{c.task?.title ?? t("Request")}</span>
+                    <span className="block text-xs text-slate-500">{[t(CATEGORY[c.category as keyof typeof CATEGORY] ?? c.category), t("Milestone {n}", { n: c.milestone }), t(c.raised_role === "customer" ? "Customer" : "Vendor"), new Date(c.updated_at).toLocaleString()].join(" · ")}</span>
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">{t(COMPLAINT_STATUS[c.status as keyof typeof COMPLAINT_STATUS] ?? c.status)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {error && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
       {!rows && !error && <p className="mt-3 text-sm text-slate-500">{t("Loading…")}</p>}
       {rows && !rows.length && <p className="mt-3 text-sm text-slate-500">{t("No requests yet.")}</p>}

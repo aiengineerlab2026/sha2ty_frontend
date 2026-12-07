@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { VendorProfile } from "@/lib/vendor/types";
+import { PaymentMethods } from "./PaymentMethods";
 
 /** Vendor profile: company name, location and logo. */
 export function VendorSettings() {
@@ -33,7 +34,7 @@ export function VendorSettings() {
     void authSession()
       .then(async ({ data }) => {
         if (!data.session) {
-          window.location.href = "/vendor/login";
+          window.location.href = "/login";
           return;
         }
         const { data: profile } = await supabase().from("vendors").select("*").eq("id", data.session.user.id).maybeSingle();
@@ -174,6 +175,7 @@ export function VendorSettings() {
             {status && <p className={`text-sm ${status.ok ? "text-emerald-700" : "text-red-700"}`}>{status.text}</p>}
           </div>
         </form>
+        {vendor && <PaymentMethods />}
       </main>
     </div>
   );

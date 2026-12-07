@@ -62,10 +62,8 @@ function Plain({ children }: { title: string; defaultOpen?: boolean; children: R
   return <div className="space-y-3.5">{children}</div>;
 }
 
-// ponytail: fabric kinds from their names (English and Arabic); a kind column on fabrics is the upgrade path.
-const FABRIC_KINDS: [string, RegExp][] = [["velvet", /velvet|مخمل|قطيفة/i], ["linen", /linen|كتان/i], ["leather", /leather|جلد/i], ["boucle", /bou?cl/i], ["cotton", /cotton|قطن/i], ["chenille", /chenille|شانيل/i]];
-const CATEGORY_LABEL: Record<string, string> = { velvet: "Velvet", linen: "Linen", leather: "Leather", boucle: "Bouclé", cotton: "Cotton", chenille: "Chenille", other: "Other", natural: "Solid wood", engineered: "Engineered wood" };
-const categoryOf = (m: PartMaterialOption) => (m.kind === "wood" ? woodType(m.wood_type)?.class ?? "other" : FABRIC_KINDS.find(([, re]) => re.test(m.name))?.[0] ?? "other");
+const CATEGORY_LABEL: Record<string, string> = { other: "Other", natural: "Solid wood", engineered: "Engineered wood" };
+const categoryOf = (m: PartMaterialOption) => woodType(m.wood_type)?.class ?? "other";
 
 /** "#abc", "abc", "#AABBCC" → "#aabbcc"; anything else → null. */
 export function hexColour(raw: string): string | null {
@@ -75,7 +73,7 @@ export function hexColour(raw: string): string | null {
   return null;
 }
 
-export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick, onClear, onUnpaint, plain = false, terms = "paint", onLive, upload }: { /** In a view of its own (the inspector): no folding section around it. */ plain?: boolean; /** Upholstery speaks of fabric colour, not paint (and offers no paint products). */ terms?: "fabric" | "paint"; /** A colour being picked, shown on the part (not recorded). */ onLive?: (hex: string) => void; /** The fabric view's own upload (your own texture). */ upload?: ReactNode; mode: "fabric" | "wood" | "paint"; edit: MaterialEdit | null; area?: number | null; woodVendor?: string | null; woodModel?: string | null; onPick: (patch: MaterialEdit) => void; /** The chosen fabric tapped again: back to the part's own material. */ onClear?: () => void; /** Paint taken off: the part shows its board (the look of the wood it is made of) again. */ onUnpaint?: (look: MaterialEdit) => void }) {
+export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick, onUnpaint, plain = false, terms = "paint", onLive, upload }: { /** In a view of its own (the inspector): no folding section around it. */ plain?: boolean; /** Upholstery speaks of fabric colour, not paint (and offers no paint products). */ terms?: "fabric" | "paint"; /** A colour being picked, shown on the part (not recorded). */ onLive?: (hex: string) => void; /** The fabric view's own upload (your own texture). */ upload?: ReactNode; mode: "fabric" | "wood" | "paint"; edit: MaterialEdit | null; area?: number | null; woodVendor?: string | null; woodModel?: string | null; onPick: (patch: MaterialEdit) => void; /** The chosen fabric tapped again: back to the part's own material. */ onClear?: () => void; /** Paint taken off: the part shows its board (the look of the wood it is made of) again. */ onUnpaint?: (look: MaterialEdit) => void }) {
   const t = useT();
   const [library, setLibrary] = useState<PartMaterialOption[] | null>(() => (supabaseConfigured() ? null : []));
   const [search, setSearch] = useState("");
@@ -153,7 +151,6 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   const offered = useMemo(() => (byVendor && modelWoods ? new Set([...modelWoods].filter((id) => byVendor.has(id))) : modelWoods ?? byVendor), [byVendor, modelWoods]);
 
   const chosen = edit?.material;
-  const fabrics = library?.filter((m) => m.kind === "fabric") ?? null;
   const woods = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (library ?? []).filter((m) => m.kind === "wood" && (!offered || offered.has(m.id)) && (!q || [m.name, m.description, t(woodType(m.wood_type)?.name ?? ""), woodType(m.wood_type)?.name].some((x) => x?.toLowerCase().includes(q))));
@@ -195,7 +192,6 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   const unpaint = () => {
     if (board && boardLook && onUnpaint) onUnpaint(patch(board, boardLook));
   };
-  const pickFabric = (m: PartMaterialOption) => onPick(patch({ id: m.id, kind: "fabric", name: m.name, price: m.price, unit: "m" }, m));
   // A structural wood keeps a finish already chosen; a finish needs a board under it (the part's current one).
   const pickWood = (m: PartMaterialOption, thickness?: number, finish?: PartMaterialOption | null) => {
     const keep = finish === undefined ? (chosen?.finish ? byId(chosen.finish.id) : undefined) : finish ?? undefined;
@@ -249,16 +245,16 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
     </div>
   );
   const priceOf = (m?: PartMaterialOption) => (m ? (m.price == null ? t("Price on request") : `${formatPrice(m.price)} / ${t(UNIT_LABEL[m.unit])}`) : undefined);
-  const list = mode === "fabric" ? fabrics ?? [] : structural;
+  const list = structural;
   const kinds = [...new Set(list.map((m) => categoryOf(m)))];
-  const shownList = list.filter((m) => (!category || categoryOf(m) === category) && (mode !== "fabric" || !search.trim() || m.name.toLowerCase().includes(search.trim().toLowerCase())));
+  const shownList = list.filter((m) => !category || categoryOf(m) === category);
   // Search and filters only when there are enough to need them.
   const finder = (
     <>
       {(list.length > 6 || search) && (
         <label className="relative block">
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t(mode === "wood" ? "Search oak, MDF, veneer…" : "Search fabrics")} aria-label={t(mode === "wood" ? "Search woods" : "Search fabrics")} className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] pe-3 ps-9 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-amber focus:bg-white focus:ring-2 focus:ring-brand-amber/20" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search oak, MDF, veneer…")} aria-label={t("Search woods")} className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] pe-3 ps-9 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-amber focus:bg-white focus:ring-2 focus:ring-brand-amber/20" />
         </label>
       )}
       {kinds.length > 1 && list.length >= 4 && (
@@ -286,19 +282,6 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
           return hero(null, edit?.color ?? "#e5e7eb", "Applied now", t("Original fabric"));
         })()}
         {upload}
-        <div className="space-y-2.5">
-          <p className="text-xs font-semibold text-slate-600">{t("Fabrics from vendors")}</p>
-          {finder}
-          {fabrics === null && <p className="text-xs text-slate-500">{t("Loading…")}</p>}
-          {fabrics?.length === 0 && <p className="text-xs text-slate-500">{t("No upholstery fabrics yet. Vendors add them in their studio.")}</p>}
-          {!!fabrics?.length && !shownList.length && <p className="text-xs text-slate-500">{t("No fabrics match.")}</p>}
-          <div className="grid grid-cols-2 gap-2.5">
-            {shownList.map((m) => {
-              const on = chosen?.id === m.id || (!chosen && edit?.mapUrl === m.url);
-              return card(m, on, () => (on && onClear ? onClear() : pickFabric(m)));
-            })}
-          </div>
-        </div>
       </Wrap>}
 
       {mode === "paint" && <Wrap title={t(terms === "fabric" ? "Fabric colour" : "Paint")} defaultOpen={chosen?.kind === "paint"}>

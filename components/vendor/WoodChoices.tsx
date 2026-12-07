@@ -20,7 +20,7 @@ export function WoodsPage() {
     if (!supabaseConfigured()) return;
     void authSession().then(async ({ data }) => {
       if (!data.session) {
-        window.location.href = "/vendor/login";
+        window.location.href = "/login";
         return;
       }
       const me = await supabase().from("vendors").select("platform").eq("id", data.session.user.id).maybeSingle();

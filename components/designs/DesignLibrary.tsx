@@ -35,7 +35,7 @@ export function DesignLibrary() {
     (which: DesignKind | null, offset: number) =>
       authSession().then(async ({ data }) => {
         if (!data.session) {
-          router.push(`/vendor/login?next=${encodeURIComponent("/designs")}`);
+          router.push(`/login?next=${encodeURIComponent("/designs")}`);
           return;
         }
         const page = await listDesigns(which ?? undefined, offset);

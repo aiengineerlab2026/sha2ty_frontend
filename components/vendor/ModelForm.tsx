@@ -186,7 +186,7 @@ function ModelFormBody() {
     void authSession()
       .then(async ({ data }) => {
         if (!data.session) {
-          window.location.href = "/vendor/login";
+          window.location.href = "/login";
           return;
         }
         const profile = await supabase().from("vendors").select("*").eq("id", data.session.user.id).maybeSingle();

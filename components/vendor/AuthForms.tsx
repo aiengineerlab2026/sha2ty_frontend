@@ -277,7 +277,7 @@ export function SignupForm() {
         <Submit busy={busy} dense>
           {busy ? t("Creating account…") : vendor ? t("Create vendor account") : t("Create account")}
         </Submit>
-        <SwitchLink text="Already have an account?" href={nextPath ? `/vendor/login?next=${encodeURIComponent(nextPath)}` : "/vendor/login"} action="Log in" />
+        <SwitchLink text="Already have an account?" href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} action="Log in" />
       </div>
     </form>
   );
@@ -358,7 +358,7 @@ export function ResetPasswordForm() {
             {t("If an account exists for")} <b>{email.trim()}</b>{t(", a reset link is on its way. Open it on this device to choose a new password.")}
           </span>
         </p>
-        <SwitchLink text="Remembered it?" href="/vendor/login" action="Back to log in" />
+        <SwitchLink text="Remembered it?" href="/login" action="Back to log in" />
       </div>
     );
   }
@@ -367,7 +367,7 @@ export function ResetPasswordForm() {
       <AuthInput label={t("Email")} type="email" icon={Mail} value={email} onChange={setEmail} error={errors.email} placeholder={t("you@example.com")} autoComplete="email" autoFocus />
       {error && <ErrorNote>{error}</ErrorNote>}
       <Submit busy={busy}>{busy ? t("Sending…") : t("Send reset link")}</Submit>
-      <SwitchLink text="Remembered it?" href="/vendor/login" action="Back to log in" />
+      <SwitchLink text="Remembered it?" href="/login" action="Back to log in" />
     </form>
   );
 }

@@ -16,11 +16,9 @@ import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
-  Box,
   Eye,
   ChevronLeft,
   ChevronRight,
-  LayoutGrid,
   PencilRuler,
   Plus,
   Ruler,
@@ -30,18 +28,15 @@ import {
 } from "lucide-react";
 import { customisedModels, deleteDesign } from "@/lib/designs/api";
 import { DesignThumb } from "@/components/designs/DesignThumb";
-import { vendorBrands } from "@/lib/tasks";
 import { Header } from "@/components/shatably/Header";
-import { PaintSwatch } from "@/components/vendor/PaintLibrary";
+import { HeroBanner } from "./HeroBanner";
 import { fetchCatalog } from "@/lib/plan/api";
-import { CATALOG_GROUPS, FURNITURE_TYPES, furnitureType, groupOf, shopperReady } from "@/lib/plan/categories";
+import { FURNITURE_TYPES, furnitureType, shopperReady } from "@/lib/plan/categories";
 import { formatPrice } from "@/lib/plan/pricing";
-import { tileLabel } from "@/lib/plan/roomMaterials";
 import type { CatalogModel } from "@/lib/plan/types";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import type {
   Carpet,
-  Paint,
   VendorProfile,
   WindowItem,
 } from "@/lib/vendor/types";
@@ -69,21 +64,16 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const [userName, setUserName] = useState<string | null>(null);
   const [ownModels, setOwnModels] = useState<number | null>(null);
   const [models, setModels] = useState<CatalogModel[]>([]);
-  const [paints, setPaints] = useState<Paint[]>([]);
   const [carpets, setCarpets] = useState<Carpet[]>([]);
   const [windows, setWindows] = useState<WindowItem[]>([]);
-  // Upholstery fabrics (vendors' library) on the home page, and each paint's / fabric's vendor (name and logo).
-  const [fabrics, setFabrics] = useState<FabricItem[]>([]);
-  const [brands, setBrands] = useState<Map<string, Owner>>(new Map());
-  const [platformIds, setPlatformIds] = useState<Set<string>>(new Set());
   const [loaded, setLoaded] = useState(false); // catalogue fetched: until then rows show placeholders, not "none yet"
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
-    // Home shows furniture and paints. Carpets and windows load on their own /catalog page, not here.
+    // Home shows furniture (paints have no catalogue page). Carpets and windows load on their own /catalog page.
     let live = true;
-    // Loaded once every query of this page has answered (home: furniture and paints), so no row says "none yet" early.
-    let pending = (only === "models" ? 0 : 1) + (!only || only === "models" ? 1 : 0) + (only ? 0 : 1);
+    // Loaded once every query of this page has answered, so no row says "none yet" early.
+    let pending = (only && only !== "models" ? 1 : 0) + (!only || only === "models" ? 1 : 0);
     const finish = () => live && --pending <= 0 && setLoaded(true);
     if (!only || only === "models") {
       void fetchCatalog("", 0, false)
@@ -91,29 +81,17 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
         .catch(() => live && setModels([]))
         .finally(finish);
     }
-    if (only !== "models") {
+    if (only && only !== "models") {
       void supabase()
-        .from(only ?? "paints")
+        .from(only)
         .select("*")
         .order("name")
         // A Supabase query is only "then-able" (no .finally): finish on both outcomes.
         .then(({ data }) => {
           if (live) {
-            if (!only || only === "paints") setPaints((data ?? []) as Paint[]);
             if (only === "carpets") setCarpets((data ?? []) as Carpet[]);
             if (only === "windows") setWindows((data ?? []) as WindowItem[]);
           }
-          finish();
-        }, finish);
-    }
-    if (!only) {
-      void supabase()
-        .from("fabrics")
-        .select("id, name, texture_url, price_per_m, vendor_id")
-        .eq("kind", "fabric")
-        .order("name")
-        .then(({ data }) => {
-          if (live) setFabrics((data ?? []) as FabricItem[]);
           finish();
         }, finish);
     }
@@ -122,24 +100,6 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     };
   }, [only]);
 
-  // Guests cannot read the vendors table: names and logos come from the backend's public brands list.
-  useEffect(() => {
-    const ids = [...new Set([...paints, ...fabrics].map((x) => (x as { vendor_id?: string | null }).vendor_id).filter((id): id is string => Boolean(id)))];
-    if (!ids.length) return;
-    let live = true;
-    vendorBrands(ids).then(
-      (list) => {
-        if (!live) return;
-        setBrands(new Map(list.map((b) => [b.id, { name: b.name, logo_url: b.logo_url }])));
-        setPlatformIds(new Set(list.filter((b) => b.platform).map((b) => b.id)));
-      },
-      () => undefined, // no brands: the cards simply show no owner
-    );
-    return () => {
-      live = false;
-    };
-  }, [paints, fabrics]);
-  const ownerOf = (x: object) => brands.get((x as { vendor_id?: string | null }).vendor_id ?? "") ?? null;
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
@@ -161,11 +121,9 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     });
   }, []);
 
-  // The home page is the furniture and the paints; carpets and windows each have their own page (/catalog/<kind>).
-  const show = (kind: CatalogKind) => (only ? only === kind : kind === "models" || kind === "paints");
+  // The home page is the furniture; carpets and windows each have their own page (/catalog/<kind>).
+  const show = (kind: CatalogKind) => (only ? only === kind : kind === "models");
   const grid = Boolean(only);
-  // Vendors' paints only: Sha2ty's own (the admins' studio) are left out.
-  const colours = paints.filter((p) => (p.surface ?? "wall") === "wall" && !platformIds.has((p as { vendor_id?: string }).vendor_id ?? ""));
   // One carousel per model type that has models (all empty: a single "Models" row says so).
   // Shoppers see ready listings only (vendors see everything, their own drafts included), narrowed by the search
   // box and the type chips on the models page.
@@ -185,10 +143,30 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
       (pricing === "all" || (pricing === "priced") === (m.price != null)) && (!place || m.company_location?.trim() === place),
   );
   const filtering = Boolean(words || type || pricing !== "all" || place);
-  const modelGroups = CATALOG_GROUPS.map((c) => ({
-    ...c,
-    items: listed.filter((m) => groupOf(m.category) === c.id),
-  })).filter((g) => g.items.length);
+  // Everything is furniture now: one list, narrowed by its type (chips).
+  const ready = models.filter((m) => vendor || shopperReady(m));
+  const types = FURNITURE_TYPES.filter((option) => ready.some((m) => furnitureType(m) === option.id));
+  // Pages instead of a sliding row: 8 pieces on home (two rows), 12 on the models page; a new filter starts at page 1.
+  const perPage = only ? 12 : 8;
+  const signature = [words, type, pricing, place].join("|");
+  const [paging, setPaging] = useState({ signature, page: 0 });
+  const pages = Math.max(1, Math.ceil(listed.length / perPage));
+  const page = paging.signature === signature ? Math.min(paging.page, pages - 1) : 0;
+  const pageItems = listed.slice(page * perPage, (page + 1) * perPage);
+  const goTo = (n: number) => {
+    setPaging({ signature, page: n });
+    document.getElementById("models")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const typeChips = (
+    <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]" role="group" aria-label={t("Type")}>
+      {[{ id: null as string | null, label: "All" }, ...types].map((option) => (
+        <button key={option.label} type="button" aria-pressed={type === option.id} onClick={() => setType(option.id)} className={`h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-semibold transition ${type === option.id ? "bg-brand-navy text-white" : "border border-slate-200 bg-white text-slate-600 hover:text-brand-navy"}`}>
+          {t(option.label)}
+          {option.id && <span className={`ms-1.5 text-xs tabular-nums ${type === option.id ? "text-white/70" : "text-slate-400"}`}>{ready.filter((m) => furnitureType(m) === option.id).length}</span>}
+        </button>
+      ))}
+    </div>
+  );
   const metrics: [string, number | null, string][] = [
     ["Your models", ownModels, "/vendor"],
     ["Catalogue models", models.length, "#models"],
@@ -207,7 +185,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
           </div>
         ) : signedIn !== true ? (
           // Signed out (or still checking): the public banner; the dark account panel is only for a signed-in user.
-          signedIn === false && <><Banner /><Choices /></>
+          signedIn === false && <><HeroBanner pieces={ready} total={ready.length} /><Choices /></>
         ) : (
           <section className="overflow-hidden rounded-3xl bg-brand-navy text-white shadow-lg">
             <div className="flex flex-col gap-6 px-6 py-7 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
@@ -233,11 +211,11 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Link
-                  href="/plan"
+                  href="/catalog/models"
                   className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand-amber px-4 text-sm font-semibold text-brand-navy shadow-sm hover:bg-[#e8952a]"
                 >
-                  <LayoutGrid className="size-4" aria-hidden />{" "}
-                  {t("Open the plan builder")}
+                  <Sofa className="size-4" aria-hidden />{" "}
+                  {t("Start designing")}
                 </Link>
                 {vendor ? (
                   <>
@@ -330,30 +308,20 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
             )}
             {show("models") && signedIn && !filtering && <MyCustomisedRow grid={grid} />}
             {show("models") && signedIn && !filtering && <MyUploadedRow grid={grid} />}
-            {show("models") &&
-              (modelGroups.length
-                ? modelGroups
-                : [
-                    {
-                      id: "models",
-                      label: "Models",
-                      hint: "Furniture ready to place in a plan",
-                      items: [] as CatalogModel[],
-                    },
-                  ]
-              ).map((g, i) => (
+            {show("models") && (
+                <>
                 <Carousel
                   loading={!loaded}
-                  grid={grid}
-                  key={g.id}
-                  id={i === 0 ? "models" : undefined}
+                  grid
+                  id="models"
                   href={only ? undefined : "/catalog/models"}
-                  title={t(g.label)}
-                  subtitle={t(g.hint)}
-                  count={g.items.length}
+                  title={t("Models")}
+                  subtitle=""
+                  header={only ? <p className="text-sm font-semibold text-slate-600">{t("{n} models", { n: listed.length })}</p> : typeChips}
+                  count={listed.length}
                   empty={filtering ? t("No models match these filters. Clear a filter, or request a custom piece above.") : t("No ready models yet.")}
                 >
-                  {g.items.map((m) => (
+                  {pageItems.map((m) => (
                     <Card
                       key={m.id}
                       href={`/catalog/models/${m.id}`}
@@ -382,62 +350,9 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                     </Card>
                   ))}
                 </Carousel>
-              ))}
-            {show("paints") && (
-              <Carousel
-                loading={!loaded}
-                grid={grid}
-                href={only ? undefined : "/catalog/paints"}
-                compact
-                title={t("Paint colours")}
-                subtitle={t("Wall finishes")}
-                count={colours.length}
-                empty={t("No wall paints yet.")}
-              >
-                {colours.map((p) => (
-                  <Card
-                    key={p.id}
-                    href={`/catalog/paints/${p.id}`}
-                    price={
-                      p.price == null
-                        ? null
-                        : formatPrice(Number(p.price), p.price_unit ?? "m2")
-                    }
-                    tag={p.kind === "color" ? t("Paint") : t("Wall texture")}
-                    owner={ownerOf(p)}
-                    title={p.name}
-                    meta={
-                      p.kind === "color" ? p.color.toUpperCase() : tileLabel(p)
-                    }
-                    compact
-                  >
-                    <PaintSwatch
-                      paint={p}
-                      className="size-full"
-                    />
-                  </Card>
-                ))}
-              </Carousel>
-            )}
-            {!only && (
-              <Carousel loading={!loaded} grid={grid} compact title={t("Fabrics")} subtitle={t("Upholstery fabrics from our vendors")} count={fabrics.length} empty={t("No upholstery fabrics yet.")}>
-                {fabrics.map((f) => (
-                  <Card
-                    key={f.id}
-                    href={f.vendor_id ? `/vendors/${f.vendor_id}` : "/catalog/models"}
-                    price={f.price_per_m == null ? null : `${formatPrice(Number(f.price_per_m))} / ${t("m")}`}
-                    tag={t("Fabric")}
-                    title={f.name}
-                    meta={t("Upholstery fabric")}
-                    owner={ownerOf(f)}
-                    compact
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {f.texture_url ? <img src={f.texture_url} alt="" loading="lazy" decoding="async" className="size-full object-cover" /> : null}
-                  </Card>
-                ))}
-              </Carousel>
-            )}
+                {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
+                </>
+              )}
             {CARPETS_ENABLED && show("carpets") && (
               <Carousel
                 loading={!loaded}
@@ -530,9 +445,12 @@ function Carousel({
   grid = false,
   loading = false,
   compact = false,
+  header,
   children,
 }: {
   id?: string;
+  /** In place of the title and subtitle (the title stays the section's accessible name). */
+  header?: ReactNode;
   /** Swatch cards (paints, fabrics): more per row. */
   compact?: boolean;
   /** "View all": the section's own catalogue page. */
@@ -589,7 +507,7 @@ function Carousel({
     <section id={id} aria-label={title} className="scroll-mt-20 [content-visibility:auto] [contain-intrinsic-size:auto_22rem]">
       {/* Header row: title, count and subtitle at the start; "View all" and the arrows grouped at the end, centred on it. */}
       <div className="mb-4 flex items-center justify-between gap-4 border-b border-[#EEF0F3] pb-3">
-        <div className="min-w-0">
+        {header ? <div className="min-w-0 flex-1">{header}</div> : <div className="min-w-0">
           <h2 className="flex items-center gap-2 whitespace-nowrap text-xl font-bold tracking-tight text-[#111827] max-sm:text-lg">
             {title}
             {!loading && (
@@ -599,7 +517,7 @@ function Carousel({
             )}
           </h2>
           <p className="mt-0.5 truncate text-sm text-slate-500">{subtitle}</p>
-        </div>
+        </div>}
         <div className="flex shrink-0 items-center gap-2">
           {href && count > 0 && (
             <Link href={href} className="group/all inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 text-sm max-sm:px-2 font-semibold text-brand-navy transition hover:bg-brand-amber-soft hover:text-amber-800">
@@ -680,16 +598,15 @@ function PageButton({
   );
 }
 
-/** The three ways to start: shop what exists, plan a room, or have something made. */
+/** The two ways to start: customise a piece that exists, or have a new one made. */
 function Choices() {
   const t = useT();
   const options = [
-    { href: "/catalog/models", icon: Sofa, title: "Browse furniture", text: "Ready designs from local makers, with real sizes and prices. Customise any of them." },
-    { href: "/plan", icon: LayoutGrid, title: "Design a room", text: "Draw your room in 3D and try furniture in it at its real size, for free." },
+    { href: "/catalog/models", icon: Sofa, title: "Customise a piece", text: "Pick a design from local makers and change its size, materials and colours in 3D." },
     { href: "/tasks/new", icon: PencilRuler, title: "Request custom furniture", text: "Describe the piece you want; makers send offers and you choose one." },
   ];
   return (
-    <nav aria-label={t("Get started")} className="grid gap-3 sm:grid-cols-3">
+    <nav aria-label={t("Get started")} className="grid gap-3 sm:grid-cols-2">
       {options.map(({ href, icon: Icon, title, text }) => (
         <Link key={href} href={href} className="group flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-amber hover:shadow-md">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-amber/15 text-[#b8731d]"><Icon className="size-5" aria-hidden /></span>
@@ -700,80 +617,6 @@ function Choices() {
         </Link>
       ))}
     </nav>
-  );
-}
-
-/** Default banner for visitors: build a 3D apartment, with a "Try it" call to action. */
-function Banner() {
-  const t = useT();
-  return (
-    <section className="relative isolate overflow-hidden rounded-3xl bg-brand-navy px-6 py-10 text-white shadow-lg sm:px-10 sm:py-14">
-      <div
-        aria-hidden
-        className="absolute -end-24 -top-24 -z-10 size-96 rounded-full bg-brand-amber/20 blur-3xl"
-      />
-      <div
-        aria-hidden
-        className="absolute -bottom-32 start-1/3 -z-10 size-80 rounded-full bg-sky-400/10 blur-3xl"
-      />
-      <div className="flex flex-col items-start gap-8 md:flex-row md:items-center md:justify-between">
-        <div className="max-w-xl">
-          <p className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-brand-amber">
-            <Box className="size-3.5" aria-hidden />{" "}
-            {t("Free 3D apartment builder")}
-          </p>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
-            {t("Create your apartment in 3D")}
-          </h1>
-          <p className="mt-3 text-slate-300">
-            {t(
-              "Upload a floor plan or enter a room, then furnish it with real models, paints, carpets and windows at their real size. Walk through it before you buy.",
-            )}
-          </p>
-          <Link
-            href="/plan"
-            className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-brand-amber px-6 text-sm font-semibold text-brand-navy shadow-sm transition hover:bg-[#e8952a] hover:shadow-md"
-          >
-            {t("Try it")}{" "}
-            <ArrowRight className="rtl:-scale-x-100 size-4" aria-hidden />
-          </Link>
-        </div>
-        {/* Isometric room sketch. */}
-        <svg
-          viewBox="0 0 240 180"
-          aria-hidden
-          className="hidden w-64 shrink-0 md:block lg:w-80"
-        >
-          <path
-            d="M120 20 220 70 120 120 20 70Z"
-            fill="#ffffff14"
-            stroke="#ffffff40"
-            strokeWidth={1.5}
-          />
-          <path
-            d="M20 70v60l100 50v-60Z"
-            fill="#ffffff0d"
-            stroke="#ffffff30"
-            strokeWidth={1.5}
-          />
-          <path
-            d="M220 70v60l-100 50v-60Z"
-            fill="#ffffff1a"
-            stroke="#ffffff30"
-            strokeWidth={1.5}
-          />
-          <path
-            d="M120 20v50M120 70 70 95M120 70l50 25"
-            stroke="#ffffff30"
-            strokeWidth={1.5}
-          />
-          <path d="M60 78l30 15 22-11-30-15Z" fill="#F2A33A" />
-          <path d="M60 78v8l30 15v-8ZM90 93v8l22-11v-8Z" fill="#c9812a" />
-          <path d="M150 52l28 14 14-7-28-14Z" fill="#ffffffb0" />
-          <path d="M178 66v18l14-7V59Z" fill="#ffffff70" />
-        </svg>
-      </div>
-    </section>
   );
 }
 
@@ -878,7 +721,6 @@ function MyCustomisedRow({ grid }: { grid: boolean }) {
 }
 
 type Owner = { name: string; logo_url: string | null };
-type FabricItem = { id: string; name: string; texture_url: string | null; price_per_m: number | null; vendor_id: string | null };
 
 /** A catalogue card (its width comes from the row or grid around it). Default (furniture, carpets, windows): a 4:3
  * picture, the title, the seller and the size on one line, then a full-width "Details" / price button.
@@ -967,5 +809,27 @@ function Card({
         )}
       </div>
     </Link>
+  );
+}
+
+/** Numbered pages with previous / next (arrows mirror in Arabic). Long runs collapse to 1 … 4 5 6 … 12. */
+function Pagination({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
+  const t = useT();
+  const near = [...new Set([0, page - 1, page, page + 1, pages - 1])].filter((n) => n >= 0 && n < pages).sort((a, b) => a - b);
+  const items: (number | "gap")[] = near.flatMap((n, k) => (k && n - near[k - 1] > 1 ? ["gap" as const, n] : [n]));
+  const step = "flex size-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-brand-amber hover:text-brand-navy disabled:pointer-events-none disabled:opacity-40";
+  return (
+    <nav aria-label={t("Pages")} className="flex items-center justify-center gap-1.5 pt-2">
+      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)} aria-label={t("Previous page")} className={step}><ChevronLeft className="size-4 rtl:-scale-x-100" aria-hidden /></button>
+      {items.map((n, k) => n === "gap" ? (
+        <span key={`gap${k}`} className="px-1 text-slate-400" aria-hidden>…</span>
+      ) : (
+        <button key={n} type="button" onClick={() => onPage(n)} aria-current={n === page ? "page" : undefined} aria-label={t("Page {n}", { n: n + 1 })}
+          className={`size-10 rounded-full text-sm font-semibold tabular-nums transition ${n === page ? "bg-brand-navy text-white shadow" : "border border-slate-200 bg-white text-slate-600 hover:border-brand-amber hover:text-brand-navy"}`}>
+          {n + 1}
+        </button>
+      ))}
+      <button type="button" disabled={page === pages - 1} onClick={() => onPage(page + 1)} aria-label={t("Next page")} className={step}><ChevronRight className="size-4 rtl:-scale-x-100" aria-hidden /></button>
+    </nav>
   );
 }

@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { HomePage } from "@/components/home/HomePage";
 import type { CatalogKind } from "@/components/home/CatalogDetail";
 
-const KINDS: CatalogKind[] = (["models", "paints", "carpets", "windows"] as CatalogKind[]).filter(kindEnabled);
+const KINDS: CatalogKind[] = (["models", "carpets", "windows"] as CatalogKind[]).filter(kindEnabled);
 
 type Params = Promise<{ kind: string }>;
 

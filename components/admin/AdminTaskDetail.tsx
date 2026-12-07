@@ -1,11 +1,13 @@
 "use client";
 
 import { useT } from "@/lib/i18n";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Mail, MapPin, Paperclip, Phone } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DesignSpecView } from "@/components/tasks/DesignSpecView";
 import { ReportButton } from "@/components/tasks/ReportButton";
+import { AdminWorkflowControls, Implementation, type ImplApi } from "@/components/tasks/Implementation";
+import type { Implementation as Impl } from "@/lib/implementation";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { BidRow, Proposal, TaskRow } from "@/lib/tasks";
 
@@ -24,11 +26,22 @@ const date = (iso: string) => new Date(iso).toLocaleString();
 
 /** One request as the admin sees it (GET /api/admin/tasks/{id}): the customer's side (what they asked for, their
  * design, who they are) and the vendors' side (each one's offer, proposed changes and chat with the customer). */
-export function AdminTaskDetail({ id, call, onClose }: { id: string; call: (path: string) => Promise<Record<string, unknown> | null>; onClose: () => void }) {
+export function AdminTaskDetail({ id, call, onClose }: { id: string; call: (path: string, init?: RequestInit) => Promise<Record<string, unknown> | null>; onClose: () => void }) {
   const t = useT();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [side, setSide] = useState<"customer" | "vendors">("customer");
+  const [side, setSide] = useState<"implementation" | "customer" | "vendors">("customer");
+  // The workflow after acceptance, when the request has an agreement (404 otherwise: no tab).
+  const [impl, setImpl] = useState<Impl | null>(null);
+  const [tick, setTick] = useState(0);
+  const api = useMemo<ImplApi>(() => ({
+    load: async () => (await call(`/tasks/${id}/implementation`)) as unknown as Impl,
+    action: (action, payload) => call(`/tasks/${id}/implementation/actions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, payload }) }),
+    respond: (complaint, body, _files, status) => call(`/complaints/${complaint}/responses`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body, status }) }),
+  }), [call, id]);
+  useEffect(() => {
+    api.load().then((d) => { if (d) { setImpl(d); setSide((now) => (now === "customer" && tick === 0 ? "implementation" : now)); } }, () => setImpl(null));
+  }, [api, tick]);
 
   useEffect(() => {
     call(`/tasks/${id}`).then(
@@ -51,7 +64,7 @@ export function AdminTaskDetail({ id, call, onClose }: { id: string; call: (path
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="tablist" className="inline-flex rounded-lg bg-slate-100 p-0.5 text-sm font-medium">
-                {(["customer", "vendors"] as const).map((s) => (
+                {((impl ? ["implementation", "customer", "vendors"] : ["customer", "vendors"]) as ("implementation" | "customer" | "vendors")[]).map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -60,13 +73,18 @@ export function AdminTaskDetail({ id, call, onClose }: { id: string; call: (path
                     onClick={() => setSide(s)}
                     className={`rounded-md px-3 py-1.5 ${side === s ? "bg-white text-brand-navy shadow-sm" : "text-slate-500 hover:text-brand-navy"}`}
                   >
-                    {s === "customer" ? t("Customer") : `${t("Vendors")} · ${detail.vendors.length}`}
+                    {s === "implementation" ? t("Implementation") : s === "customer" ? t("Customer") : `${t("Vendors")} · ${detail.vendors.length}`}
                   </button>
                 ))}
               </div>
               <ReportButton taskId={task.id} spec={task.spec.design} />
             </div>
-            {side === "customer" ? <CustomerSide detail={detail} /> : <VendorsSide threads={detail.vendors} />}
+            {side === "implementation" && impl ? (
+              <div className="space-y-4">
+                <AdminWorkflowControls api={api} data={impl} onDone={() => setTick((n) => n + 1)} />
+                <Implementation key={tick} api={api} vendorName={detail.vendors.find((v) => v.hired)?.vendor.name ?? t("Vendor")} onChanged={() => setTick((n) => n + 1)} />
+              </div>
+            ) : side === "customer" ? <CustomerSide detail={detail} /> : <VendorsSide threads={detail.vendors} />}
           </>
         )}
       </DialogContent>

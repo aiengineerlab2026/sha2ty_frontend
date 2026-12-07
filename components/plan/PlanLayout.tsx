@@ -704,7 +704,7 @@ export function PlanLayout() {
                   return;
                 }
                 leavingToSave.current = true;
-                window.location.href = `/vendor/login?next=${encodeURIComponent("/plan?resume=1")}`;
+                window.location.href = `/login?next=${encodeURIComponent("/plan?resume=1")}`;
               }}
               onExport={() => void exportGlb()}
               onNew={() => {

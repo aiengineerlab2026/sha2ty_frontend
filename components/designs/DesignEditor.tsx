@@ -164,7 +164,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   useEffect(() => {
     void authSession().then(async ({ data }) => {
       if (!data.session) {
-        router.push(`/vendor/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+        router.push(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
         return;
       }
       setUserId(data.session.user.id);

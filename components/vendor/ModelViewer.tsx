@@ -1311,6 +1311,7 @@ export function ModelViewer({
   designSize = null,
   fill = false,
   tall = false,
+  bar = false,
   studio = false,
   details,
   overlay,
@@ -1380,6 +1381,9 @@ export function ModelViewer({
   fill?: boolean;
   /** Viewing as a page's centrepiece (the request page): a taller canvas. */
   tall?: boolean;
+  /** One glass bar along the bottom for everything the viewer adds (size, hand icons, open / close all), instead of
+   * separate pills over the model (the request page). */
+  bar?: boolean;
   /** Product page: a 4:3 light studio frame like its photos, with the size and the moving parts in a row under it. */
   studio?: boolean;
   /** Studio layout (desktop: details | canvas | parts and materials; tablets: drawers; phones: tabs). The page's form
@@ -2278,7 +2282,7 @@ export function ModelViewer({
       {...(edit ? partsEditor.surface : {})}
       onContextMenu={dock ? (e) => e.preventDefault() : undefined}
       className={`relative w-full overflow-hidden ${details !== undefined || (shopper && fill) ? "" : studio ? "rounded-2xl border border-gray-200/80" : "rounded-2xl border border-slate-200/80"} ${dock ? "" : studio ? "bg-[#F7F8FA]" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
-        studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : tall ? "h-[min(78vh,780px)] min-h-[480px]" : "h-[min(70vh,640px)]"
+        studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : tall ? "h-[min(70vh,640px)] min-h-[360px] lg:h-[calc(100dvh-25rem)] lg:min-h-[320px]" : "h-[min(70vh,640px)]"
       }`}
     >
       <Canvas
@@ -2378,7 +2382,43 @@ export function ModelViewer({
       </Canvas>
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
-      {docked && !studio && (
+      {bar && loadedUrl === url && (
+        // Everything in one bar: the size, the hand icons switch, the moving parts with open / close all.
+        <div className="absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-white/70 bg-white/80 px-3 py-2 text-xs shadow-[0_8px_24px_-8px_rgba(15,23,42,0.18)] backdrop-blur-md">
+          {size && (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-slate-600">
+              <span className="font-semibold text-brand-navy">{designSize ? t("Your size") : sizeNote ?? (dimensions ? t("Catalogue size") : t("No catalogue size yet: authored size"))}</span>
+              <bdi dir="ltr" className="tabular-nums">{sizeCm(size)} {t("cm")}</bdi>
+            </span>
+          )}
+          <span className="ms-auto flex flex-wrap items-center gap-2">
+            {icons.length > 0 && (
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 font-semibold text-slate-600 transition hover:bg-white">
+                <span className="relative inline-flex">
+                  <input type="checkbox" checked={hands} onChange={(e) => showHands(e.target.checked)} className="peer sr-only" />
+                  <span className="h-5 w-9 rounded-full bg-slate-300/80 transition peer-checked:bg-brand-amber peer-focus-visible:ring-2 peer-focus-visible:ring-brand-amber/40" />
+                  <span className="absolute start-0.5 top-0.5 size-4 rounded-full bg-white shadow transition peer-checked:translate-x-4 rtl:peer-checked:-translate-x-4" />
+                </span>
+                <TurnIcon className="size-3.5" /> {t("Show hand icons")}
+              </label>
+            )}
+            {docked && (
+              <span className="inline-flex items-center gap-1 rounded-xl bg-slate-900/[0.04] p-1 ps-2.5">
+                <DoorOpen className="size-4 text-[#b8731d]" aria-hidden />
+                <span className="font-semibold text-brand-navy">{t("Movable parts")}</span>
+                <span className="rounded-full bg-white px-1.5 font-semibold tabular-nums text-slate-600 shadow-xs">{enabledAnimations(anim).length}</span>
+                <button type="button" onClick={() => setOpenTarget(Object.fromEntries(enabledAnimations(anim).map((a) => [a.id, targetFor(a, true)])))} className="ms-1 rounded-lg bg-gradient-to-b from-[#f7b24d] to-[#ea8a12] px-3 py-1.5 font-semibold text-white shadow-sm transition hover:brightness-105 active:scale-[0.98]">
+                  {t("Open all")}
+                </button>
+                <button type="button" onClick={() => setOpenTarget(Object.fromEntries(enabledAnimations(anim).map((a) => [a.id, targetFor(a, false)])))} className="rounded-lg px-3 py-1.5 font-semibold text-slate-600 transition hover:bg-white">
+                  {t("Close all")}
+                </button>
+              </span>
+            )}
+          </span>
+        </div>
+      )}
+      {docked && !studio && !bar && (
         // The moving parts, docked on glass at the bottom of the canvas: how many, open all, close all.
         <div className="absolute bottom-3 end-3 z-20 flex items-center gap-1 rounded-2xl border border-white/70 bg-white/65 p-1 ps-3 text-xs shadow-lg shadow-slate-900/10 backdrop-blur-md">
           <DoorOpen className="size-4 text-[#b8731d]" aria-hidden />
@@ -2392,7 +2432,7 @@ export function ModelViewer({
           </button>
         </div>
       )}
-      {icons.length > 0 && loadedUrl === url && !dock && (
+      {icons.length > 0 && loadedUrl === url && !dock && !bar && (
         // Hide or show the hand icons.
         <label className={`absolute start-3 top-3 z-20 flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium text-slate-600 backdrop-blur ${studio ? "border-gray-200/80 bg-white/95 shadow-xs" : "border-white/70 bg-white/90 shadow-sm"}`}>
           <input type="checkbox" checked={hands} onChange={(e) => showHands(e.target.checked)} className="size-3.5 accent-brand-amber" />
@@ -2494,9 +2534,9 @@ export function ModelViewer({
       {/* Above the moving parts' bar when it is docked at the bottom, never under it. */}
       {/* Customers (dock): nothing over the model; the size is in the top bar, and the file's validation notes are for
           vendors, not shown here. */}
-      <div className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-[11px] ${dock || studio ? "hidden" : ""} ${overlay ? "top-12" : docked ? "bottom-16" : "bottom-3"} ${fill ? "max-lg:bottom-auto max-lg:top-16" : ""}`}>
+      <div className={`pointer-events-none absolute inset-x-3 flex flex-col items-center gap-1 text-[11px] ${dock || studio ? "hidden" : ""} ${overlay ? "top-12" : bar ? "bottom-[4.5rem]" : docked ? "bottom-16" : "bottom-3"} ${fill ? "max-lg:bottom-auto max-lg:top-16" : ""}`}>
         {/* With the page's own overlay (studio) its size pill replaces this one; on phones the size pill on top does. */}
-        <p className={`${overlay ? "hidden" : ""} ${fill ? "max-lg:hidden" : ""} rounded-full border border-white/70 bg-white/85 px-3 py-1 font-medium tabular-nums text-slate-700 shadow-sm backdrop-blur`}>
+        <p className={`${overlay || bar ? "hidden" : ""} ${fill ? "max-lg:hidden" : ""} rounded-full border border-white/70 bg-white/85 px-3 py-1 font-medium tabular-nums text-slate-700 shadow-sm backdrop-blur`}>
           {size
             ? `${designSize ? t("Your size") : sizeNote ?? (dimensions ? t("Catalogue size") : t("No catalogue size yet: authored size"))} · ${sizeCm(size)} ${t("cm")} (${t("W × H × D")})`
             : t("Loading…")}
@@ -2947,7 +2987,7 @@ export function ModelViewer({
     const ownImage = Boolean(own?.fit && own.mapUrl);
     const fabricAction: InspectorAction = {
       id: "fabric", icon: SwatchBook, label: "Fabric",
-      value: own?.material?.kind === "fabric" ? t(own.material.name) : ownImage ? t("Your own texture") : t("Choose a fabric or upload your own"),
+      value: own?.material?.kind === "fabric" ? t(own.material.name) : ownImage ? t("Your own texture") : t("Upload a photo of your fabric"),
       swatch: own?.material?.kind === "fabric" || ownImage ? { url: own!.mapUrl } : null,
       body: (
         <MaterialPicker plain mode="fabric" edit={partEdit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onResetPart}

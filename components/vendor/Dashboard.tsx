@@ -26,7 +26,7 @@ export function Dashboard() {
     }
     const { data: session } = await authSession();
     if (!session.session) {
-      window.location.href = "/vendor/login";
+      window.location.href = "/login";
       return;
     }
     const userId = session.session.user.id;

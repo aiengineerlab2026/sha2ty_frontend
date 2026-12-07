@@ -6,7 +6,7 @@ import { Check, Clock, Loader2, MapPin, MessageSquare, Star, Wallet } from "luci
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/lib/i18n";
 import { formatPrice } from "@/lib/plan/pricing";
-import { bidTotals, type BidRow, type TaskRow, type VendorProfileData } from "@/lib/tasks";
+import { bidInitial, bidTotals, type BidRow, type TaskRow, type VendorProfileData } from "@/lib/tasks";
 
 /** The customer's bids side by side: one column per vendor, one row per term (full names, never cut). The lowest
  * total and the fastest delivery are marked, never named the best. Once a vendor is chosen their bid comes first and
@@ -71,11 +71,39 @@ export function BidComparison({
         </div>
       ),
     },
+    {
+      label: "Initial payment",
+      cell: (b) => {
+        if (!b.initial_payment_type) return <span className="text-slate-400">{t("In the payment terms")}</span>;
+        const { total } = bidTotals(b, requested);
+        const initial = bidInitial(b, total);
+        return (
+          <div className="space-y-0.5">
+            <p className="font-semibold tabular-nums text-brand-navy">{initial ? formatPrice(initial) : t("None")}</p>
+            {b.initial_payment_type === "percent" && <p className="text-[11px] text-slate-500">{t("{n}% of the total", { n: b.initial_payment_value ?? 0 })}</p>}
+            <p className="text-[11px] text-slate-500">{t("Then {amount}", { amount: formatPrice(total - initial) })}</p>
+          </div>
+        );
+      },
+    },
+    { label: "Remaining payment terms", cell: (b) => text(b.remaining_payment_terms ?? "") },
+    { label: "Materials provided by", cell: (b) => (b.material_provider ? t(PROVIDER[b.material_provider]) : "—") },
+    {
+      label: "Schedule",
+      cell: (b) => (b.implementation_days ? (
+        <ul className="space-y-0.5 text-xs">
+          <li>{t("Materials: {n} days", { n: b.material_days ?? 0 })}</li>
+          <li>{t("Making: {n} days", { n: b.implementation_days })}</li>
+          <li>{t("Delivery: {n} days", { n: b.delivery_days ?? 0 })}</li>
+        </ul>
+      ) : "—"),
+    },
+    { label: "Delivery terms", cell: (b) => text(b.delivery_terms ?? "") },
     { label: "Material and wood", cell: (b) => text(b.material) },
     { label: "Fabric", cell: (b) => text(b.fabric) },
     { label: "Installation", cell: (b) => (b.installation == null ? "—" : b.installation ? t("Included") : t("Not included")) },
     { label: "Warranty", cell: (b) => text(b.warranty) },
-    { label: "Payment terms", cell: (b) => text(b.payment_terms) },
+    { label: "Payment terms", cell: (b) => (b.initial_payment_type ? <span className="text-slate-400">{t("See above")}</span> : text(b.payment_terms)) },
     { label: "Notes", cell: (b) => <p dir="auto" className="max-w-xs whitespace-pre-wrap text-slate-600">{b.note.trim() || "—"}</p> },
   ];
 
@@ -140,21 +168,12 @@ export function BidComparison({
       )}
       {asking && (
         <Dialog open onOpenChange={(o) => !o && !busy && setAsking(null)}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>{t("Choose {name}?", { name: name(asking.vendor_id) })}</DialogTitle>
               <DialogDescription>{t("{total} for {n} pieces, delivered in {days} days.", { total: formatPrice(bidTotals(asking, requested).total), n: bidTotals(asking, requested).quantity, days: asking.days })}</DialogDescription>
             </DialogHeader>
-            <div className="space-y-2 text-sm text-slate-700">
-              <p className="font-semibold text-brand-navy">{t("What happens next")}</p>
-              <ol className="list-decimal space-y-1.5 ps-5">
-                <li>{t("The request stops receiving bids. The other vendors' bids are marked not selected.")}</li>
-                <li>{t("{name} sees your choice on the request and starts the work.", { name: name(asking.vendor_id) })}</li>
-                <li>{asking.payment_terms.trim() ? t("You pay the vendor directly, as in their bid: {terms}", { terms: asking.payment_terms.trim() }) : t("You agree payment and delivery with the vendor in the chat. Nothing is paid on sha2ty.")}</li>
-                <li>{t("When it is delivered, mark the request completed and review the vendor.")}</li>
-              </ol>
-              <p className="text-xs text-slate-500">{t("This cannot be undone.")}</p>
-            </div>
+            <AcceptSummary bid={asking} requested={requested} vendor={name(asking.vendor_id)} />
             <DialogFooter>
               <button type="button" disabled={busy} onClick={() => setAsking(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("Cancel")}</button>
               <button
@@ -170,6 +189,54 @@ export function BidComparison({
         </Dialog>
       )}
     </section>
+  );
+}
+
+const PROVIDER = { vendor: "The vendor", customer: "You (the customer)", shared: "Shared" } as const;
+
+/** What accepting means: the agreement in figures (frozen as it is now) and the milestones that follow. */
+export function AcceptSummary({ bid, requested, vendor }: { bid: BidRow; requested: number; vendor: string }) {
+  const t = useT();
+  const { total, quantity } = bidTotals(bid, requested);
+  const structured = Boolean(bid.initial_payment_type);
+  const initial = structured ? bidInitial(bid, total) : 0;
+  const facts: [string, ReactNode][] = structured
+    ? [
+        [t("Total"), <b key="t" className="tabular-nums">{formatPrice(total)}</b>],
+        [t("Initial payment"), initial ? <span key="i" className="tabular-nums">{formatPrice(initial)}</span> : t("None")],
+        [t("Remaining"), <span key="r" className="tabular-nums">{formatPrice(total - initial)}{bid.remaining_payment_terms ? ` · ${bid.remaining_payment_terms}` : ""}</span>],
+        [t("Materials provided by"), t(PROVIDER[bid.material_provider ?? "vendor"])],
+        [t("Schedule"), t("{m} + {i} + {d} days", { m: bid.material_days ?? 0, i: bid.implementation_days ?? 0, d: bid.delivery_days ?? 0 })],
+        [t("Delivery terms"), bid.delivery_terms || "—"],
+        [t("Pieces"), String(quantity)],
+      ]
+    : [[t("Total"), <b key="t">{formatPrice(total)}</b>], [t("Payment terms"), bid.payment_terms || "—"]];
+  return (
+    <div className="space-y-3 text-sm text-slate-700">
+      <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {facts.map(([k, v]) => (
+          <div key={k} className="flex items-start justify-between gap-3 px-3 py-2">
+            <dt className="text-slate-500">{k}</dt>
+            <dd dir="auto" className="text-end font-medium text-brand-navy">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="font-semibold text-brand-navy">{t("What happens next")}</p>
+      {structured ? (
+        <ol className="list-decimal space-y-1.5 ps-5">
+          <li>{t("These terms, your design version and {name}'s payment details are frozen into your agreement. Later changes by the vendor do not alter it.", { name: vendor })}</li>
+          <li>{initial ? t("You pay the initial payment directly to the vendor and upload the receipt; the vendor confirms it, then prepares the materials.") : t("No initial payment: the vendor starts with the materials.")}</li>
+          <li>{t("You follow the making, review the finished product and approve it or ask for corrections.")}</li>
+          <li>{t("After delivery you confirm receipt and pay the rest. Sha2ty never holds money: it only records each step.")}</li>
+        </ol>
+      ) : (
+        <ol className="list-decimal space-y-1.5 ps-5">
+          <li>{t("The request stops receiving bids. The other vendors' bids are marked not selected.")}</li>
+          <li>{bid.payment_terms.trim() ? t("You pay the vendor directly, as in their bid: {terms}", { terms: bid.payment_terms.trim() }) : t("You agree payment and delivery with the vendor in the chat. Nothing is paid on sha2ty.")}</li>
+        </ol>
+      )}
+      <p className="text-xs text-slate-500">{t("The other bids are marked not selected. This cannot be undone.")}</p>
+    </div>
   );
 }
 

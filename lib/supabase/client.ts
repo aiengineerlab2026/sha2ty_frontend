@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { API } from "@/lib/api";
+import { API, requestSignal } from "@/lib/api";
 
 let client: SupabaseClient | null = null;
 
@@ -22,7 +22,7 @@ export function supabase(): SupabaseClient {
     const base = typeof window === "undefined" ? url : `${API}/api/sb`;
     client = createClient(base, key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { fetch: (input, init) => fetch(input, { ...init, credentials: "include" }) }, // the session cookies
+      global: { fetch: (input, init) => fetch(input, { ...init, credentials: "include", signal: requestSignal(init?.signal) }) }, // the session cookies
     });
   }
   return client;

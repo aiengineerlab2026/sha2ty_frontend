@@ -3,16 +3,15 @@
 import { useT } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Gavel, Loader2, MapPin, Package, Plus, Ruler, Trash2, Wallet } from "lucide-react";
+import { ArrowRight, MapPin, Package, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/shatably/Header";
-import { ReportButton } from "@/components/tasks/ReportButton";
 import { authSession } from "@/lib/auth/client";
-import { reconcileMetres } from "@/lib/plan/modelNormalization";
 import { formatPrice } from "@/lib/plan/pricing";
 import { supabase } from "@/lib/supabase/client";
 import { inServiceArea } from "@/lib/serviceArea";
-import { cancelTask, type BidRow, type TaskRow } from "@/lib/tasks";
+import type { BidRow, TaskRow } from "@/lib/tasks";
+import { mySummaries, stage, type Summary } from "@/lib/implementation";
 import type { VendorProfile } from "@/lib/vendor/types";
 
 const STATUS: Record<TaskRow["status"], string> = {
@@ -31,20 +30,6 @@ const TONE: Record<TaskRow["status"], string> = {
   cancelled: "bg-slate-100 text-slate-500 ring-slate-200",
 };
 
-/** What happens now, in one line, so nobody wonders whether a request was sent or answered. */
-function nextStep(task: TaskRow, offers: number, mine: BidRow | undefined, as: "customer" | "vendor", me: string | null): string {
-  if (as === "customer") {
-    if (task.status === "published") return offers ? "{n} offers in: compare them and choose a vendor." : "Sent to vendors. Waiting for the first offer.";
-    if (task.status === "awarded") return "Vendor chosen. Waiting for them to start.";
-    if (task.status === "in_progress") return "Being made. Chat with your vendor for updates.";
-    return "Done. Rate your vendor to help other customers.";
-  }
-  const hiredMe = mine && task.awarded_bid_id === mine.id;
-  if (task.status === "published") return mine ? (mine.status === "withdrawn" ? "You withdrew your offer." : "Offer sent. Waiting for the customer to choose.") : "Open: send an offer or ask a question.";
-  if (hiredMe) return task.status === "awarded" ? "You were chosen. Start the work when ready." : task.status === "in_progress" ? "In progress. Mark it complete when delivered." : "Completed.";
-  return me && mine ? "The customer chose another vendor." : "Closed.";
-}
-
 const FILTERS: (TaskRow["status"] | "all")[] = ["all", "published", "awarded", "in_progress", "completed"];
 
 /** Requests: a customer's own (with how many bids came in), or for a vendor the open ones plus those they bid on. */
@@ -58,50 +43,40 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<TaskRow["status"] | "all">("all");
   const [nearOnly, setNearOnly] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  // Requests with an agreement: their milestone, progress and whose turn it is.
+  const [sums, setSums] = useState<Record<string, Summary>>({});
   const areas = (vendor as (VendorProfile & { service_areas?: string[] }) | null)?.service_areas ?? [];
 
   useEffect(() => {
     void authSession().then(async ({ data }) => {
       if (!data.session) {
-        router.push(`/vendor/login?next=${encodeURIComponent(as === "vendor" ? "/vendor/tasks" : "/tasks")}`);
+        router.push(`/login?next=${encodeURIComponent(as === "vendor" ? "/vendor/tasks" : "/tasks")}`);
         return;
       }
       const uid = data.session.user.id;
       setMe(uid);
       const profile = await supabase().from("vendors").select("*").eq("id", uid).maybeSingle();
       setVendor(profile.data);
-      const [tasks, visibleBids] = await Promise.all([
+      const [tasks, visibleBids, summaries] = await Promise.all([
         supabase().from("freelance_tasks").select("*").order("created_at", { ascending: false }).limit(200),
         supabase().from("task_bids").select("*").limit(1000),
+        mySummaries(),
       ]);
+      setSums(summaries);
       if (tasks.error) {
         setError(tasks.error.message);
         return;
       }
-      const all = ((tasks.data ?? []) as TaskRow[]).filter((x) => x.status !== "cancelled"); // cancelled ones are deleted
+      // Cancelled requests are deleted, except agreements an admin cancelled (kept with their history).
+      const all = ((tasks.data ?? []) as TaskRow[]).filter((x) => x.status !== "cancelled" || summaries[x.id]);
       setRows(as === "customer" ? all.filter((x) => x.customer_id === uid) : all.filter((x) => x.customer_id !== uid));
       setBids((visibleBids.data ?? []) as BidRow[]);
     });
   }, [as, router]);
 
-  // Deletes the request from the database in any state (bids, chat, proposals and review with it), as on its page.
-  const remove = async (task: TaskRow) => {
-    const message = task.awarded_bid_id
-      ? t("Delete this request permanently? A vendor was chosen to make it: their job, the offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.")
-      : t("Delete this request permanently? Its offers, messages and proposed changes are deleted too, for you and every vendor. This cannot be undone.");
-    if (!window.confirm(message)) return;
-    setRemoving(task.id);
-    setError(null);
-    try {
-      await cancelTask(task.id);
-      setRows((current) => current?.filter((x) => x.id !== task.id) ?? null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setRemoving(null);
-    }
-  };
+  const words = query.trim().toLowerCase();
+  const shown = (rows ?? []).filter((task) => (filter === "all" || task.status === filter) && (!nearOnly || inServiceArea(task.location, areas)) && (!words || `${task.title} ${task.location}`.toLowerCase().includes(words)));
 
   return (
     <div className="min-h-full bg-slate-50">
@@ -121,7 +96,8 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
           )}
         </div>
         {rows && rows.length > 0 && (
-          <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-gray-200/80 pt-5">
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Search requests")} aria-label={t("Search requests")} className="h-10 w-full rounded-full border border-gray-200 bg-white px-4 text-sm shadow-xs outline-none focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20 sm:w-64" />
             <div role="tablist" aria-label={t("Filter")} className="inline-flex max-w-full gap-1 overflow-x-auto rounded-full bg-white p-1 ring-1 ring-gray-200 shadow-xs [scrollbar-width:none] max-sm:flex max-sm:w-full">
               {FILTERS.filter((f) => ["all", "published", "in_progress", "completed"].includes(f) || rows.some((r) => r.status === f)).map((f) => {
                 const on = filter === f;
@@ -147,109 +123,62 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
         )}
         {error && <p className="mt-4 text-sm text-red-700">{error}</p>}
         {rows === null && !error && <p className="mt-6 text-sm text-gray-500">{t("Loading…")}</p>}
-        <ul className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {(rows ?? []).filter((task) => (filter === "all" || task.status === filter) && (!nearOnly || inServiceArea(task.location, areas))).map((task) => {
+        <ul className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {shown.map((task) => {
             const design = task.spec.design;
             const brief = task.spec.brief;
             const picture = design?.thumbnail_url ?? brief?.images[0] ?? null;
             const near = as === "vendor" && inServiceArea(task.location, areas);
-            const taskBids = bids.filter((b) => b.task_id === task.id && b.status !== "withdrawn");
+            const count = bids.filter((b) => b.task_id === task.id && b.status !== "withdrawn").length;
             const mine = bids.find((b) => b.task_id === task.id && b.vendor_id === me);
-            const size = design?.dimensions;
-            const count = taskBids.length;
-            const facts: { icon: typeof Ruler; label: string; value: string; muted?: boolean }[] = [
-              ...(design || brief ? [{ icon: Package, label: "Pieces", value: String(task.spec.quantity ?? 1) }] : []),
-              { icon: Ruler, label: "Size", value: size ? `${(["width", "height", "depth"] as const).map((k) => Math.round(reconcileMetres(size[k]) * 100)).join(" × ")} ${t("cm")}` : brief ? `${brief.dimensions.width} × ${brief.dimensions.height} × ${brief.dimensions.depth} ${t("cm")}` : t("Not set"), muted: !size && !brief },
-              { icon: CalendarDays, label: "Wanted by", value: task.deadline ? new Date(task.deadline).toLocaleDateString("en-GB") : t("Flexible"), muted: !task.deadline },
-              { icon: Wallet, label: "Budget", value: task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : t("Open budget"), muted: task.budget_max == null },
-              { icon: MapPin, label: "Location", value: task.location || t("Not set"), muted: !task.location },
-            ];
+            const sum = sums[task.id];
+            const now = sum ? stage(sum, as) : null;
+            const action = now?.action ?? null;
+            // One action per card: what to do next, else open it.
+            const label = action ? t(action) : sum ? t("Open the project") : as === "customer" ? (count && task.status === "published" ? t("Compare {n} offers", { n: count }) : t("View request")) : mine ? t("View your bid") : t("View & bid");
             return (
-              <li key={task.id} className="group relative flex flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
-                <Link
-                  href={`/tasks/${task.id}`}
-                  className="flex flex-1 flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F59E0B]"
-                >
-                  {/* The piece on a soft studio backdrop; status in one corner, delete in the other. */}
-                  <span className="relative block aspect-[16/10] overflow-hidden bg-[#F7F8FA]">
+              <li key={task.id}>
+                <Link href={`/tasks/${task.id}`} className="group flex gap-4 rounded-2xl border border-gray-200/80 bg-white p-3 shadow-xs transition hover:border-gray-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] sm:p-4">
+                  <span className="relative size-24 shrink-0 overflow-hidden rounded-xl bg-[#F7F8FA] sm:size-28">
                     {picture ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={picture} alt="" loading="lazy" className={`size-full transition duration-300 group-hover:scale-[1.03] ${design ? "object-contain p-6 mix-blend-multiply" : "object-cover"}`} />
+                      <img src={picture} alt="" loading="lazy" className={`size-full ${design ? "object-contain p-2 mix-blend-multiply" : "object-cover"}`} />
                     ) : (
-                      <span className="flex size-full flex-col items-center justify-center gap-2 text-gray-400">
-                        <Package className="size-8" strokeWidth={1.5} aria-hidden />
-                        <span className="text-xs">{t("No preview")}</span>
+                      <span className="flex size-full items-center justify-center text-gray-300"><Package className="size-7" strokeWidth={1.5} aria-hidden /></span>
+                    )}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${sum?.status === "paused" ? "bg-amber-50 text-amber-800 ring-amber-200" : TONE[task.status]}`}>
+                        <span className="size-1.5 rounded-full bg-current" aria-hidden />{now ? t(now.label) : t(STATUS[task.status])}
+                      </span>
+                      {near && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200"><MapPin className="size-3" aria-hidden />{t("In your area")}</span>}
+                      {sum && sum.open_complaints > 0 && <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-200">{t("{n} open complaints", { n: sum.open_complaints })}</span>}
+                    </span>
+                    <bdi className="mt-1.5 line-clamp-1 text-base font-bold text-gray-900">{task.title}</bdi>
+                    {now && sum ? (
+                      <span className="mt-2 block">
+                        <span className="flex items-center justify-between text-xs text-gray-500"><span>{t("Paid {paid} of {total}", { paid: formatPrice(sum.confirmed), total: formatPrice(sum.total) })}</span><span className="tabular-nums">{now.percent}%</span></span>
+                        <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-valuenow={now.percent} aria-valuemin={0} aria-valuemax={100} aria-label={t("Progress")}>
+                          <span className="block h-full rounded-full bg-[#F59E0B]" style={{ width: `${now.percent}%` }} />
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="mt-1 text-xs text-gray-500">
+                        {as === "customer" ? (count ? t("{n} offers received", { n: count }) : t("No offers yet")) : mine ? t("Your bid: {price}", { price: formatPrice(mine.price) }) : [task.location, task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : null].filter(Boolean).join(" · ")}
                       </span>
                     )}
-                    <span className="absolute start-3 top-3 flex flex-col items-start gap-1.5">
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-xs ring-1 ${TONE[task.status]}`}>
-                        <span className="size-1.5 rounded-full bg-current" aria-hidden />
-                        {t(STATUS[task.status])}
-                      </span>
-                      {near && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 shadow-xs ring-1 ring-emerald-200"><MapPin className="size-3" aria-hidden />{t("In your area")}</span>}
-                    </span>
-                  </span>
-
-                  <span className="flex flex-1 flex-col gap-4 p-4">
-                    <span className="block min-w-0">
-                      <bdi className="line-clamp-1 text-base font-bold text-gray-900">{task.title}</bdi>
-                      {task.description && <bdi className="mt-0.5 line-clamp-1 text-sm text-gray-500">{task.description}</bdi>}
-                    </span>
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-gray-50/80 p-3">
-                      {facts.map(({ icon: Icon, label, value, muted }) => (
-                        <div key={label} className="min-w-0 odd:last:col-span-2">
-                          <dt className="flex items-center gap-1 text-xs text-gray-500">
-                            <Icon className="size-3.5 shrink-0" aria-hidden />
-                            {t(label)}
-                          </dt>
-                          <dd className={`mt-0.5 truncate text-sm tabular-nums ${muted ? "text-gray-400" : "font-medium text-gray-800"}`}><bdi>{value}</bdi></dd>
-                        </div>
-                      ))}
-                    </dl>
-                    <span className="mt-auto flex items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs">
-                      <span className="line-clamp-2 min-w-0 font-medium text-gray-600">{t(nextStep(task, count, mine, as, me), { n: count })}</span>
-                      {as === "customer" ? (
-                        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pe-1 ps-2.5 font-semibold ${count ? "bg-amber-50 text-amber-900" : "bg-gray-100 text-gray-600"}`}>
-                          <Gavel className="size-3.5" aria-hidden />
-                          {t("Bids received")}
-                          <span className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 tabular-nums ${count ? "bg-[#F59E0B] text-white" : "bg-white text-gray-500"}`}>{count}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 font-semibold text-gray-600">
-                          {t("Your bid")}
-                          <span className={`tabular-nums ${mine ? "text-brand-navy" : "text-gray-400"}`}>{mine ? formatPrice(mine.price) : t("None yet")}</span>
-                        </span>
-                      )}
+                    <span className={`mt-auto inline-flex w-fit items-center gap-1.5 pt-3 text-sm font-semibold ${action ? "text-amber-700" : "text-brand-navy"}`}>
+                      {label}
+                      <ArrowRight className="size-4 transition-transform rtl:-scale-x-100 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" aria-hidden />
                     </span>
                   </span>
                 </Link>
-                {as === "customer" && (
-                  <button
-                    type="button"
-                    onClick={() => void remove(task)}
-                    disabled={removing === task.id}
-                    aria-label={t("Delete request")}
-                    title={t("Delete request")}
-                    className="absolute end-3 top-3 z-10 flex size-9 items-center justify-center rounded-full bg-white/95 text-gray-500 shadow-xs ring-1 ring-gray-200 transition hover:bg-red-50 hover:text-red-600 hover:ring-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:opacity-60"
-                  >
-                    {removing === task.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
-                  </button>
-                )}
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-t border-gray-100 px-4 py-3">
-                  <ReportButton compact taskId={task.id} spec={design} />
-                  <Link
-                    href={`/tasks/${task.id}`}
-                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-brand-navy px-3 text-sm font-semibold text-white transition-colors hover:bg-brand-navy/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
-                  >
-                    <span className="truncate">{as === "customer" ? t("View bids & chat") : mine ? t("View your bid") : t("View & bid")}</span>
-                    <ArrowRight className="size-4 shrink-0 transition-transform rtl:-scale-x-100 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" aria-hidden />
-                  </Link>
-                </div>
               </li>
             );
           })}
         </ul>
-        {rows && rows.length > 0 && !rows.some((task) => filter === "all" || task.status === filter) && (
+        {rows && rows.length > 0 && !shown.length && (
           <p className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">{t("Nothing here yet.")}</p>
         )}
         {rows?.length === 0 && (
