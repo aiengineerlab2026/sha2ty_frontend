@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, CheckSquare, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
@@ -91,6 +91,9 @@ function showCore(edit: MaterialEdit): boolean {
   if (finish) return true;
   return type === "particleboard" || type === "blockboard" || type === "plywood";
 }
+
+/** Z held down (no Ctrl / ⌘: that is undo): a click on the model adds the part to the selection, as shift does. */
+const addKey = { held: false };
 
 export function paint(mat: Material, edit: MaterialEdit) {
   const std = standard(mat);
@@ -1288,7 +1291,7 @@ function LoadedModel({
         if (!edit) return; // viewing: parts open and close from their icons
         event.stopPropagation();
         const hit = partAt(event);
-        if (hit) onPick(hit.id, Boolean(event.shiftKey || event.ctrlKey || event.metaKey)); // shift / ctrl / ⌘: add or remove
+        if (hit) onPick(hit.id, Boolean(event.shiftKey || event.ctrlKey || event.metaKey || addKey.held)); // shift / ctrl / ⌘ / Z held: add or remove
       }}
       onContextMenu={edit && onMenu ? (event: Hit) => {
         event.stopPropagation();
@@ -1618,12 +1621,13 @@ export function ModelViewer({
   const orbit = useRef<ComponentRef<typeof OrbitControls>>(null);
   const [turned, setTurned] = useState(false); // the rotate hint goes after the first drag or turn
   // Customers: a short note after each change ("Applied to Seat"), and the first-visit walkthrough.
-  const [flash, setFlash] = useState<string | null>(null);
+  // `undoable`: the note offers to undo exactly that change (it stays a little longer for the click).
+  const [flash, setFlash] = useState<{ text: string; undoable: boolean } | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
-  const say = (message: string) => {
-    setFlash(message);
+  const say = (message: string, undoable = false) => {
+    setFlash({ text: message, undoable });
     window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => setFlash(null), 2400);
+    flashTimer.current = window.setTimeout(() => setFlash(null), undoable ? 5000 : 2400);
   };
   // Customers: the steps behind the help icon (closed until asked for), and one short tip when it helps.
   const [guideOpen, setGuideOpen] = useState(false);
@@ -2031,7 +2035,7 @@ export function ModelViewer({
     setFuture(0);
     dirty.current = true;
     const next = { ...editsRef.current };
-    say(selection.length > 1 ? t("Applied to {n} parts", { n: selection.length }) : t("Applied to {part}", { part: partLabel(t, selection[0].name, selection[0].nameAr) }));
+    say(selection.length > 1 ? t("Applied to {n} parts", { n: selection.length }) : t("Applied to {part}", { part: partLabel(t, selection[0].name, selection[0].nameAr) }), true);
     const coat = patch.material?.kind === "paint" ? paintOf(patch.material) : null;
     for (const item of selection) {
       if (coat) {
@@ -2058,7 +2062,7 @@ export function ModelViewer({
     setFuture(0);
     dirty.current = true;
     const next = { ...editsRef.current };
-    say(t("Wood changed on the whole piece"));
+    say(t("Wood changed on the whole piece"), true);
     for (const item of woodParts) {
       next[item.id] = { ...next[item.id], ...patch };
       const texture = textures.get(item.id);
@@ -2096,6 +2100,55 @@ export function ModelViewer({
     applyAll(next);
     say(t("Redone"));
   };
+  // Ctrl+Z / ⌘Z undoes the last change, Ctrl+Shift+Z / ⌘⇧Z / Ctrl+Y redoes it (not while typing in a field).
+  const keys = useRef({ undo, redo });
+  useEffect(() => {
+    keys.current = { undo, redo };
+  });
+  useEffect(() => {
+    if (!edit) return;
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "z") addKey.held = false;
+    };
+    const onBlur = () => (addKey.held = false);
+    const onKey = (event: KeyboardEvent) => {
+      const typing = (event.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true]");
+      if (!typing && event.key.toLowerCase() === "z" && !event.ctrlKey && !event.metaKey && !event.altKey) addKey.held = true;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) keys.current.undo();
+      else if ((key === "z" && event.shiftKey) || key === "y") keys.current.redo();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [edit]);
+  // The "add another part" hint: until the person has selected several parts once (remembered in this browser).
+  const [addHintDone, setAddHintDone] = useState(() => {
+    try {
+      return localStorage.getItem("sha2ty-add-hint") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const endAddHint = () => {
+    setAddHintDone(true);
+    try {
+      localStorage.setItem("sha2ty-add-hint", "1");
+    } catch {
+      // private mode: shown again next visit
+    }
+  };
+  if (!addHintDone && also.size > 0) endAddHint();
   /** Every colour and material back to the original model's, in one undo step. */
   const resetLooks = () => {
     if (!Object.keys(editsRef.current).length) return;
@@ -2106,7 +2159,7 @@ export function ModelViewer({
     dirty.current = true;
     setEdits({});
     applyAll({});
-    say(t("Original colours and materials back. Undo brings your changes back."));
+    say(t("Original colours and materials back. Undo brings your changes back."), true);
   };
 
   // Textures and other loads still in flight. Empty: returns immediately, so a save can read the document and start
@@ -2290,8 +2343,10 @@ export function ModelViewer({
         gl={{ antialias: true, alpha: true, preserveDrawingBuffer: edit }}
         dpr={[1, 2]}
         resize={{ debounce: 0 }} // follow the panel's grow animation frame by frame (react-use-measure debounces resizes 50 ms by default)
-        onPointerMissed={() => {
+        onPointerMissed={(event: MouseEvent) => {
           if (!edit) return;
+          // Adding to the selection (Z, shift, ctrl / ⌘ held) and missing a part keeps what is selected.
+          if (addKey.held || event.shiftKey || event.ctrlKey || event.metaKey) return;
           pick(null);
           setMenu(null);
           if (dock) setSheet("peek"); // an empty-canvas click deselects; the panel stays, lowered on phones, with its tap-a-part hint
@@ -2519,7 +2574,15 @@ export function ModelViewer({
             <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-brand-navy/75 lg:hidden px-3 py-1.5 text-xs font-medium text-white backdrop-blur">{t("Drag to rotate · pinch or scroll to zoom")}</p>
           )}
           {flash && (
-            <p role="status" className="pointer-events-none absolute inset-x-0 top-14 z-10 mx-auto w-fit max-w-[80%] rounded-full bg-emerald-600 px-4 py-2 text-center text-xs font-semibold text-white shadow-lg">{flash}</p>
+            <p role="status" className="absolute inset-x-0 top-14 z-10 mx-auto flex w-fit max-w-[85%] items-center gap-3 rounded-full bg-emerald-600 py-1.5 pe-1.5 ps-4 text-center text-xs font-semibold text-white shadow-lg">
+              <span className="py-0.5">{flash.text}</span>
+              {flash.undoable && past > 0 && (
+                <button type="button" onClick={() => { setFlash(null); undo(); }} className="inline-flex items-center gap-1 rounded-full bg-white/20 px-3 py-1 font-bold transition hover:bg-white/30">
+                  <Undo2 className="size-3.5" aria-hidden /> {t("Undo")}
+                </button>
+              )}
+              {!flash.undoable && <span className="pe-2.5" />}
+            </p>
           )}
         </>
       )}
@@ -2957,8 +3020,10 @@ export function ModelViewer({
     const menuKind = menuSlot ? kindOf(menuSlot) : null;
     const history2 = (
       <>
-        <CamButton icon={Undo2} label="Undo" hint="Undo the last change" onClick={undo} off={past === 0} mirror />
-        <CamButton icon={Redo2} label="Redo" hint={future ? "Redo the change you undid" : "Nothing to redo"} onClick={redo} off={future === 0} mirror />
+        <CamButton icon={Undo2} label="Undo" hint="Ctrl+Z / ⌘Z" onClick={undo} off={past === 0} mirror />
+        <CamButton icon={Redo2} label="Redo" hint={future ? "Ctrl+Shift+Z / ⌘⇧Z" : "Nothing to redo"} onClick={redo} off={future === 0} mirror />
+        {/* Several parts at once: each tap adds or removes a part (shift / ctrl / ⌘-click does the same). */}
+        {slots.length > 1 && <CamButton icon={CheckSquare} label={several ? "Done selecting" : "Select several"} hint="Or shift-click parts on the model" onClick={() => setSeveral(!several)} on={several} />}
       </>
     );
     // The panel's title; the part itself is named on the "now editing" card below it.
@@ -3189,6 +3254,28 @@ export function ModelViewer({
             )}
             <div className="relative min-h-0 flex-1">
               <div className="absolute inset-0">{canvas}</div>
+              {/* Undo, always at hand while there are changes (also Ctrl+Z / ⌘Z). */}
+              {past > 0 && (
+                <div className="absolute start-3 top-3 z-20 flex items-center gap-0.5 rounded-full border border-white/70 bg-white/85 p-1 shadow-lg shadow-slate-900/10 backdrop-blur-md">
+                  <button type="button" onClick={undo} title={t("Ctrl+Z / ⌘Z")} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-brand-navy transition hover:bg-white">
+                    <Undo2 className="size-4 rtl:-scale-x-100" aria-hidden /> {t("Undo")}
+                    <span className="rounded-md bg-slate-900/5 px-1.5 text-[11px] tabular-nums text-slate-500">{past}</span>
+                  </button>
+                  {future > 0 && (
+                    <button type="button" onClick={redo} title={t("Ctrl+Shift+Z / ⌘⇧Z")} aria-label={t("Redo")} className="inline-flex size-9 items-center justify-center rounded-full text-slate-600 transition hover:bg-white hover:text-brand-navy">
+                      <Redo2 className="size-4 rtl:-scale-x-100" aria-hidden />
+                    </button>
+                  )}
+                </div>
+              )}
+              {/* After picking one part: how to add another. */}
+              {slot && also.size === 0 && !several && !addHintDone && slots.length > 1 && (
+                <p role="note" className="absolute inset-x-0 bottom-3 z-20 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full bg-brand-navy/90 py-1.5 pe-1.5 ps-4 text-xs font-medium text-white shadow-lg backdrop-blur motion-safe:animate-in fade-in slide-in-from-bottom-2">
+                  <span className="max-[1023px]:hidden">{t("Hold")} <kbd className="mx-0.5 rounded-md bg-white/20 px-1.5 py-0.5 font-mono text-[11px] font-bold">Z</kbd> {t("(or Shift) and click to add another part")}</span>
+                  <span className="lg:hidden">{t("Tap “Select several” in the toolbar to add another part")}</span>
+                  <button type="button" onClick={endAddHint} aria-label={t("Close")} className="rounded-full p-1 hover:bg-white/15"><X className="size-3.5" aria-hidden /></button>
+                </p>
+              )}
             </div>
             {/* Under the model, in its own row: the page's one floating action. */}
             {dockAside && <div className={`flex shrink-0 justify-center px-3 pb-4 pt-1 [&_button]:rounded-full [&_button]:shadow-[0_8px_24px_rgba(27,34,48,0.16)] ${inspectorOpen && sheet !== "peek" ? "max-lg:hidden" : ""}`}>{dockAside}</div>}

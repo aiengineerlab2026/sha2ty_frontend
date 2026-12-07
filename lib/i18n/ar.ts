@@ -2963,4 +2963,11 @@ export const AR: Record<string, string> = {
   "Your proposals": "مقترحاتك",
   "{amount} up front": "{amount} مقدمًا",
   "{n} offers received": "وصلت {n} عروض",
+  "Done selecting": "إنهاء التحديد",
+  "Or shift-click parts on the model": "أو اضغط Shift مع النقر على الأجزاء",
+  "Ctrl+Z / ⌘Z": "Ctrl+Z / ⌘Z",
+  "Ctrl+Shift+Z / ⌘⇧Z": "Ctrl+Shift+Z / ⌘⇧Z",
+  "Hold": "اضغط مع الاستمرار على",
+  "(or Shift) and click to add another part": "(أو Shift) وانقر لإضافة جزء آخر",
+  "Tap “Select several” in the toolbar to add another part": "اضغط «تحديد عدة أجزاء» في الشريط لإضافة جزء آخر",
 };

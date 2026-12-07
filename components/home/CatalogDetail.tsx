@@ -134,7 +134,8 @@ function ModelView({ model, signedIn, reviews }: { model: CatalogModel; signedIn
                 <StateToggle value={state} allowReselect={view.interactive} onChange={(next) => { setState(next); if (view.interactive) setPose(next); }} />
               )}
             </div>
-            <span className="[&_button]:h-9 [&_button]:rounded-full [&_button]:px-3.5 [&_button]:text-[13px]"><MatchButton model={model} /></span>
+            {/* Signed-in shoppers only (it saves a room of their pieces). */}
+            {signedIn && <span className="[&_button]:h-9 [&_button]:rounded-full [&_button]:px-3.5 [&_button]:text-[13px]"><MatchButton model={model} /></span>}
           </div>
         </div>
       }
