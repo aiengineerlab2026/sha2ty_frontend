@@ -259,6 +259,8 @@ export interface CatalogModel {
   category?: string;
   /** chairs | sofas | beds | tables | storage | doors | other (supabase/models_listing.sql; the catalogue's type filter). */
   furniture_type?: string | null;
+  /** Lights: table_lamp | floor_lamp | night_light | letter_lamp | sign (supabase/models_listing.sql). */
+  lighting_type?: string | null;
   /** false: hidden from the shop by its vendor (a draft or test). */
   listed?: boolean;
   /** "straight" (default) or an L-shaped corner unit, corner at the back-left / back-right seen from the front. */

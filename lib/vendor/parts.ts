@@ -153,6 +153,9 @@ export type MaterialEdit = {
 };
 
 export type PartEditorApi = {
+  /** Personalised text and the product's light (shopper editor; lib/designs/text.ts). */
+  texts?: () => import("@/lib/designs/text").TextElement[];
+  lighting?: () => import("@/lib/designs/text").Lighting;
   exportGlb: () => Promise<Blob | null>;
   /** Finishes texture and material loads. Does nothing when none are in flight. */
   settle?: () => Promise<void>;

@@ -28,6 +28,14 @@ export interface DesignSpec {
   part_document?: import("@/lib/vendor/parts").PartDocument;
   /** The report's pictures (lib/designs/requestViews.ts). */
   views?: RequestViews | null;
+  /** Personalised text, the requested light and a letter lamp's settings, frozen with the request
+   * (backend/app/api/marketplace.py personalisation). */
+  personalisation?: {
+    texts: { text: string; direction: "rtl" | "ltr"; font: string; orientation: string; style: string; part: string; letter_height_mm: number; depth_mm: number | null; color: string; light: { color: string; intensity: number } | null; engraving: "geometry" | "visual" | null }[];
+    lighting: { on: boolean; color: string; intensity: number; kelvin?: number | null } | null;
+    lamp: import("@/lib/designs/letterLamp").LetterLamp | null;
+    electrics_confirmed_by_vendor: boolean;
+  } | null;
   /** The customer's estimate for the requested parts' materials; null when one is priced on request. */
   materials_total?: number | null;
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { Alexandria, Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Alexandria, Geist_Mono, Noto_Naskh_Arabic, Plus_Jakarta_Sans } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocaleProvider, type Locale } from "@/lib/i18n";
 import "./globals.css";
@@ -19,6 +19,14 @@ const latin = Plus_Jakarta_Sans({
   variable: "--font-latin",
   subsets: ["latin"],
   display: "swap",
+});
+
+// Personalised text on furniture (lib/designs/text.ts TEXT_FONTS): a classic Arabic face, fetched when first used.
+const naskh = Noto_Naskh_Arabic({
+  variable: "--font-naskh",
+  subsets: ["arabic"],
+  weight: ["600"],
+  preload: false,
 });
 
 const mono = Geist_Mono({
@@ -47,7 +55,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const saved = (await cookies()).get("lang")?.value;
   const locale: Locale = saved === "en" ? "en" : "ar";
   return (
-    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} className={`${arabic.variable} ${latin.variable} ${mono.variable} h-full antialiased`}>
+    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} className={`${arabic.variable} ${latin.variable} ${naskh.variable} ${mono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-slate-50 font-sans text-brand-navy">
         <script dangerouslySetInnerHTML={{ __html: UUID_FALLBACK + MIGRATE_LANG }} />
         <LocaleProvider locale={locale}>

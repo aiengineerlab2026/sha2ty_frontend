@@ -290,9 +290,13 @@ export function slideInsideWalls(item: PlacedItem, to: { x: number; z: number },
   return candidates.reduce((best, c) => (Math.hypot(c.x - to.x, c.z - to.z) < Math.hypot(best.x - to.x, best.z - to.z) ? c : best));
 }
 
-const isTv = (i: Pick<PlacedItem, "category">) => i.category === "tv";
 const isTable = (i: Pick<PlacedItem, "category">) => i.category === "table";
-const onTable = (top: PlacedItem, below: PlacedItem) => isTv(top) && isTable(below);
+/** What stands on a table top when placed over one: TVs, and lamps small enough for a table (table and bedside lamps,
+ * night lights, letter lamps); a floor lamp stays on the floor. */
+export const TABLE_LAMP_MAX = 0.9;
+export const standsOnTables = (i: PlacedItem) =>
+  i.category === "tv" || (i.category === "lighting" && physicalSize(i).height <= TABLE_LAMP_MAX);
+const onTable = (top: PlacedItem, below: PlacedItem) => standsOnTables(top) && isTable(below);
 
 /** Height of the highest table top under the item's centre, or 0 when it stands on the floor. */
 export function surfaceHeight(item: Pick<PlacedItem, "x" | "z" | "instanceId">, others: PlacedItem[]): number {
@@ -306,10 +310,10 @@ export function surfaceHeight(item: Pick<PlacedItem, "x" | "z" | "instanceId">, 
   return top;
 }
 
-/** TVs stand on whatever table is under them (or the floor); everything else keeps its height. */
+/** TVs and table lamps stand on whatever table is under them (or the floor); everything else keeps its height. */
 export function restOnSurfaces(list: PlacedItem[]): PlacedItem[] {
   return list.map((item) => {
-    if (!isTv(item) || item.mount === "ceiling") return item;
+    if (!standsOnTables(item) || item.mount === "ceiling") return item;
     const y = surfaceHeight(item, list);
     return Math.abs((item.y ?? 0) - y) < 1e-9 ? item : { ...item, y };
   });

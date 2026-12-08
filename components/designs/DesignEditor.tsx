@@ -1,5 +1,9 @@
 "use client";
 
+import { DEFAULT_LIGHTING } from "@/lib/designs/text";
+import { DEFAULT_LAMP, type LetterLamp } from "@/lib/designs/letterLamp";
+import { LampPanel } from "./LampPanel";
+import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { useLocale, useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -136,6 +140,11 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   // The listing's part list as it is now: its part variants (added by the vendor after this design was made too).
   // undefined while loading; the editor waits for it, so variants are there from the first frame.
   const [liveParts, setLiveParts] = useState<PartDocument | null | undefined>(undefined);
+  // A light listing (its kind: a letter lamp is made from the template, built here from its settings).
+  const [listingLight, setListingLight] = useState<{ kind: string | null; lighting: boolean } | null>(null);
+  const [lampEdit, setLamp] = useState<LetterLamp | null>(null);
+  const [lampUrl, setLampUrl] = useState<string | null>(null);
+  const [lampDropped, setLampDropped] = useState<string[]>([]);
   const [proportional, setProportional] = useState(true);
   // The customer's own new 3D file, not saved yet: Save builds the design on it (the listing is never changed).
   const [base, setBase] = useState<string | null>(null);
@@ -220,6 +229,8 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     const original = physicalDimensions(sourceSize(item.source));
     const resizedFromSource = Boolean(dims && original && stable(dims) !== stable(original));
     const removed = snap?.removed ?? api.removedParts?.() ?? [];
+    const texts = api.texts?.() ?? item.text_elements ?? [];
+    const light = api.lighting?.() ?? item.lighting ?? null;
     return {
       dimensions: dims ?? undefined,
       components: doc.components.length ? doc : base ? undefined : item.components,
@@ -229,6 +240,11 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
       ...(removed.length ? { removed_parts: removed } : {}),
       ...(api.partVariants && Object.keys(api.partVariants()).length ? { part_variants: api.partVariants() } : {}),
       ...(resizedFromSource ? { resize_mode: proportional && dims && original && stretch(dims, original) < 1.001 ? "proportional" : "independent" } : {}),
+      // Personalised text and the light, when used: an older design without them saves as before ("No changes"),
+      // and deleting the last text saves an empty list (a change).
+      ...(texts.length || item.text_elements ? { text_elements: texts } : {}),
+      ...(item.lighting || lamp || (light && stable(light) !== stable(DEFAULT_LIGHTING)) ? { lighting: light ?? DEFAULT_LIGHTING } : {}),
+      ...(lamp ? { lamp, dimensions: { width: lamp.width, height: lamp.height, depth: lamp.depth } } : {}),
     };
   };
 
@@ -288,7 +304,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
       const probe = itemEdits();
       const same = prev && stable({ ...probe, components: undefined }) === stable({ ...prev, source: undefined, scale: undefined, components: undefined });
       if (same && !api.dirty()) return t("No changes to save.");
-      const required = Boolean(base || api.dirty() || !shown?.glb_url);
+      const required = Boolean(base || api.dirty() || !shown?.glb_url || (lamp && stable(lamp) !== stable(prev?.lamp ?? null)));
       setStage(required ? t("Preparing the 3D model…") : null);
       const snap = await api.snapshot(required);
       const item = itemEdits(snap);
@@ -408,13 +424,44 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     let live = true;
     // From the backend's catalogue (customers may not read the models table itself).
     fetchCatalogModel(listingId).then(
-      (listing) => live && setLiveParts(listing?.components ?? null),
+      (listing) => {
+        if (!live) return;
+        setLiveParts(listing?.components ?? null);
+        setListingLight({ kind: listing?.lighting_type ?? null, lighting: listing?.category === "lighting" || listing?.furniture_type === "lighting" });
+      },
       () => live && setLiveParts(null),
     );
     return () => {
       live = false;
     };
   }, [shown, listingId]);
+  // The lamp's settings: as changed here, else as saved, else the template's for a letter-lamp listing.
+  const lamp = lampEdit ?? item?.lamp ?? (listingLight?.kind === "letter_lamp" ? DEFAULT_LAMP : null);
+  // The lamp built in the browser from its settings (no AI), a moment after the last change, as a GLB for the viewer.
+  useEffect(() => {
+    if (!lamp) return;
+    let live = true;
+    let made: string | null = null;
+    const timer = setTimeout(() => {
+      void import("@/lib/designs/letterLampGeometry").then(async ({ buildLetterLamp }) => {
+        const built = await buildLetterLamp(lamp, item?.lighting ?? DEFAULT_LIGHTING);
+        if (!built || !live) return;
+        built.group.children.filter((c) => c.userData.previewOnly).forEach((c) => c.removeFromParent()); // lights are not in the file
+        new GLTFExporter().parse(built.group, (bin) => {
+          if (!live) return;
+          made = URL.createObjectURL(new Blob([bin as ArrayBuffer], { type: "model/gltf-binary" }));
+          setLampUrl(made);
+          setLampDropped(built.dropped);
+        }, () => undefined, { binary: true });
+      });
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      if (made) setTimeout(() => URL.revokeObjectURL(made!), 5000);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuilt from the settings only
+  }, [lamp]);
   // The design's own part list (its names), with each part's variants as the listing offers them now.
   // Stable while the listing is unchanged: a new object every render made the viewer rebuild every mesh and
   // paint the last saved finish back over a texture that had not been saved yet.
@@ -445,7 +492,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   const plan = shown?.data.plan;
   const kind = design?.kind ?? "item";
   const roomCount = Array.isArray(plan?.geometry.rooms) ? plan.geometry.rooms.length : 0;
-  const original = item ? physicalDimensions(sourceSize(item.source)) : null;
+  const original = lamp ? { width: lamp.width, height: lamp.height, depth: lamp.depth } : item ? physicalDimensions(sourceSize(item.source)) : null;
 
   const askBids = () =>
     unsaved()
@@ -633,7 +680,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             edit
             fill
             shopper
-            url={base ?? item.base_glb_url ?? item.source.glb_url}
+            url={lamp ? lampUrl ?? item.source.glb_url : base ?? item.base_glb_url ?? item.source.glb_url}
             parts={parts}
             partVariants={base ? null : item.part_variants ?? null}
             edits={base ? {} : item.material_edits}
@@ -662,6 +709,9 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             dockAside={inApp ? undefined : match}
             dockTitle={titleBar}
             removedParts={base ? [] : item.removed_parts ?? []}
+            texts={item.text_elements ?? []}
+            lighting={item.lighting ?? null}
+            lightingTool={Boolean(lamp || listingLight?.lighting)}
             removal="yours"
             onApi={(api) => { editor.current = api; }}
             partsFooter={requestCard}
@@ -670,7 +720,8 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             actionsLabel="Dimensions & more"
             actions={
               <div className="space-y-3">
-                <DimensionFields flat dims={dims} original={original} unit={unit} proportional={proportional} onProportional={setProportional} onUnit={setUnit} onChange={setDims} />
+                {lamp && <LampPanel lamp={lamp} dropped={lampDropped} onChange={(patch) => { setLamp({ ...lamp, ...patch }); if (patch.width || patch.height || patch.depth) setDims({ width: patch.width ?? lamp.width, height: patch.height ?? lamp.height, depth: patch.depth ?? lamp.depth }); }} />}
+                {!lamp && <DimensionFields flat dims={dims} original={original} unit={unit} proportional={proportional} onProportional={setProportional} onUnit={setUnit} onChange={setDims} />}
                 {inApp && (
                   <button type="button" disabled={busy} onClick={viewInCamera} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-brand-navy transition hover:bg-slate-50 disabled:opacity-60">
                     <Camera className="size-4" aria-hidden /> {t("View in camera")}

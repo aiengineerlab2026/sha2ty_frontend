@@ -9,6 +9,7 @@ import { checkMeasurements, componentFrame, componentFrameOf, orientedSize, part
 import { isFitting, isSoft } from "@/lib/designs/partNames";
 import { partsTable, type ViewPart } from "@/lib/designs/viewParts";
 import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, endDiameters, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type Piece, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
+import { isTextNode } from "@/lib/designs/textGeometry";
 import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec } from "@/lib/vendor/parts3d";
 
 /** The carpenter work order's drawings of a saved customised model (backend services/work_order.py): each state the
@@ -109,7 +110,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const comps = doc?.components ?? [];
   const removed = new Set(item.removed_parts ?? []);
   const meshes: Mesh[] = [];
-  model.traverse((o) => (o as Mesh).isMesh && meshes.push(o as Mesh));
+  model.traverse((o) => (o as Mesh).isMesh && !isTextNode(o) && meshes.push(o as Mesh));
   const byId = new Map(comps.map((c) => [c.id, c]));
   const slotOf = (mesh: Mesh, id: string, fallbackName: string) => {
     const info = byId.get(id);

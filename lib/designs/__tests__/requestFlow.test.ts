@@ -48,7 +48,9 @@ test("shoppers see ready listings only, filtered by furniture type in English or
   assert.equal(furnitureType("كرسي طعام رمال الجوز"), "chairs");
   assert.equal(furnitureType("Dining chair"), "chairs");
   assert.equal(furnitureType("خزانة ملابس بمرآة"), "storage");
-  assert.equal(furnitureType("Lamp"), null);
+  assert.equal(furnitureType("Lamp"), "lighting"); // lights are a kind of their own now
+  assert.equal(furnitureType("Table lamp"), "lighting"); // a lamp, not a table
+  assert.equal(furnitureType("Curtain"), null);
   assert.equal(furnitureType({ title: "Oslo", furniture_type: "sofas" }), "sofas"); // the vendor's choice first
 });
 

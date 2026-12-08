@@ -330,6 +330,18 @@ test("a TV can stand on a table: no collision, and it rests on the tabletop", as
   assert.ok(localWarnings(tv, room, [sofa, tv]).some((w) => /intersects Sofa/.test(w)));
 });
 
+test("a table lamp stands on a table; a floor lamp stays on the floor", async () => {
+  const { restOnSurfaces } = await import("../placementValidation");
+  const room = roomGeometry(5, 4);
+  const table = sofaItem({ instanceId: "t", title: "Side table", category: "table", width_m: 0.5, height_m: 0.55, depth_m: 0.5, x: 2.5, z: 1 });
+  const lamp = sofaItem({ instanceId: "l", title: "Letter lamp", category: "lighting", width_m: 0.2, height_m: 0.3, depth_m: 0.05, x: 2.5, z: 1 });
+  const floorLamp = sofaItem({ instanceId: "f", title: "Floor lamp", category: "lighting", width_m: 0.4, height_m: 1.6, depth_m: 0.4, x: 2.5, z: 1 });
+  assert.deepEqual(localWarnings(lamp, room, [table, lamp]), []); // on the table: no collision with it
+  const [, onTop, floor] = restOnSurfaces([table, lamp, floorLamp]);
+  assert.ok(Math.abs(onTop.y - 0.55) < EPS, `${onTop.y}`);
+  assert.equal(floor.y ?? 0, 0);
+});
+
 test("a window fits on a wall face: shifted in from the ends, refused when too big", async () => {
   const { fitWindowOnWall } = await import("../placementValidation");
   const wall = { start: [0, 0] as [number, number], end: [3, 0] as [number, number], length: 3, height: 2.8 };

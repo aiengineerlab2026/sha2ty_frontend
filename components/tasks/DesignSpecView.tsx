@@ -293,6 +293,7 @@ export function DesignSpecFacts({ spec, quantity, download = false, camera = fal
             {!sameSize && <span className="tabular-nums text-slate-500">{t("Resized from the catalogue model “{title}”", { title: s.title })}: <bdi dir="ltr">{cm(s.width_m)} × {cm(s.height_m)} × {cm(s.depth_m)} {t("cm")}</bdi></span>}
           </div>
         )}
+        {spec.personalisation && <Personalisation p={spec.personalisation} />}
         {partial && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">{t("Make only: {parts}", { parts: requested.map((p) => t(p.name)).join(", ") })}</p>}
         {stretched && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("The customer changed width, height and depth separately: parts were scaled with the model, so check proportions of cushions, legs and frame.")}</p>}
         {assets && <DesignSpecAssets spec={spec} download={download} camera={camera} actions={actions} narrow={narrow} className="border-t border-[#EEF0F3] pt-4" />}
@@ -344,4 +345,28 @@ function woodName(t: T, m: PartMaterial) {
 function materialUsed(t: T, m: PartMaterial) {
   const kind = m.kind === "paint" ? `${t("Paint")}${m.color_name ? `: ${t(m.color_name)}` : ""}` : t("Fabric");
   return `${m.name} (${kind})`;
+}
+
+/** The personalised text exactly as written (its own direction), how it is made, and the light asked for. */
+function Personalisation({ p }: { p: NonNullable<DesignSpec["personalisation"]> }) {
+  const t = useT();
+  const kind: Record<string, string> = { printed: "Printed", raised: "Raised", engraved: "Engraved", illuminated: "Illuminated" };
+  return (
+    <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-slate-700">
+      <p className="font-semibold text-brand-navy">{t("Personalisation")}</p>
+      <ul className="space-y-1.5">
+        {p.texts.map((x, i) => (
+          <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span dir={x.direction} className="text-sm font-bold text-brand-navy">“{x.text}”</span>
+            <span>{t(kind[x.style] ?? x.style)} · {x.part} · {x.font} · {t(x.orientation === "vertical" ? "Stacked" : "Across")} · {x.letter_height_mm} {t("mm")}{x.depth_mm ? ` · ${t("depth")} ${x.depth_mm} ${t("mm")}` : ""}</span>
+            <span className="inline-block size-3 rounded-full ring-1 ring-slate-300" style={{ background: x.light?.color ?? x.color }} aria-hidden />
+            {x.engraving === "visual" && <span className="w-full text-[11px] text-amber-800">{t("Engraving shown as a preview: the maker decides how it is cut.")}</span>}
+          </li>
+        ))}
+      </ul>
+      {p.lighting && <p>{t("Light")}: <span className="inline-block size-3 rounded-full align-middle ring-1 ring-slate-300" style={{ background: p.lighting.color }} aria-hidden /> {p.lighting.kelvin ? `${p.lighting.kelvin} K · ` : ""}{Math.round(p.lighting.intensity * 100)}%</p>}
+      {p.lamp && <p dir="auto">{t("Letter lamp")}: “{p.lamp.letter}” {p.lamp.name ? `· “${p.lamp.name}”` : ""} · {[p.lamp.width, p.lamp.height, p.lamp.depth].map((v) => Math.round(v * 1000) / 10).join(" × ")} {t("cm")}</p>}
+      {p.electrics_confirmed_by_vendor && <p className="font-medium text-amber-900">{t("The wiring, power supply and how it is made are confirmed by the maker.")}</p>}
+    </section>
+  );
 }

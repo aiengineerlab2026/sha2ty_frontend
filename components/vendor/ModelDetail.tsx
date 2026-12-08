@@ -17,7 +17,7 @@ import { WoodsField } from "./WoodsField";
 import { CategoryPicker } from "./CategoryPicker";
 import { VariantsEditor } from "./VariantsEditor";
 import { ShapeField, type ModelShape } from "./ShapeField";
-import { categoryOf, FURNITURE_TYPES, furnitureType, type ModelCategory } from "@/lib/plan/categories";
+import { categoryOf, FURNITURE_TYPES, furnitureType, LIGHTING_TYPES, type ModelCategory } from "@/lib/plan/categories";
 import type { ModelStateName, ModelStates, PriceUnit } from "@/lib/vendor/types";
 import { StateToggle } from "./StateToggle";
 import { RichText } from "./RichText";
@@ -54,6 +54,7 @@ export function ModelDetail({ id }: { id: string }) {
   const [category, setCategory] = useState<ModelCategory>("furniture");
   // The catalogue's type filter and whether shoppers see it (supabase/models_listing.sql).
   const [kind, setKind] = useState<string>("other");
+  const [lightKind, setLightKind] = useState<string>(""); // lights only: which kind (models.lighting_type)
   const [listed, setListed] = useState(true);
   const [days, setDays] = useState(""); // usual production time (supabase/custom_requests.sql)
   const [woods, setWoods] = useState<string[] | null>(null);
@@ -150,6 +151,7 @@ export function ModelDetail({ id }: { id: string }) {
         setPriceUnit(next.price_unit ?? "item");
         setCategory(categoryOf(next.category));
         setKind(furnitureType(next) ?? "other");
+        setLightKind(next.lighting_type ?? "");
         setListed(next.listed !== false);
         setDays(next.production_days ? String(next.production_days) : "");
         setWoods(next.woods ?? null);
@@ -201,6 +203,8 @@ export function ModelDetail({ id }: { id: string }) {
           // Only when changed: saving keeps working before models_listing.sql adds the columns.
           ...(kind !== (furnitureType(model) ?? "other") ? { furniture_type: kind } : {}),
           ...(listed !== (model.listed !== false) ? { listed } : {}),
+          // A light's kind (only a light has one); cleared when the model is no longer a light.
+          ...((kind === "lighting" ? lightKind || null : null) !== (model.lighting_type ?? null) ? { lighting_type: kind === "lighting" ? lightKind || null : null } : {}),
           // A draft with its 3D file is published on save (older models were held as drafts by their technical
           // checks; quality never holds a model back now). The shop listing stays the vendor's own choice.
           ...(model.status === "draft" && (model.glb_url || newFile.glb_url) ? { status: "ready" } : {}),
@@ -261,6 +265,15 @@ export function ModelDetail({ id }: { id: string }) {
               {[...FURNITURE_TYPES, { id: "other", label: "Other" }].map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
             </select>
           </div>
+          {kind === "lighting" && (
+            <div className="space-y-1.5">
+              <Label htmlFor="model-light">{t("Kind of light")}</Label>
+              <select id="model-light" value={lightKind} onChange={(e) => setLightKind(e.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">
+                <option value="">{t("Choose…")}</option>
+                {LIGHTING_TYPES.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
+              </select>
+            </div>
+          )}
           <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3 text-sm">
             <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} className="mt-0.5 size-4 accent-brand-amber" />
             <span>

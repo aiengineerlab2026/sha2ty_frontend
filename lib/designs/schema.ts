@@ -1,6 +1,8 @@
 /** The shared design document (design_versions.data), sha2ty.design/1. Mirrors backend/app/schemas/design.py
  * and mobile/src/lib/designs.ts: change all three together. Metres are the only unit stored. */
 import type { MaterialEdit, PartDocument } from "@/lib/vendor/parts";
+import type { Lighting, TextElement } from "./text";
+import type { LetterLamp } from "./letterLamp";
 
 export const DESIGN_SCHEMA = "sha2ty.design/1";
 export type DesignKind = "item" | "room" | "apartment";
@@ -46,6 +48,12 @@ export interface ItemEdits {
   base_glb_url?: string;
   /** How the size was changed: "independent" = width, height and depth separately (the model is stretched to it). */
   resize_mode?: "proportional" | "independent";
+  /** Personalised text on the parts (lib/designs/text.ts): editable here, baked into the exported GLB. */
+  text_elements?: TextElement[];
+  /** The product's light (lamps, illuminated text): the preview switch and the light asked for. */
+  lighting?: Lighting;
+  /** A letter lamp made from the template (lib/designs/letterLamp.ts): its settings, the GLB is generated from them. */
+  lamp?: LetterLamp;
 }
 
 export interface ItemDesign extends ItemEdits {

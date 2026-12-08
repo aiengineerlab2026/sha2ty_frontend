@@ -43,6 +43,7 @@ export interface CatalogModel {
   category?: string;
   /** The catalogue's type filter, and false when the vendor hid the listing from the shop (supabase/models_listing.sql). */
   furniture_type?: string | null;
+  lighting_type?: string | null;
   listed?: boolean;
   production_days?: number | null;
   shape?: "straight" | "l_left" | "l_right";
