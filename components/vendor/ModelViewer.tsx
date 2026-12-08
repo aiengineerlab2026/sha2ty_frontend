@@ -13,6 +13,7 @@ import { FILL_POSITION, KEY_POSITION, STUDIO_LIGHT } from "@/lib/vendor/studioLi
 import { buildText, engrave, fitOnPart, isTextNode, switchLights, textIdOf } from "@/lib/designs/textGeometry";
 import { DEFAULT_LIGHTING, duplicateText, maxIncision, normalizeText, splitOrphans, textIssues, type Lighting, type TextElement, type TextIssue } from "@/lib/designs/text";
 import { LightingPanel, TextPanel, type TextDraft } from "@/components/designs/TextPanel";
+import { TextHandles } from "@/components/designs/TextHandles";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { alignLike, fitScale, measure, normalizeModel, refitShut, type CatalogSize, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { AddablePart, MaterialEdit, PartDocument, PartEditorApi, PartInfo, PartVariant } from "@/lib/vendor/parts";
@@ -2173,6 +2174,13 @@ export function ModelViewer({
     say(t("Text placed"), true);
     return true;
   };
+  // The selected text's handles in the view (drag to move, corner handle or wheel to resize).
+  const pickedText = shopper && edit && textPick && !placing && !moving ? texts.find((x) => x.id === textPick) ?? null : null;
+  const handleParts = useMemo(() => slots.map((item) => ({ id: item.id, mesh: item.mesh })), [slots]);
+  const findPickedGroup = useCallback(() => textGroups.current.find((g) => g.userData.sha2tyText === textPick) ?? null, [textPick]);
+  const commitPicked = (patch: Partial<TextElement>) => {
+    if (textPick) editText(textPick, patch);
+  };
   const editText = (id: string, patch: Partial<TextElement>) =>
     changeTexts(textsRef.current.map((e) => (e.id === id ? normalizeText({ ...e, ...patch }) : e)), `${id}:${Object.keys(patch).join(",")}`);
   const textGroups = useRef<Group[]>([]);
@@ -2198,10 +2206,10 @@ export function ModelViewer({
       const sizes = new Map<string, { width: number; height: number }>();
       for (const e of placed) {
         const mesh = meshes.get(e.target)!;
-        const group = await buildText(e, mesh, metres(mesh));
+        const group = await buildText(e, mesh, metres(mesh), cut.get(e.id) === "geometry");
         if (!group) continue;
         sizes.set(e.id, group.userData.textSize);
-        if (e.style === "incised" && cut.get(e.id) === "geometry") continue; // the cut itself shows it
+        if (e.style === "incised" && cut.get(e.id) === "geometry" && !e.color) continue; // the cut itself shows it (a colour: paint in it)
         group.userData.parent = mesh;
         built.push(group);
       }
@@ -2614,6 +2622,10 @@ export function ModelViewer({
         {/* No grid: a soft contact shadow grounds the model on the backdrop. */}
         <ContactShadows name={GRID} position={[0, 0.001, 0]} scale={12} blur={2.4} far={4} opacity={0.35} resolution={1024} />
         {/* Never under the floor or upside down: a vertical drag stops just above the ground. */}
+        {/* The selected text: drag it to move it, its corner handle or the wheel to resize it. */}
+        {pickedText && (
+          <TextHandles text={pickedText} parts={handleParts} findGroup={findPickedGroup} onCommit={commitPicked} />
+        )}
         <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)} />
       </Canvas>
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,

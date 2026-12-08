@@ -120,6 +120,13 @@ function placed(e: TextElement): Group {
   return group;
 }
 
+/** Put an existing text group where an element says (a drag previews by moving the built letters, without a rebuild). */
+export function poseGroup(group: Group, e: Pick<TextElement, "position" | "normal" | "rotation">) {
+  const p = placed({ ...(e as TextElement), text: "" });
+  group.position.copy(p.position);
+  group.quaternion.copy(p.quaternion);
+}
+
 /** How far the letters are shifted along their line so the point is their start, centre or end (in reading order). */
 export function alignShift(e: Pick<TextElement, "align" | "text">, width: number): number {
   if (e.align === "center") return 0;
@@ -129,7 +136,7 @@ export function alignShift(e: Pick<TextElement, "align" | "text">, width: number
 
 /** The letters' material: a copy of the part's own (its wood grain, texture and finish carry on into the letters), or
  * a finish of their own (a stain keeps the grain; paint and gold cover it). */
-export function letterMaterial(part: Mesh | null, finish: TextElement["finish"]): MeshStandardMaterial {
+export function letterMaterial(part: Mesh | null, finish: TextElement["finish"], color?: string | null): MeshStandardMaterial {
   const own = part ? ([] as unknown[]).concat(part.material)[0] : null;
   const base = own instanceof MeshStandardMaterial ? own.clone() : new MeshStandardMaterial({ color: "#a0764b", roughness: 0.6 });
   const f = TEXT_FINISHES.find((x) => x.id === finish);
@@ -139,6 +146,8 @@ export function letterMaterial(part: Mesh | null, finish: TextElement["finish"])
     base.roughness = f.roughness ?? base.roughness;
     base.metalness = f.id === "gold" ? 0.6 : 0;
   }
+  // The customer's colour: a tint over the wood (its grain shows through), or the paint itself.
+  if (color) base.color = new Color(color);
   base.emissive = new Color(0x000000); // never the editor's selection glow
   base.needsUpdate = true;
   return base;
@@ -146,7 +155,7 @@ export function letterMaterial(part: Mesh | null, finish: TextElement["finish"])
 
 /** The 3D letters for one element, as a child of its part (the incision itself is cut into the part: engrave()). The
  * part's world scale is undone on the group so letters keep their real size on a resized part. */
-export async function buildText(e: TextElement, part: Mesh | null, partScale = new Vector3(1, 1, 1)): Promise<Group | null> {
+export async function buildText(e: TextElement, part: Mesh | null, partScale = new Vector3(1, 1, 1), cut = false): Promise<Group | null> {
   const out = await textOutlines(e);
   if (!out || !out.shapes.length) return null;
   const group = placed(e);
@@ -155,9 +164,10 @@ export async function buildText(e: TextElement, part: Mesh | null, partScale = n
   const shift = alignShift(e, out.width);
   if (e.style === "incised") {
     // Shown only when the cut could not be made in the part: a darker recess at the surface, marked "visual".
-    const recess = new Mesh(new ExtrudeGeometry(toShapes(out.shapes), { depth: 0.0005, bevelEnabled: false, curveSegments: 1 }), letterMaterial(part, "match"));
-    (recess.material as MeshStandardMaterial).color.multiplyScalar(0.45);
-    recess.position.set(shift, 0, 0.0002);
+    const recess = new Mesh(new ExtrudeGeometry(toShapes(out.shapes), { depth: 0.0005, bevelEnabled: false, curveSegments: 1 }), letterMaterial(part, "match", e.color));
+    if (!e.color) (recess.material as MeshStandardMaterial).color.multiplyScalar(0.45);
+    // Cut for real: the paint lies at the bottom of the cut; only drawn: a recess at the surface.
+    recess.position.set(shift, 0, cut ? -e.depth + 0.0002 : 0.0002);
     recess.name = group.name;
     group.add(recess);
   } else {
@@ -168,7 +178,7 @@ export async function buildText(e: TextElement, part: Mesh | null, partScale = n
       depth: Math.max(0.0005, e.depth - bevel), bevelEnabled: carved, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: carved ? 4 : 1, curveSegments: carved ? 3 : 1,
     });
     geometry.translate(shift, 0, bevel); // the bevel's base on the surface, never inside it
-    const mesh = new Mesh(geometry, letterMaterial(part, e.finish));
+    const mesh = new Mesh(geometry, letterMaterial(part, e.finish, e.color));
     mesh.name = group.name;
     group.add(mesh);
   }

@@ -21,8 +21,8 @@ const STYLES: { id: TextStyle; label: string; hint: string; art: React.ReactNode
   },
 ];
 
-export type TextDraft = Pick<TextElement, "text" | "font" | "style" | "orientation" | "align" | "size" | "depth" | "spacing" | "finish">;
-export const NEW_TEXT: TextDraft = { text: "", font: "alexandria", style: "raised", orientation: "horizontal", align: "center", size: 0.05, depth: 0.004, spacing: 0, finish: "match" };
+export type TextDraft = Pick<TextElement, "text" | "font" | "style" | "orientation" | "align" | "size" | "depth" | "spacing" | "finish" | "color">;
+export const NEW_TEXT: TextDraft = { text: "", font: "alexandria", style: "raised", orientation: "horizontal", align: "center", size: 0.05, depth: 0.004, spacing: 0, finish: "match", color: null };
 
 const ISSUE: Record<TextIssue, string> = {
   outside: "It goes past the edge of this surface. Make it smaller or move it.",
@@ -114,11 +114,23 @@ export function TextPanel({
           ))}
         </div>
         <p className="text-xs text-slate-500">{t(STYLES.find((s) => s.id === shown.style)!.hint)}</p>
+        {current && <p className="text-xs text-slate-500">{t("Drag the text on the model to move it; drag its round handle or use the mouse wheel over it to resize.")}</p>}
         <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
           <label htmlFor="text-size" className="text-xs text-slate-500">{t("Letter height")}</label>
           <span className="flex items-center gap-2"><input id="text-size" type="range" min={TEXT_LIMITS.size[0]} max={0.3} step={0.005} value={shown.size} onChange={(e) => set({ size: Number(e.target.value) })} className="w-full accent-brand-amber" /><span className="w-14 text-end text-xs tabular-nums">{cm(shown.size)} {t("cm")}</span></span>
           <label htmlFor="text-depth" className="text-xs text-slate-500">{shown.style === "incised" ? t("Depth") : t("Thickness")}</label>
           <span className="flex items-center gap-2"><input id="text-depth" type="range" min={0.001} max={0.015} step={0.0005} value={shown.depth} onChange={(e) => set({ depth: Number(e.target.value) })} className="w-full accent-brand-amber" /><span className="w-14 text-end text-xs tabular-nums">{mm(shown.depth)} {t("mm")}</span></span>
+          {/* The colour: a tint over the wood (raised and carved) or the paint in an incision; none keeps the wood. */}
+          <span className="text-xs text-slate-500">{shown.style === "incised" ? t("Paint in the letters") : t("Colour")}</span>
+          <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("Colour")}>
+            <button type="button" aria-pressed={!shown.color} onClick={() => set({ color: null })} title={t("No colour: the wood as it is")}
+              className={`h-8 rounded-full px-2.5 text-[11px] font-semibold ring-2 transition ${!shown.color ? "bg-amber-50 text-brand-navy ring-brand-navy" : "bg-white text-slate-500 ring-slate-200"}`}>{t("None")}</button>
+            {["#1f2937", "#f4f1ea", "#8b1e1e", "#1e3a8a", "#c9a34a"].map((c) => (
+              <button key={c} type="button" aria-pressed={shown.color === c} onClick={() => set({ color: c })} aria-label={c}
+                className={`size-8 rounded-full ring-2 transition ${shown.color === c ? "ring-brand-navy" : "ring-slate-200"}`} style={{ background: c }} />
+            ))}
+            <input type="color" value={shown.color ?? "#1f2937"} onChange={(e) => set({ color: e.target.value })} aria-label={t("Other colour")} className="h-8 w-10 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5" />
+          </span>
         </div>
         {/* Advanced: only when asked for. */}
         <details className="group">

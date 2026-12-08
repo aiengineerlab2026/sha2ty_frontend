@@ -114,3 +114,10 @@ test("the report reads the text exactly, with sizes and placement in millimetres
   assert.equal(spec.incision, "visual");
   assert.equal(spec.finish, "Same wood as the part");
 });
+
+test("a text colour is kept when valid and dropped otherwise", () => {
+  assert.equal(normalizeText({ id: "a", target: "t", text: "x", color: "#AA3300" }).color, "#aa3300");
+  assert.equal(normalizeText({ id: "a", target: "t", text: "x", color: "red" }).color, undefined);
+  assert.equal(normalizeText({ id: "a", target: "t", text: "x", color: null }).color, undefined); // none: the wood as it is
+  assert.equal(textSpec(normalizeText({ id: "a", target: "t", text: "x", style: "incised", color: "#1e3a8a" }), "Top").color, "#1e3a8a"); // paint in the cut
+});

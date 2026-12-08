@@ -58,6 +58,9 @@ export interface TextElement {
   spacing: number;
   /** The letters' wood (raised and carved): the part's own, or a finish of their own. Incised: always the part's. */
   finish: TextFinish;
+  /** A colour of the customer's own: it tints raised and carved letters (the wood's grain still shows; paint and gold
+   * take it fully) and fills an incision with paint. None: the wood or finish as it is. */
+  color?: string | null;
   /** The text's measured size on the part (metres), filled in by the editor when it is built. */
   width?: number;
   height?: number;
@@ -83,7 +86,6 @@ export const DEFAULT_LIGHTING: Lighting = { on: true, color: "#ffd59a", intensit
 export const MAX_TEXT = 60;
 export const TEXT_LIMITS = { size: [0.01, 0.6], depth: [0.0005, 0.03], spacing: [-0.2, 1] } as const;
 
-const HEX = /^#[0-9a-f]{6}$/i;
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 // Bidi controls and other invisible formatting a paste can carry: they would reorder or hide letters on the product.
 const CONTROLS = /[‎‏‪-‮⁦-⁩؜﻿]/g;
@@ -144,6 +146,7 @@ export function normalizeText(e: Omit<Partial<TextElement>, "style"> & { id: str
     depth: clamp(e.depth ?? 0.003, TEXT_LIMITS.depth),
     spacing: clamp(e.spacing ?? 0, TEXT_LIMITS.spacing),
     finish,
+    ...(typeof e.color === "string" && /^#[0-9a-f]{6}$/i.test(e.color) ? { color: e.color.toLowerCase() } : {}),
     ...(e.width && e.height ? { width: e.width, height: e.height } : {}),
     ...(e.placement ? { placement: e.placement } : {}),
     ...(style === "incised" ? { incision: cut === "geometry" ? "geometry" : "visual" } : {}),
@@ -183,6 +186,7 @@ export function textSpec(e: TextElement, partName: string) {
     height_mm: mm(e.height),
     depth_mm: mm(e.depth),
     finish: TEXT_FINISHES.find((f) => f.id === e.finish)?.label ?? e.finish,
+    color: e.color ?? null,
     from_left_mm: mm(e.placement?.from_left),
     from_bottom_mm: mm(e.placement?.from_bottom),
     thickness_mm: mm(e.placement?.thickness),
