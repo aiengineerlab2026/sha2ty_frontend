@@ -19,7 +19,7 @@ export function DebugImages({ images }: { images: NonNullable<PlanGeometry["debu
         src ? (
           <figure key={key} className="rounded border border-slate-200 bg-white p-1">
             <img src={src} alt={LABELS[key] || key} className="h-28 w-full object-contain" />
-            <figcaption className="mt-1 text-center text-[10px] text-slate-500">{LABELS[key] || key}</figcaption>
+            <figcaption className="mt-1 text-center text-[11px] text-slate-500">{LABELS[key] || key}</figcaption>
           </figure>
         ) : null,
       )}

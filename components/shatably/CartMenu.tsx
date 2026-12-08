@@ -26,7 +26,7 @@ export function CartMenu() {
         >
           <ShoppingCart className="size-4" />
           {count > 0 && (
-            <span className="absolute -end-1 -top-1 flex h-[18px] min-w-[18px] animate-in zoom-in-50 items-center justify-center rounded-full bg-brand-amber px-1 text-[10px] font-bold text-brand-navy ring-2 ring-white">
+            <span className="absolute -end-1 -top-1 flex h-[18px] min-w-[18px] animate-in zoom-in-50 items-center justify-center rounded-full bg-brand-amber px-1 text-[11px] font-bold text-brand-navy ring-2 ring-white">
               {count > 99 ? "99+" : count}
             </span>
           )}

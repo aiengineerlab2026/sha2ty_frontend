@@ -76,7 +76,7 @@ export function NotificationBell({ me }: { me: string }) {
       >
         <Bell className="size-4" aria-hidden />
         {items.length + updates.length > 0 && (
-          <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-red-600 px-1 text-[10px] font-bold leading-4 text-white">{items.length + updates.length > 9 ? "9+" : items.length + updates.length}</span>
+          <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-red-600 px-1 text-[11px] font-bold leading-4 text-white">{items.length + updates.length > 9 ? "9+" : items.length + updates.length}</span>
         )}
       </button>
       {open && (

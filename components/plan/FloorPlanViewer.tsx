@@ -1311,7 +1311,7 @@ function PlacementGuide({ action, problem }: { action: string; problem?: string 
             {k.map((key, i) => (
               <span key={key} className="flex items-center gap-1">
                 {i > 0 && <span className="text-slate-400">/</span>}
-                <kbd className="min-w-5 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-center font-sans text-[10px] font-semibold">{key}</kbd>
+                <kbd className="min-w-5 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-center font-sans text-[11px] font-semibold">{key}</kbd>
               </span>
             ))}
             <span className="text-slate-200">{t(text)}</span>
@@ -1337,7 +1337,7 @@ function WalkGuide() {
       {rows.map(([keys, text]) => (
         <span key={text} className="flex items-center gap-1.5">
           {keys.map((k) => (
-            <kbd key={k} className="min-w-5 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-center font-sans text-[10px] font-semibold">
+            <kbd key={k} className="min-w-5 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-center font-sans text-[11px] font-semibold">
               {t(k)}
             </kbd>
           ))}
@@ -1371,7 +1371,7 @@ function Measurement({ points }: { points: Vec3[] }) {
             <div className="whitespace-nowrap rounded-lg bg-brand-navy px-2.5 py-1.5 text-center text-white shadow-lg">
               <p className="text-sm font-semibold tabular-nums">{t("{d} m", { d: dist.toFixed(2) })}</p>
               {rise > 0.05 && flat > 0.05 && (
-                <p className="text-[10px] tabular-nums text-slate-300">{t("{h} m across · {v} m up", { h: flat.toFixed(2), v: rise.toFixed(2) })}</p>
+                <p className="text-[11px] tabular-nums text-slate-300">{t("{h} m across · {v} m up", { h: flat.toFixed(2), v: rise.toFixed(2) })}</p>
               )}
             </div>
           </Html>

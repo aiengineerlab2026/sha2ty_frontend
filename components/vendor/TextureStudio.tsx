@@ -407,7 +407,7 @@ export function TextureStudio({ file, mode: initialMode, onClose, onApply, onPre
                             <button key={st.id} type="button" onClick={() => setView(view === `stage:${st.id}` ? "surface" : `stage:${st.id}`)} aria-pressed={view === `stage:${st.id}`} title={t(st.title)} className={`shrink-0 overflow-hidden rounded-lg border text-start ${view === `stage:${st.id}` ? "border-brand-amber ring-1 ring-brand-amber" : "border-gray-200"}`}>
                               {/* eslint-disable-next-line @next/next/no-img-element -- a stage picture from the extraction */}
                               <img src={st.image!} alt="" className="h-12 w-16 bg-gray-50 object-cover" />
-                              <span className="block max-w-16 truncate px-1 py-0.5 text-[10px] text-gray-600">{t(st.title)}</span>
+                              <span className="block max-w-16 truncate px-1 py-0.5 text-[11px] text-gray-600">{t(st.title)}</span>
                             </button>
                           ))}
                         </div>
@@ -492,7 +492,7 @@ function Viewport({ view, src, stage, aspect, size, zoom, normal, roughness, sin
         <>
           <div className="absolute inset-0" style={{ backgroundImage: `url(${src})`, backgroundSize: `${tileW}px ${tileW * aspect}px`, backgroundRepeat: "repeat" }} role="img" aria-label={t("Surface")} />
           {size && (
-            <div className="absolute bottom-2 start-2 rounded bg-white/90 px-1.5 py-1 text-[10px] font-semibold text-gray-700 shadow-xs">
+            <div className="absolute bottom-2 start-2 rounded bg-white/90 px-1.5 py-1 text-[11px] font-semibold text-gray-700 shadow-xs">
               <div className="mb-0.5 h-1 bg-gray-800" style={{ width: scaleBar * pxPerCm }} />
               <bdi>{scaleBar} {t("cm")}</bdi>
             </div>

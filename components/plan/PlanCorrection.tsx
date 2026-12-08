@@ -321,7 +321,7 @@ export function PlanCorrection({
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 shadow-sm transition-colors hover:text-brand-navy data-[state=open]:border-brand-navy/30 data-[state=open]:text-brand-navy"
               >
                 <Layers className="size-3.5" aria-hidden /> Layers &amp; overlays
-                {hiddenLayers > 0 && <span className="rounded-full bg-slate-200 px-1.5 text-[10px] tabular-nums">{hiddenLayers} off</span>}
+                {hiddenLayers > 0 && <span className="rounded-full bg-slate-200 px-1.5 text-[11px] tabular-nums">{hiddenLayers} off</span>}
               </button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-64 p-1.5">
@@ -620,7 +620,7 @@ function ConfidenceBadge({ value }: { value: number }) {
   const tone = value >= 0.7 ? "bg-emerald-50 text-emerald-700 ring-emerald-600/15" : value >= 0.5 ? "bg-amber-50 text-amber-700 ring-amber-600/20" : "bg-red-50 text-red-700 ring-red-600/15";
   const dot = value >= 0.7 ? "bg-emerald-500" : value >= 0.5 ? "bg-amber-500" : "bg-red-500";
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ring-1 ring-inset ${tone}`} title={t("Detection confidence")}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${tone}`} title={t("Detection confidence")}>
       <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
       {Math.round(value * 100)}%
     </span>
@@ -694,7 +694,7 @@ function ZoneEditor({ zone, onChange }: { zone: ZonePx; onChange: (patch: Partia
         onChange={(e) => setDims(e.target.value)}
         onBlur={() => dims !== (zone.dims_text ?? "") && onChange({ dims_text: dims || null, dims_m: null })}
       />
-      <div className="flex flex-wrap gap-1.5 text-[10px] font-medium">
+      <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
         <span className="rounded-md bg-slate-100 px-1.5 py-0.5 tabular-nums text-slate-600">
           {zone.measured_m ? `${zone.measured_m[0].toFixed(2)} × ${zone.measured_m[1].toFixed(2)} m` : t("Size unknown until scale is set")}
         </span>

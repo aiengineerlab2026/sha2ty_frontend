@@ -30,7 +30,7 @@ export function AuthInput({ label, value, onChange, icon: Icon, error, hint, asi
   return (
     <div className={`${dense ? "space-y-1.5" : "space-y-2"} ${className}`}>
       <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={inputId} className="text-[13px] font-semibold text-slate-700">
+        <label htmlFor={inputId} className="text-sm font-medium text-[#111827]">
           {label}
         </label>
         {aside}
@@ -51,12 +51,12 @@ export function AuthInput({ label, value, onChange, icon: Icon, error, hint, asi
           onChange={(event) => onChange(event.target.value)}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className={`${dense ? "h-11 text-sm" : "h-[52px] text-[15px]"} w-full rounded-xl border bg-slate-50/80 text-slate-900 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] outline-none transition duration-150 placeholder:text-slate-400 ${
+          className={`${dense ? "h-11 text-sm" : "h-[52px] text-[15px]"} w-full rounded-[14px] border bg-white text-slate-900 outline-none transition duration-150 placeholder:text-slate-400 ${
             Icon ? "ps-11" : "ps-4"
           } ${password ? "pe-12" : "pe-4"} ${
             error
               ? "border-red-300 bg-red-50/40 focus:border-red-400 focus:ring-4 focus:ring-red-500/10"
-              : "border-slate-200 hover:border-slate-300 hover:bg-white focus:border-brand-amber focus:bg-white focus:ring-4 focus:ring-brand-amber/20"
+              : "border-[#d9dde3] hover:border-slate-300 focus:border-brand-amber focus:bg-white focus:ring-4 focus:ring-brand-amber/20"
           } disabled:cursor-not-allowed disabled:opacity-60`}
           {...rest}
         />

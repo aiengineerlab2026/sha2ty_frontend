@@ -60,7 +60,7 @@ export function RatingSummary({ kind, itemId, href }: { kind: ReviewKind; itemId
 }
 
 /** Full reviews section (catalogue item pages): summary with a 5-star breakdown, your review form, the list. */
-export function Reviews({ kind, itemId, stacked = false }: { kind: ReviewKind; itemId: string; /** In a narrow column: summary, form and reviews one under another. */ stacked?: boolean }) {
+export function Reviews({ kind, itemId, stacked = false, card = false }: { kind: ReviewKind; itemId: string; /** In a narrow column: summary, form and reviews one under another. */ stacked?: boolean; /** As a card of its own (the product page's second row): fills its height, the sign-in line at the bottom. */ card?: boolean }) {
   const t = useT();
   const { reviews, me, reload } = useReviews(kind, itemId);
   const mine = reviews?.find((r) => r.user_id === me?.id) ?? null;
@@ -109,14 +109,14 @@ export function Reviews({ kind, itemId, stacked = false }: { kind: ReviewKind; i
   const showForm = me && (editing || !mine);
 
   return (
-    <section aria-labelledby="reviews-title" className={stacked ? "border-t border-slate-200 pt-6" : "mt-12 border-t border-slate-200 pt-8"}>
-      <h2 id="reviews-title" className="flex items-center gap-2 text-xl font-semibold tracking-tight text-brand-navy">
-        <MessageSquare className="size-5 text-brand-amber" aria-hidden /> {t("Reviews")}
+    <section aria-labelledby="reviews-title" className={card ? "flex h-full flex-col gap-[18px] rounded-[22px] border border-[#e8eaee] bg-white p-6" : stacked ? "border-t border-slate-200 pt-6" : "mt-12 border-t border-slate-200 pt-8"}>
+      <h2 id="reviews-title" className={card ? "text-[22px] font-bold text-[#111827]" : "flex items-center gap-2 text-xl font-semibold tracking-tight text-brand-navy"}>
+        {!card && <MessageSquare className="size-5 text-brand-amber" aria-hidden />} {t("Reviews")}
       </h2>
 
-      <div className={`mt-5 grid gap-6 ${stacked ? "" : "lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-8"}`}>
+      <div className={card ? "grid flex-1 gap-6 sm:grid-cols-2" : `mt-5 grid gap-6 ${stacked ? "" : "lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-8"}`}>
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className={card ? "" : "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"}>
             <p className="text-4xl font-semibold tabular-nums text-brand-navy">{count ? average.toFixed(1) : "–"}</p>
             <Stars value={average} className="mt-1" />
             <p className="mt-1 text-sm text-slate-500">
@@ -134,7 +134,7 @@ export function Reviews({ kind, itemId, stacked = false }: { kind: ReviewKind; i
               ))}
             </ul>
           </div>
-          {!me && (
+          {!me && !card && (
             <p className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 text-sm text-slate-600">
               <Link href={`/login?next=${encodeURIComponent(typeof window === "undefined" ? "/" : window.location.pathname)}`} className="font-semibold text-brand-navy hover:underline">
                 {t("Log in")}
@@ -216,6 +216,12 @@ export function Reviews({ kind, itemId, stacked = false }: { kind: ReviewKind; i
           )}
         </div>
       </div>
+      {card && !me && (
+        <p className="mt-auto border-t border-[#f0f1f4] pt-3.5 text-sm text-slate-700">
+          <Link href={`/login?next=${encodeURIComponent(typeof window === "undefined" ? "/" : window.location.pathname)}`} className="font-semibold text-brand-navy underline">{t("Log in")}</Link>{" "}
+          {t("to rate this model and leave a comment.")}
+        </p>
+      )}
     </section>
   );
 }

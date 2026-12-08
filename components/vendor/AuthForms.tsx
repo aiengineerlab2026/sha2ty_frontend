@@ -77,7 +77,7 @@ export function LoginForm() {
         placeholder={t("Your password")}
         autoComplete="current-password"
         aside={
-          <Link href={`/vendor/reset-password${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`} className="text-xs font-semibold text-brand-navy underline-offset-4 hover:text-brand-amber hover:underline">
+          <Link href={`/vendor/reset-password${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`} className="text-sm text-[#B45309] underline-offset-4 hover:underline">
             {t("Forgot password?")}
           </Link>
         }
@@ -446,12 +446,11 @@ function LogoDrop({ file, onFile, compact = false }: { file: File | null; onFile
 }
 
 function Submit({ busy, children, dense = false }: { busy: boolean; children: ReactNode; dense?: boolean }) {
-  const t = useT();
   return (
     <button
       type="submit"
       disabled={busy}
-      className={`group flex ${dense ? "h-12" : "h-[52px]"} w-full items-center justify-center gap-2 rounded-xl bg-brand-navy text-[15px] font-semibold text-white shadow-sm shadow-slate-900/20 transition hover:bg-brand-navy-hover hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-amber/40 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-70`}
+      className={`group flex ${dense ? "h-12" : "h-[54px]"} w-full items-center justify-center gap-2 rounded-[14px] bg-brand-navy text-base font-semibold text-white shadow-sm shadow-slate-900/20 transition hover:bg-brand-navy-hover hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-amber/40 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-70`}
     >
       {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : null}
       {children}

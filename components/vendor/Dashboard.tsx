@@ -90,7 +90,7 @@ export function Dashboard() {
               ))}
             <div>
               {vendor && <p className="text-sm font-medium text-slate-500">{vendor.name}</p>}
-              <h1 className="font-serif text-3xl">{t("Your models")}</h1>
+              <h1 className="text-3xl font-semibold">{t("Your models")}</h1>
               <p className="mt-1 text-sm text-slate-500">{t("Generate from a photo or upload a GLB. Saved files live on the sha2ty CDN.")}</p>
             </div>
           </div>

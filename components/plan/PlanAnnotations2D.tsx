@@ -111,14 +111,14 @@ export function PlanAnnotations2D({
             <Line key={i} points={t} color="#64748b" lineWidth={1} />
           ))}
           <Html position={[d.at[0], Y, d.at[1]]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
-            <span className="whitespace-nowrap rounded bg-white/90 px-1 text-[10px] font-medium tabular-nums text-slate-600 shadow-sm">{d.text}</span>
+            <span className="whitespace-nowrap rounded bg-white/90 px-1 text-[11px] font-medium tabular-nums text-slate-600 shadow-sm">{d.text}</span>
           </Html>
         </group>
       ))}
       {labels.map((l) => (
         <Html key={`label-${l.id}`} position={[l.at[0], Y, l.at[1]]} center zIndexRange={[6, 0]} style={{ pointerEvents: "none" }}>
           <div className="whitespace-nowrap text-center leading-tight">
-            <p className="text-[10px] tabular-nums text-slate-500">
+            <p className="text-[11px] tabular-nums text-slate-500">
               {l.area.toFixed(1)} m²{l.dims ? ` · ${l.dims}` : ""}
             </p>
           </div>

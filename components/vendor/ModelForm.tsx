@@ -438,7 +438,7 @@ function ModelFormBody() {
       <div className="min-h-full bg-slate-50 text-slate-900">
         <Header vendor={vendor} />
         <main className="mx-auto max-w-6xl px-4 py-8">
-          <h1 className="font-serif text-3xl">{t("Review the model")}</h1>
+          <h1 className="text-3xl font-semibold">{t("Review the model")}</h1>
           <p className="mt-2 text-sm text-slate-600">{t("Check the name, description and size written from the photo and correct anything, then save. The 3D model stays as generated.")}</p>
           <form onSubmit={saveReviewed} className="mt-6 space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             {/* The generated model at the size in the fields below: a correction shows here at once. */}
@@ -494,7 +494,7 @@ function ModelFormBody() {
     <div className="min-h-full bg-slate-50 text-slate-900">
       <Header vendor={vendor} />
       <main className="mx-auto max-w-2xl px-4 py-8">
-        <h1 className="font-serif text-3xl">{mine ? t("Add my model") : t("Add a model")}</h1>
+        <h1 className="text-3xl font-semibold">{mine ? t("Add my model") : t("Add a model")}</h1>
         {mine && <p className="mt-1 text-sm text-slate-500">{t("A private 3D model of your own furniture, for your plans and the app's AR. Only you see it; it is not listed in the catalogue.")}</p>}
         <form onSubmit={submit} className="mt-6 space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="space-y-1.5">

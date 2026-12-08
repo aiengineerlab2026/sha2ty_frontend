@@ -329,7 +329,7 @@ export function PaintLibrary() {
                     <div className="space-y-2 p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <p className="truncate text-sm font-semibold text-brand-navy">{paint.name}</p>
-                        <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">{paint.kind === "color" ? t("Colour") : t("Texture")}</span>
+                        <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{paint.kind === "color" ? t("Colour") : t("Texture")}</span>
                       </div>
                       <p className="flex items-center gap-1.5 text-xs text-slate-500">
                         {paint.kind === "color" ? (

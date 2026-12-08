@@ -15,11 +15,9 @@ import {
 import Link from "next/link";
 import {
   ArrowLeft,
-  ArrowRight,
   Eye,
   ChevronLeft,
   ChevronRight,
-  PencilRuler,
   Plus,
   Ruler,
   Sofa,
@@ -29,9 +27,10 @@ import {
 import { customisedModels, deleteDesign } from "@/lib/designs/api";
 import { DesignThumb } from "@/components/designs/DesignThumb";
 import { Header } from "@/components/shatably/Header";
-import { HeroBanner } from "./HeroBanner";
+import { CategorySidebar, ModelTile, PathsHero } from "./HomePaths";
+import { ModelsBrowser, Pagination } from "./ModelsBrowser";
 import { fetchCatalog } from "@/lib/plan/api";
-import { FURNITURE_TYPES, furnitureType, shopperReady } from "@/lib/plan/categories";
+import { furnitureType, shopperReady } from "@/lib/plan/categories";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { CatalogModel } from "@/lib/plan/types";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
@@ -42,8 +41,6 @@ import type {
 } from "@/lib/vendor/types";
 import type { CatalogKind } from "./CatalogDetail";
 import { sizeLabel } from "@/lib/plan/modelNormalization";
-import { cm } from "@/lib/designs/resize";
-import { RequestCustomLink } from "@/components/tasks/CustomRequest";
 
 const PAGE_TITLE: Record<CatalogKind, [string, string]> = {
   models: ["Models", "Furniture ready to place in a plan"],
@@ -127,28 +124,13 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   // One carousel per model type that has models (all empty: a single "Models" row says so).
   // Shoppers see ready listings only (vendors see everything, their own drafts included), narrowed by the search
   // box and the type chips on the models page.
-  const [query, setQuery] = useState("");
   const [type, setType] = useState<string | null>(null);
-  const [pricing, setPricing] = useState<"all" | "priced" | "quote">("all");
-  const [place, setPlace] = useState("");
-  // Vendor locations that have listings, for the location filter.
-  const places = [...new Set(models.map((m) => m.company_location?.trim()).filter((p): p is string => Boolean(p)))].sort();
-  const words = query.trim().toLowerCase();
-  // A word naming a kind of furniture finds it in either language ("chair" finds "كرسي …").
-  const wordType = words ? FURNITURE_TYPES.find((option) => option.words.test(words))?.id : undefined;
-  const matches = (m: CatalogModel) => !words || `${m.title} ${m.company ?? ""}`.toLowerCase().includes(words) || (wordType != null && furnitureType(m) === wordType);
-  const listed = models.filter(
-    (m) =>
-      (vendor || shopperReady(m)) && matches(m) && (!type || furnitureType(m) === type) &&
-      (pricing === "all" || (pricing === "priced") === (m.price != null)) && (!place || m.company_location?.trim() === place),
-  );
-  const filtering = Boolean(words || type || pricing !== "all" || place);
-  // Everything is furniture now: one list, narrowed by its type (chips).
+  // Shoppers see ready listings only (vendors see everything, their own drafts included).
   const ready = models.filter((m) => vendor || shopperReady(m));
-  const types = FURNITURE_TYPES.filter((option) => ready.some((m) => furnitureType(m) === option.id));
-  // Pages instead of a sliding row: 8 pieces on home (two rows), 12 on the models page; a new filter starts at page 1.
-  const perPage = only ? 12 : 8;
-  const signature = [words, type, pricing, place].join("|");
+  const listed = ready.filter((m) => !type || furnitureType(m) === type);
+  // Pages instead of a sliding row: 6 pieces on home (two rows of three), 12 on the models page; a new filter starts at page 1.
+  const perPage = 6;
+  const signature = type ?? "";
   const [paging, setPaging] = useState({ signature, page: 0 });
   const pages = Math.max(1, Math.ceil(listed.length / perPage));
   const page = paging.signature === signature ? Math.min(paging.page, pages - 1) : 0;
@@ -157,16 +139,6 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     setPaging({ signature, page: n });
     document.getElementById("models")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const typeChips = (
-    <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]" role="group" aria-label={t("Type")}>
-      {[{ id: null as string | null, label: "All" }, ...types].map((option) => (
-        <button key={option.label} type="button" aria-pressed={type === option.id} onClick={() => setType(option.id)} className={`h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-semibold transition ${type === option.id ? "bg-brand-navy text-white" : "border border-slate-200 bg-white text-slate-600 hover:text-brand-navy"}`}>
-          {t(option.label)}
-          {option.id && <span className={`ms-1.5 text-xs tabular-nums ${type === option.id ? "text-white/70" : "text-slate-400"}`}>{ready.filter((m) => furnitureType(m) === option.id).length}</span>}
-        </button>
-      ))}
-    </div>
-  );
   const metrics: [string, number | null, string][] = [
     ["Your models", ownModels, "/vendor"],
     ["Catalogue models", models.length, "#models"],
@@ -176,7 +148,9 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     <div className="min-h-full bg-slate-50">
       <Header vendor={vendor} />
       <main className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6">
-        {only ? (
+        {only === "models" ? (
+          <ModelsBrowser models={ready} loaded={loaded} signedIn={signedIn} />
+        ) : only ? (
           <div>
             <h1 className="text-3xl font-semibold tracking-tight text-brand-navy">
               {t(PAGE_TITLE[only][0])}
@@ -185,7 +159,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
           </div>
         ) : signedIn !== true ? (
           // Signed out (or still checking): the public banner; the dark account panel is only for a signed-in user.
-          signedIn === false && <><HeroBanner pieces={ready} total={ready.length} /><Choices /></>
+          signedIn === false && <PathsHero pieces={ready} />
         ) : (
           <section className="overflow-hidden rounded-3xl bg-brand-navy text-white shadow-lg">
             <div className="flex flex-col gap-6 px-6 py-7 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
@@ -265,94 +239,37 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
             </dl>}
           </section>
         )}
-        {!only && signedIn === true && !vendor && <Choices />}
+        {!only && signedIn === true && !vendor && <PathsHero pieces={ready} />}
 
         {
           <>
             {!only && vendor && <div className="mt-6"><VendorRequestsPanel /></div>}
-            {only === "models" && (
-              // Find a model: words in its name or vendor, and the kind of furniture.
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t("Search models, e.g. chair or كرسي")}
-                  aria-label={t("Search models")}
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm shadow-sm outline-none focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20 sm:max-w-xs"
-                />
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("Type")}>
-                  {[{ id: null, label: "All" }, ...FURNITURE_TYPES].map((option) => (
-                    <button key={option.label} type="button" aria-pressed={type === option.id} onClick={() => setType(option.id)} className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${type === option.id ? "bg-brand-navy text-white" : "border border-slate-200 bg-white text-slate-600 hover:text-brand-navy"}`}>
-                      {t(option.label)}
-                    </button>
-                  ))}
+            {!only && signedIn && <MyCustomisedRow grid={grid} />}
+            {!only && signedIn && <MyUploadedRow grid={grid} />}
+            {!only && (
+              // Browse: the kinds of furniture at the side, the pieces of the chosen kind beside them.
+              <section id="models" aria-label={t("Models")} className="flex scroll-mt-20 flex-col gap-6 lg:flex-row lg:items-start">
+                <CategorySidebar pieces={ready} type={type} onType={setType} />
+                <div className="min-w-0 flex-1 space-y-5">
+                  <div className="flex h-9 items-center justify-between">
+                    <span className="text-[15px] text-slate-500">{t("{n} pieces", { n: listed.length })}</span>
+                    <Link href="/catalog/models" className="flex items-center gap-1.5 text-[15px] font-medium text-[#111827] hover:underline">
+                      {t("View all")} <ArrowLeft className="size-[18px] ltr:rotate-180" aria-hidden />
+                    </Link>
+                  </div>
+                  {!loaded ? (
+                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+                      {Array.from({ length: perPage }, (_, i) => <div key={i} className="aspect-[4/3.9] animate-pulse rounded-[18px] bg-slate-200/60" />)}
+                    </div>
+                  ) : listed.length ? (
+                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{pageItems.map((m) => <ModelTile key={m.id} model={m} />)}</div>
+                  ) : (
+                    <p className="rounded-[18px] border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{t("No ready models yet.")}</p>
+                  )}
+                  {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
                 </div>
-                <select value={pricing} onChange={(e) => setPricing(e.target.value as typeof pricing)} aria-label={t("Price")} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                  <option value="all">{t("Any price")}</option>
-                  <option value="priced">{t("With a listed price")}</option>
-                  <option value="quote">{t("Quote on request")}</option>
-                </select>
-                {places.length > 1 && (
-                  <select value={place} onChange={(e) => setPlace(e.target.value)} aria-label={t("Vendor location")} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm">
-                    <option value="">{t("Any location")}</option>
-                    {places.map((p) => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                )}
-              </div>
+              </section>
             )}
-            {only === "models" && (
-              <p className="flex flex-wrap items-center gap-x-2 rounded-xl bg-white px-4 py-3 text-sm text-slate-600 ring-1 ring-slate-200">
-                {t("Can’t find what you need, or need a different size?")} <RequestCustomLink type={type} />
-              </p>
-            )}
-            {show("models") && signedIn && !filtering && <MyCustomisedRow grid={grid} />}
-            {show("models") && signedIn && !filtering && <MyUploadedRow grid={grid} />}
-            {show("models") && (
-                <>
-                <Carousel
-                  loading={!loaded}
-                  grid
-                  id="models"
-                  href={only ? undefined : "/catalog/models"}
-                  title={t("Models")}
-                  subtitle=""
-                  header={only ? <p className="text-sm font-semibold text-slate-600">{t("{n} models", { n: listed.length })}</p> : typeChips}
-                  count={listed.length}
-                  empty={filtering ? t("No models match these filters. Clear a filter, or request a custom piece above.") : t("No ready models yet.")}
-                >
-                  {pageItems.map((m) => (
-                    <Card
-                      key={m.id}
-                      href={`/catalog/models/${m.id}`}
-                      price={
-                        m.price == null
-                          ? null
-                          : formatPrice(m.price, m.price_unit ?? "item")
-                      }
-                      title={m.title}
-                      owner={m.company ? { name: m.company, logo_url: m.company_logo ?? null } : null}
-                      meta={
-                        [
-                          m.width_m && m.height_m ? `${[m.width_m, m.height_m, m.depth_m].filter(Boolean).map(cm).join(" × ")} ${t("cm")}` : t("Size not set"),
-                          m.production_days ? t("Made in about {n} days", { n: m.production_days }) : null,
-                        ].filter(Boolean).join(" · ")
-                      }
-                    >
-                      {m.thumbnail ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={m.thumbnail} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
-                      ) : (
-                        <span className="flex size-full items-center justify-center text-xs text-slate-400">
-                          {t("No preview")}
-                        </span>
-                      )}
-                    </Card>
-                  ))}
-                </Carousel>
-                {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
-                </>
-              )}
             {CARPETS_ENABLED && show("carpets") && (
               <Carousel
                 loading={!loaded}
@@ -598,28 +515,6 @@ function PageButton({
   );
 }
 
-/** The two ways to start: customise a piece that exists, or have a new one made. */
-function Choices() {
-  const t = useT();
-  const options = [
-    { href: "/catalog/models", icon: Sofa, title: "Customise a piece", text: "Pick a design from local makers and change its size, materials and colours in 3D." },
-    { href: "/tasks/new", icon: PencilRuler, title: "Request custom furniture", text: "Describe the piece you want; makers send offers and you choose one." },
-  ];
-  return (
-    <nav aria-label={t("Get started")} className="grid gap-3 sm:grid-cols-2">
-      {options.map(({ href, icon: Icon, title, text }) => (
-        <Link key={href} href={href} className="group flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-amber hover:shadow-md">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-amber/15 text-[#b8731d]"><Icon className="size-5" aria-hidden /></span>
-          <span className="min-w-0">
-            <span className="flex items-center gap-1 font-semibold text-brand-navy">{t(title)} <ArrowRight className="size-4 opacity-0 transition group-hover:opacity-100 rtl:-scale-x-100" aria-hidden /></span>
-            <span className="mt-0.5 block text-sm leading-relaxed text-slate-500">{t(text)}</span>
-          </span>
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
 type UploadedModel = { id: string; title: string; width_m: number | null; height_m: number | null; depth_m: number | null; thumbnail_url?: string | null; source_image_url: string | null };
 
 /** The signed-in customer's own models (made from their photos in the app, supabase/user_models.sql): private, so only
@@ -692,7 +587,7 @@ function MyCustomisedRow({ grid }: { grid: boolean }) {
               </div>
               <div className="space-y-1 p-3.5">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-brand-navy">
-                  {d.draft && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">{t("Draft")}</span>}
+                  {d.draft && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{t("Draft")}</span>}
                   <span className="truncate">{d.title || t("Untitled design")}</span>
                 </h3>
                 <p className="truncate text-xs tabular-nums text-slate-500">
@@ -750,7 +645,7 @@ function Card({
   const t = useT();
   const seller = owner && (
     <span className="flex min-w-0 items-center gap-1.5">
-      <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-white text-[9px] font-semibold text-brand-navy">
+      <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-white text-[11px] font-semibold text-brand-navy">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {owner.logo_url ? <img src={owner.logo_url} alt="" className="size-full object-cover" loading="lazy" /> : owner.name.slice(0, 1).toUpperCase()}
       </span>
@@ -772,12 +667,12 @@ function Card({
       <div className={`relative overflow-hidden bg-[#F7F8FA] ${compact ? "aspect-[5/4]" : "aspect-[4/3]"}`}>
         <div className="size-full transition-transform duration-500 ease-out group-hover:scale-[1.04]">{children}</div>
         {tag && !compact && (
-          <span className="absolute start-3 top-3 max-w-[80%] truncate rounded-md border border-white/70 bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-gray-700 backdrop-blur">{tag}</span>
+          <span className="absolute start-3 top-3 max-w-[80%] truncate rounded-md border border-white/70 bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-gray-700 backdrop-blur">{tag}</span>
         )}
       </div>
       {/* Narrow cards (two across a phone): container queries tighten the padding and stack the seller and size. */}
       <div className={`flex flex-1 flex-col ${compact ? "gap-1.5 p-3" : "gap-2.5 p-4 @max-[13rem]:gap-2 @max-[13rem]:p-3"}`}>
-        {tag && compact && <span className="w-fit rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200/70">{tag}</span>}
+        {tag && compact && <span className="w-fit rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200/70">{tag}</span>}
         {/* bdi: an English title ("dining table") keeps its own word order and still lines up with the Arabic ones. */}
         <h3 className={`line-clamp-1 text-start font-bold text-gray-900 ${compact ? "text-[13px]" : "text-[15px]"}`} title={title}><bdi>{title}</bdi></h3>
         {compact ? (
@@ -809,27 +704,5 @@ function Card({
         )}
       </div>
     </Link>
-  );
-}
-
-/** Numbered pages with previous / next (arrows mirror in Arabic). Long runs collapse to 1 … 4 5 6 … 12. */
-function Pagination({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
-  const t = useT();
-  const near = [...new Set([0, page - 1, page, page + 1, pages - 1])].filter((n) => n >= 0 && n < pages).sort((a, b) => a - b);
-  const items: (number | "gap")[] = near.flatMap((n, k) => (k && n - near[k - 1] > 1 ? ["gap" as const, n] : [n]));
-  const step = "flex size-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-brand-amber hover:text-brand-navy disabled:pointer-events-none disabled:opacity-40";
-  return (
-    <nav aria-label={t("Pages")} className="flex items-center justify-center gap-1.5 pt-2">
-      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)} aria-label={t("Previous page")} className={step}><ChevronLeft className="size-4 rtl:-scale-x-100" aria-hidden /></button>
-      {items.map((n, k) => n === "gap" ? (
-        <span key={`gap${k}`} className="px-1 text-slate-400" aria-hidden>…</span>
-      ) : (
-        <button key={n} type="button" onClick={() => onPage(n)} aria-current={n === page ? "page" : undefined} aria-label={t("Page {n}", { n: n + 1 })}
-          className={`size-10 rounded-full text-sm font-semibold tabular-nums transition ${n === page ? "bg-brand-navy text-white shadow" : "border border-slate-200 bg-white text-slate-600 hover:border-brand-amber hover:text-brand-navy"}`}>
-          {n + 1}
-        </button>
-      ))}
-      <button type="button" disabled={page === pages - 1} onClick={() => onPage(page + 1)} aria-label={t("Next page")} className={step}><ChevronRight className="size-4 rtl:-scale-x-100" aria-hidden /></button>
-    </nav>
   );
 }

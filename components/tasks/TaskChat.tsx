@@ -75,7 +75,7 @@ export function TaskChat({
                     <a href={m.attachment_url} target="_blank" rel="noreferrer" className="underline">{t("Attachment")}</a>
                   )
                 )}
-                <p className={`mt-0.5 text-[10px] ${mine ? "text-white/60" : "text-slate-400"}`}>
+                <p className={`mt-0.5 text-[11px] ${mine ? "text-white/60" : "text-slate-400"}`}>
                   {new Date(m.created_at).toLocaleString()}
                   {mine && m.read_at ? ` · ${t("Read")}` : ""}
                 </p>

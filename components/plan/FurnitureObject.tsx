@@ -202,7 +202,7 @@ export function FurnitureObject({
 
 /** Labels on the measured box (from the rendered model, not the catalogue). */
 function DimensionLabels({ size }: { size: Dimensions }) {
-  const tag = "whitespace-nowrap rounded bg-amber-500/90 px-1 text-[10px] font-medium text-black";
+  const tag = "whitespace-nowrap rounded bg-amber-500/90 px-1 text-[11px] font-medium text-black";
   return (
     <>
       <Html position={[0, size.height + 0.02, size.depth / 2]} center>

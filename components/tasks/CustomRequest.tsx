@@ -346,7 +346,7 @@ function Labelled({ id, label, error, small, children }: { id: string; label: st
 }
 
 /** A made-to-order request as vendors and the customer see it: type, size, materials and the reference pictures. */
-export function BriefView({ brief, quantity }: { brief: NonNullable<import("@/lib/tasks").TaskRow["spec"]["brief"]>; quantity: number }) {
+export function BriefView({ brief, quantity, bare = false }: { brief: NonNullable<import("@/lib/tasks").TaskRow["spec"]["brief"]>; quantity: number; bare?: boolean }) {
   const t = useT();
   const kind = KINDS.find((k) => k.id === brief.furniture_type)?.label ?? "Other";
   const d = brief.dimensions;
@@ -358,7 +358,7 @@ export function BriefView({ brief, quantity }: { brief: NonNullable<import("@/li
     ...(brief.finish ? ([[t("Finish or upholstery"), brief.finish]] as [string, string][]) : []),
   ];
   return (
-    <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+    <section className={bare ? "" : "rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm"}>
       <h2 className="font-bold text-brand-navy">{t("What the customer wants made")}</h2>
       <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         {rows.map(([label, value]) => (

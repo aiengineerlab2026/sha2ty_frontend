@@ -141,28 +141,50 @@
     @apply font-sans;
   }
 }
-/* Typography per language. English: Geist, Baskerville headings, Cairo for any Arabic. */
+/* Typography per language. English: Plus Jakarta Sans (Alexandria for any Arabic in it). Headings use the same family
+   as the text, set apart by size and weight. Five weights are enough: extrabold and black fall back to bold. */
 :root {
-  --app-font-sans: var(--font-geist-sans), var(--font-arabic), -apple-system, BlinkMacSystemFont, sans-serif;
-  --app-font-heading: var(--font-display), var(--font-arabic), serif;
+  --app-font-sans: var(--font-latin), var(--font-arabic), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-font-heading: var(--app-font-sans);
+  --font-weight-extrabold: 700;
+  --font-weight-black: 700;
 }
 
-/* Arabic (the default locale): Cairo throughout, taller lines so the letters' ascenders and descenders are
-   not clipped, and no letter spacing (tracking breaks the joins of Arabic script). Kept outside @layer on
-   purpose: it wins over the tracking-* utilities, while explicit leading-* utilities still win over these
-   line heights (Tailwind uses them only as the default of each text size). */
+/* Arabic (the default locale): Alexandria throughout. It is a wide, sturdy face, so a step lighter reads as the same
+   emphasis (bold is 600), taller lines keep ascenders and descenders clear, and there is no letter spacing (tracking
+   breaks the joins of Arabic script). Kept outside @layer on purpose: it wins over the tracking-* utilities, while
+   explicit leading-* utilities still win over these line heights (Tailwind uses them only as each size's default). */
 html:lang(ar) {
-  --app-font-sans: var(--font-arabic), "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, sans-serif;
-  --app-font-heading: var(--app-font-sans);
+  --app-font-sans: var(--font-arabic), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 700;
   --text-xs--line-height: 1.7;
   --text-sm--line-height: 1.7;
-  --text-base--line-height: 1.7;
-  --text-lg--line-height: 1.6;
-  --text-xl--line-height: 1.5;
-  --text-2xl--line-height: 1.45;
-  --text-3xl--line-height: 1.4;
-  --text-4xl--line-height: 1.3;
-  line-height: 1.7;
+  --text-base--line-height: 1.75;
+  --text-lg--line-height: 1.65;
+  --text-xl--line-height: 1.55;
+  --text-2xl--line-height: 1.5;
+  --text-3xl--line-height: 1.45;
+  --text-4xl--line-height: 1.35;
+  --text-5xl--line-height: 1.3;
+  line-height: 1.75;
+}
+
+/* Hierarchy, both languages: headings balanced over their lines and a little tighter in English; running text avoids
+   a lone last word; form controls and portals (dialogs, menus, tooltips) take the page's font, not the system's. */
+@layer base {
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  html:lang(en) :is(h1, h2) {
+    letter-spacing: -0.015em;
+  }
+  button, input, select, textarea, optgroup, option {
+    font-family: inherit;
+  }
 }
 
 html:lang(ar) * {

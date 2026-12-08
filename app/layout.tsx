@@ -1,33 +1,30 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { Cairo, Geist, Geist_Mono, Libre_Baskerville } from "next/font/google";
+import { Alexandria, Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocaleProvider, type Locale } from "@/lib/i18n";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-// Cairo is the whole interface in Arabic (its Latin letters too, so mixed text matches); English keeps
-// Geist with Cairo for any Arabic. See the language font stacks in globals.css.
-const arabic = Cairo({
+// Alexandria is the Arabic interface (its Latin letters too, so mixed text matches); Plus Jakarta Sans is the English
+// one, with Alexandria for any Arabic in it. Both are variable fonts (every weight from 400 to 700 in one file), both
+// are preloaded on every page, so switching language never waits for a font. Sizes are matched by next/font's
+// fallback metrics, so nothing jumps while they load. Stacks per language: globals.css.
+const arabic = Alexandria({
   variable: "--font-arabic",
   subsets: ["arabic", "latin"],
-  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
-const serif = Libre_Baskerville({
-  variable: "--font-display",
+const latin = Plus_Jakarta_Sans({
+  variable: "--font-latin",
   subsets: ["latin"],
-  weight: ["400", "700"],
+  display: "swap",
+});
+
+const mono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+  preload: false, // code only (admin): not worth a download on every page
 });
 
 // The language cookie decides `<html lang>` before paint, so this layout cannot be a static shell.
@@ -50,7 +47,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const saved = (await cookies()).get("lang")?.value;
   const locale: Locale = saved === "en" ? "en" : "ar";
   return (
-    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} ${arabic.variable} h-full antialiased`}>
+    <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} className={`${arabic.variable} ${latin.variable} ${mono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-slate-50 font-sans text-brand-navy">
         <script dangerouslySetInnerHTML={{ __html: UUID_FALLBACK + MIGRATE_LANG }} />
         <LocaleProvider locale={locale}>

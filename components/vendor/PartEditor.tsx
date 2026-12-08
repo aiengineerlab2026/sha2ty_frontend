@@ -508,7 +508,7 @@ export function PartControls({
             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
               <span className="size-1.5 rounded-full bg-brand-amber" aria-hidden />
               {t("Now editing")}
-              <span className="rounded-full bg-white px-1.5 py-px text-[10px] text-slate-600 ring-1 ring-slate-200">{t(KIND_LABEL[kindOf({ name })])}</span>
+              <span className="rounded-full bg-white px-1.5 py-px text-[11px] text-slate-600 ring-1 ring-slate-200">{t(KIND_LABEL[kindOf({ name })])}</span>
             </p>
             <p className="mt-0.5 truncate text-base font-bold tracking-tight text-brand-navy">{name}</p>
           </div>

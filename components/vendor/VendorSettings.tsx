@@ -107,7 +107,7 @@ export function VendorSettings() {
     <div className="min-h-full bg-slate-50 text-slate-900">
       <Header vendor={vendor} />
       <main className="mx-auto max-w-xl px-4 py-8">
-        <h1 className="font-serif text-3xl">{t("Settings")}</h1>
+        <h1 className="text-3xl font-semibold">{t("Settings")}</h1>
         <p className="mt-1 text-sm text-slate-500">{t("Your company profile, shown with your models and paints.")}</p>
         {vendor && <Link href={`/vendors/${vendor.id}`} className="mt-2 inline-block text-sm font-semibold text-brand-navy underline-offset-4 hover:underline">{t("See your public page")}</Link>}
         <form onSubmit={save} className="mt-6 space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

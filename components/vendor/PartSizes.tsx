@@ -99,7 +99,7 @@ export function PartSizes({ target, names, signal, show = true, onSizes, lit: li
             <button
               type="button"
               onClick={() => setLit((was) => (was === l.key ? null : l.key))}
-              className={`pointer-events-auto whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] leading-tight shadow-sm backdrop-blur transition ${lit === l.key ? "border-brand-amber bg-brand-amber text-brand-navy" : "border-white/70 bg-white/90 text-slate-700"}`}
+              className={`pointer-events-auto whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] leading-tight shadow-sm backdrop-blur transition ${lit === l.key ? "border-brand-amber bg-brand-amber text-brand-navy" : "border-white/70 bg-white/90 text-slate-700"}`}
             >
               <span className="font-semibold text-brand-navy">{l.name}</span> <bdi className="tabular-nums" dir="ltr">{l.text}</bdi>
             </button>

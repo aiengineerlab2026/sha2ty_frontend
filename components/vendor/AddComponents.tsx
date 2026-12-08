@@ -614,7 +614,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
     >
       <Thumb type={d.type} />
       <span className="truncate">{ar ? d.nameAr : t(d.name)}</span>
-      {allowed && <span className="text-[10px] font-normal tabular-nums text-slate-500">{priceOf(d.type)}</span>}
+      {allowed && <span className="text-[11px] font-normal tabular-nums text-slate-500">{priceOf(d.type)}</span>}
     </button>
   );
   // A custom piece is always offered (priced by the vendor with the order, like any change).
@@ -669,7 +669,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
                 </p>
               )}
               <div className="grid grid-cols-2 items-end gap-1.5">
-                <label className="space-y-0.5 text-[10px] text-slate-500">
+                <label className="space-y-0.5 text-[11px] text-slate-500">
                   {t("Clearance each side")} ({unit})
                   <input type="number" min={0} step={unit === "cm" ? 0.1 : 0.001} value={display(editor.gap.clearance, editor.gap.fit?.axis ?? 0)}
                     onChange={(e) => {
@@ -701,7 +701,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
           ) : <p className="text-xs font-semibold text-brand-navy">{ar ? def.nameAr : t(def.name)}</p>}
           <div className="grid grid-cols-3 gap-1.5">
             {([0, 1, 2] as const).map((axis) => (
-              <label key={axis} className="space-y-0.5 text-[10px] text-slate-500">
+              <label key={axis} className="space-y-0.5 text-[11px] text-slate-500">
                 {t(["Width", "Height", "Depth"][axis])} ({unit})
                 <input
                   ref={(el) => { inputs.current[String(axis)] = el; }}
@@ -732,7 +732,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
               {(offsetAxis(spec.type) === 1 ? (["top", "bottom"] as const) : (["left", "right"] as const)).map((side) => {
                 const axis = SIDES[side][0];
                 return (
-                  <label key={side} className="space-y-0.5 text-[10px] text-slate-500">
+                  <label key={side} className="space-y-0.5 text-[11px] text-slate-500">
                     {t({ top: "Top offset", bottom: "Bottom offset", left: "Left offset", right: "Right offset" }[side])} ({unit})
                     <input
                       ref={(el) => { inputs.current[side] = el; }}
@@ -756,7 +756,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
             <>
               <div className="grid grid-cols-3 gap-1.5">
                 {([0, 1, 2] as const).map((axis) => (
-                  <label key={axis} className="space-y-0.5 text-[10px] text-slate-500">
+                  <label key={axis} className="space-y-0.5 text-[11px] text-slate-500">
                     {["X", "Y", "Z"][axis]} ({unit})
                     <input type="number" step={unit === "cm" ? 0.5 : 0.005} value={display(spec.center[axis], axis)}
                       onChange={(e) => {
@@ -767,7 +767,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
                   </label>
                 ))}
               </div>
-              <label className="block space-y-0.5 text-[10px] text-slate-500">
+              <label className="block space-y-0.5 text-[11px] text-slate-500">
                 {t("Attached to")}
                 <select value={spec.parent ?? ""} onChange={(e) => editor.attach(spec.id, e.target.value || null)} className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800">
                   <option value="">{t("The fixed body")}</option>
@@ -775,7 +775,7 @@ export function AddComponentsPanel({ editor, selected, mpu, unit, focus, onPaint
                 </select>
               </label>
               {onCopyMaterial && parts.length > 1 && (
-                <label className="block space-y-0.5 text-[10px] text-slate-500">
+                <label className="block space-y-0.5 text-[11px] text-slate-500">
                   {t("Copy material from part")}
                   <select value="" onChange={(e) => e.target.value && onCopyMaterial(e.target.value, spec.id)} className="w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-xs text-slate-800">
                     <option value="">—</option>

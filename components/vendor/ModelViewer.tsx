@@ -1110,7 +1110,7 @@ function SizeInputs({ size, unit, proportional, onSize }: { size: Dimensions; un
   const t = useT();
   const k = unit === "cm" ? 100 : 1;
   return (
-    <div className="flex gap-1.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">
+    <div className="flex gap-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">
       {(["width", "height", "depth"] as const).map((axis) => (
         <label key={axis} className="flex flex-col gap-0.5">
           <span className="px-0.5">{t(axis === "width" ? "Width" : axis === "height" ? "Height" : "Depth")}</span>
@@ -1314,6 +1314,7 @@ export function ModelViewer({
   designSize = null,
   fill = false,
   tall = false,
+  stretch = false,
   bar = false,
   studio = false,
   details,
@@ -1384,6 +1385,8 @@ export function ModelViewer({
   fill?: boolean;
   /** Viewing as a page's centrepiece (the request page): a taller canvas. */
   tall?: boolean;
+  /** Filling its box on wide screens (a cell of the request page's grid); a fixed height on phones. */
+  stretch?: boolean;
   /** One glass bar along the bottom for everything the viewer adds (size, hand icons, open / close all), instead of
    * separate pills over the model (the request page). */
   bar?: boolean;
@@ -2335,7 +2338,7 @@ export function ModelViewer({
       {...(edit ? partsEditor.surface : {})}
       onContextMenu={dock ? (e) => e.preventDefault() : undefined}
       className={`relative w-full overflow-hidden ${details !== undefined || (shopper && fill) ? "" : studio ? "rounded-2xl border border-gray-200/80" : "rounded-2xl border border-slate-200/80"} ${dock ? "" : studio ? "bg-[#F7F8FA]" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
-        studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : tall ? "h-[min(70vh,640px)] min-h-[360px] lg:h-[calc(100dvh-25rem)] lg:min-h-[320px]" : "h-[min(70vh,640px)]"
+        studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : stretch ? "h-[60vh] min-h-[340px] lg:h-full lg:min-h-0" : tall ? "h-[min(70vh,640px)] min-h-[360px] lg:h-[min(72vh,700px)]" : "h-[min(70vh,640px)]"
       }`}
     >
       <Canvas
@@ -3218,7 +3221,7 @@ export function ModelViewer({
                             <button key={option.label} type="button" role="radio" aria-checked={same(option.members)} onClick={() => selectAll(option.members)} className={`flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] transition ${same(option.members) ? "bg-white font-semibold text-brand-navy shadow-[0_1px_2px_rgba(27,34,48,0.08)] ring-2 ring-brand-amber" : "text-slate-500 hover:bg-white/60 hover:text-brand-navy"}`}>
                               {same(option.members) && <Check className="size-3.5 shrink-0 text-brand-amber" strokeWidth={3} aria-hidden />}
                               <span className="truncate">{t(option.label)}</span>
-                              {option.members.length > 1 && <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] tabular-nums text-slate-600">{option.members.length}</span>}
+                              {option.members.length > 1 && <span className="rounded-full bg-slate-200/80 px-1.5 text-[11px] tabular-nums text-slate-600">{option.members.length}</span>}
                             </button>
                           ))}
                         </div>

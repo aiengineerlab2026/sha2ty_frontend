@@ -137,3 +137,13 @@ export function bidTotals(bid: { price: number; price_basis?: "total" | "per_ite
   const total = bid.price_basis === "per_item" ? bid.price * quantity : bid.price;
   return { quantity, total, each: total / Math.max(quantity, 1) };
 }
+
+type SortableBid = { id: string; vendor_id: string; status: string; days: number; price: number; price_basis?: "total" | "per_item" | null; quantity?: number | null };
+
+/** Offers in the customer's chosen order: the total for the whole request (bidTotals, so per-piece quotes and other
+ * quantities compare fairly), the delivery time, or the vendor's rating (unrated last). The chosen bid stays first and
+ * declined ones last. */
+export function sortOffers<B extends SortableBid>(bids: B[], by: "price" | "days" | "rating", requested: number, rating: (vendorId: string) => number | null, chosen: string | null): B[] {
+  const key = (b: B) => (by === "price" ? bidTotals(b, requested).total : by === "days" ? b.days : -(rating(b.vendor_id) ?? -1));
+  return [...bids].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen) || Number(a.status === "rejected") - Number(b.status === "rejected") || key(a) - key(b));
+}

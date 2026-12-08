@@ -33,7 +33,7 @@ export const rowClass = (selected: boolean) =>
 export function Chip({ icon, children, strong = false }: { icon?: ReactNode; children: ReactNode; strong?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors ${
+      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors ${
         strong ? "bg-brand-navy/5 text-brand-navy" : "bg-slate-100 text-slate-600 group-hover:bg-white group-hover:ring-1 group-hover:ring-slate-200"
       }`}
     >

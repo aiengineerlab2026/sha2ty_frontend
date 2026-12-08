@@ -117,7 +117,7 @@ export function FinishDetails({
         <dl className="grid grid-cols-3 gap-2">
           {facts.map(([label, value]) => (
             <div key={label} className="rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-2">
-              <dt className="text-[10px] text-slate-500">{t(label)}</dt>
+              <dt className="text-[11px] text-slate-500">{t(label)}</dt>
               <dd className="truncate text-xs font-semibold tabular-nums text-brand-navy">{value}</dd>
             </div>
           ))}
@@ -177,7 +177,7 @@ function UsageTable({ paint, usage, price, unit }: { paint: Paint; usage: Finish
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200">
       <table className="w-full text-xs">
-        <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
+        <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-2.5 py-1.5 text-start font-semibold">{t("Used in")}</th>
             <th className="px-2 py-1.5 text-end font-semibold">m²</th>
@@ -204,7 +204,7 @@ function UsageTable({ paint, usage, price, unit }: { paint: Paint; usage: Finish
           </tr>
         </tfoot>
       </table>
-      {textured && <p className="border-t border-slate-100 px-2.5 py-1.5 text-[10px] text-slate-400">Tiles per {tileLabel(paint).replace(" tile", "")} tile, cut pieces counted whole.</p>}
+      {textured && <p className="border-t border-slate-100 px-2.5 py-1.5 text-[11px] text-slate-400">Tiles per {tileLabel(paint).replace(" tile", "")} tile, cut pieces counted whole.</p>}
     </div>
   );
 }

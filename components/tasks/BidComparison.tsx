@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
-import { Check, Clock, Loader2, MapPin, MessageSquare, Star, Wallet } from "lucide-react";
+import { Check, Clock, Loader2, MapPin, MessageSquare, Star } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/lib/i18n";
 import { formatPrice } from "@/lib/plan/pricing";
@@ -10,9 +10,9 @@ import { bidInitial, bidTotals, type BidRow, type TaskRow, type VendorProfileDat
 
 /** The customer's bids side by side: one column per vendor, one row per term (full names, never cut). The lowest
  * total and the fastest delivery are marked, never named the best. Once a vendor is chosen their bid comes first and
- * the others read "Not selected". Accepting asks in a modal that says what happens next. */
+ * the others read "Not selected". Choosing goes through the parent's AcceptDialog (one confirmation everywhere). */
 export function BidComparison({
-  task, bids, profiles, busy, unread, onChat, onAccept,
+  task, bids, profiles, busy, unread, onChat, onChoose, actions,
 }: {
   task: TaskRow;
   bids: BidRow[];
@@ -20,10 +20,11 @@ export function BidComparison({
   busy: boolean;
   unread: (vendorId: string) => number;
   onChat: (vendorId: string) => void;
-  onAccept: (bid: BidRow) => Promise<void>;
+  onChoose: (bid: BidRow) => void;
+  /** Beside the title (e.g. "Close"). */
+  actions?: ReactNode;
 }) {
   const t = useT();
-  const [asking, setAsking] = useState<BidRow | null>(null);
   const requested = task.spec.quantity ?? 1;
   const open = task.status === "published";
   const shown = bids.filter((b) => b.status !== "withdrawn");
@@ -31,7 +32,9 @@ export function BidComparison({
   // The chosen bid first, then the open ones by total, then the rest.
   const rank = (b: BidRow) => (b.id === task.awarded_bid_id ? 0 : b.status === "submitted" ? 1 : 2);
   const sorted = [...shown].sort((a, b) => rank(a) - rank(b) || bidTotals(a, requested).total - bidTotals(b, requested).total);
-  const lowest = live.length > 1 ? Math.min(...live.map((b) => bidTotals(b, requested).total)) : null;
+  // Lowest only among offers for the quantity asked (a cheaper offer for fewer pieces is not the lowest price).
+  const same = live.filter((b) => bidTotals(b, requested).quantity === requested);
+  const lowest = same.length > 1 ? Math.min(...same.map((b) => bidTotals(b, requested).total)) : null;
   const fastest = live.length > 1 ? Math.min(...live.map((b) => b.days)) : null;
   const name = (v: string) => profiles[v]?.vendor.name ?? t("Vendor");
   // The vendor's own words, in their own direction (Arabic right-to-left on an English page and back).
@@ -57,7 +60,7 @@ export function BidComparison({
             <p className="text-xs text-slate-500">{t("Total for {n} pieces · {price} each", { n: quantity, price: formatPrice(Math.round(each)) })}</p>
             {b.price_basis === "per_item" && <p className="text-[11px] text-slate-400">{t("Quoted per piece: {price}", { price: formatPrice(b.price) })}</p>}
             {quantity !== requested && <p className="text-[11px] font-medium text-amber-700">{t("You asked for {n} pieces", { n: requested })}</p>}
-            {lowest != null && total === lowest && b.status !== "rejected" && <Badge>{t("Lowest price")}</Badge>}
+            {lowest != null && total === lowest && quantity === requested && b.status !== "rejected" && <Badge>{t("Lowest price")}</Badge>}
           </div>
         );
       },
@@ -108,10 +111,13 @@ export function BidComparison({
   ];
 
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 font-bold text-brand-navy"><Wallet className="size-4 text-[#b8731d]" aria-hidden /> {t("Compare bids ({n})", { n: shown.length })}</h2>
-        {open && shown.length > 0 && <p className="text-xs text-slate-500">{t("Totals are for the whole request. Compare the terms, chat with vendors, then accept one bid.")}</p>}
+        <div>
+          <h2 className="font-bold text-brand-navy">{t("Compare bids ({n})", { n: shown.length })}</h2>
+          {open && shown.length > 0 && <p className="text-xs text-slate-500">{t("Totals are for the whole request. Compare the terms, chat with vendors, then accept one bid.")}</p>}
+        </div>
+        {actions}
       </div>
       {shown.length === 0 ? (
         <p className="rounded-xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">{t("No bids yet. Vendors who make this kind of furniture see your request and can ask you questions here.")}</p>
@@ -150,13 +156,13 @@ export function BidComparison({
                   <td key={b.id} className={`rounded-b-xl border-x border-b border-t px-3 py-3 align-top ${b.id === task.awarded_bid_id ? "border-emerald-300 bg-emerald-50/30" : "border-slate-200"}`}>
                     <div className="flex flex-wrap gap-2">
                       {open && b.status === "submitted" && (
-                        <button type="button" disabled={busy} onClick={() => setAsking(b)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-amber px-3 text-xs font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-60">
+                        <button type="button" disabled={busy} onClick={() => onChoose(b)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-amber px-3 text-xs font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-60">
                           <Check className="size-3.5" aria-hidden /> {t("Choose this vendor")}
                         </button>
                       )}
                       <button type="button" onClick={() => onChat(b.vendor_id)} className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-brand-navy transition hover:bg-slate-50">
                         <MessageSquare className="size-3.5" aria-hidden /> {t("Chat")}
-                        {unread(b.vendor_id) > 0 && <span className="rounded-full bg-brand-amber px-1.5 text-[10px]">{unread(b.vendor_id)}</span>}
+                        {unread(b.vendor_id) > 0 && <span className="rounded-full bg-brand-amber px-1.5 text-[11px]">{unread(b.vendor_id)}</span>}
                       </button>
                     </div>
                   </td>
@@ -166,33 +172,39 @@ export function BidComparison({
           </table>
         </div>
       )}
-      {asking && (
-        <Dialog open onOpenChange={(o) => !o && !busy && setAsking(null)}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t("Choose {name}?", { name: name(asking.vendor_id) })}</DialogTitle>
-              <DialogDescription>{t("{total} for {n} pieces, delivered in {days} days.", { total: formatPrice(bidTotals(asking, requested).total), n: bidTotals(asking, requested).quantity, days: asking.days })}</DialogDescription>
-            </DialogHeader>
-            <AcceptSummary bid={asking} requested={requested} vendor={name(asking.vendor_id)} />
-            <DialogFooter>
-              <button type="button" disabled={busy} onClick={() => setAsking(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("Cancel")}</button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void onAccept(asking).then(() => setAsking(null))}
-                className="inline-flex items-center gap-2 rounded-lg bg-brand-amber px-4 py-2 text-sm font-semibold text-brand-navy disabled:opacity-60"
-              >
-                {busy && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("Choose this vendor")}
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
     </section>
   );
 }
 
-const PROVIDER = { vendor: "The vendor", customer: "You (the customer)", shared: "Shared" } as const;
+export const PROVIDER = { vendor: "The vendor", customer: "You (the customer)", shared: "Shared" } as const;
+
+/** The one confirmation before choosing a vendor (from a card, the offer, or the comparison). It stays open, with the
+ * error, when accepting fails; it closes only once the vendor is chosen. */
+export function AcceptDialog({ bid, requested, vendor, busy, error, onCancel, onConfirm }: { bid: BidRow | null; requested: number; vendor: string; busy: boolean; error: string | null; onCancel: () => void; onConfirm: (bid: BidRow) => void }) {
+  const t = useT();
+  return (
+    <Dialog open={Boolean(bid)} onOpenChange={(o) => !o && !busy && onCancel()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        {bid && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{t("Choose {name}?", { name: vendor })}</DialogTitle>
+              <DialogDescription>{t("{total} for {n} pieces, delivered in {days} days.", { total: formatPrice(bidTotals(bid, requested).total), n: bidTotals(bid, requested).quantity, days: bid.days })}</DialogDescription>
+            </DialogHeader>
+            <AcceptSummary bid={bid} requested={requested} vendor={vendor} />
+            {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
+            <DialogFooter>
+              <button type="button" disabled={busy} onClick={onCancel} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-medium">{t("Cancel")}</button>
+              <button type="button" disabled={busy} onClick={() => onConfirm(bid)} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-brand-amber px-5 text-sm font-semibold text-brand-navy disabled:opacity-60">
+                {busy && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("Choose this vendor")}
+              </button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** What accepting means: the agreement in figures (frozen as it is now) and the milestones that follow. */
 export function AcceptSummary({ bid, requested, vendor }: { bid: BidRow; requested: number; vendor: string }) {

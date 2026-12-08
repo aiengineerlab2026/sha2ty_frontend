@@ -23,7 +23,7 @@ const ModelViewer = dynamic(() => import("@/components/vendor/ModelViewer").then
  * around it decides the layout. `download`: the 3D file can be downloaded (the customer; a vendor once hired).
  * `camera`: a "View in camera" button (vendors and admins). `actions`: more buttons beside them (the report).
  * `facts={false}`: leave the size, quantity and buttons out, for a page that shows them elsewhere (DesignSpecFacts). */
-export function DesignSpecView({ spec, quantity, download = false, camera = false, tall = false, actions, facts = true }: { spec: DesignSpec; quantity?: number; download?: boolean; camera?: boolean; tall?: boolean; actions?: ReactNode; facts?: boolean }) {
+export function DesignSpecView({ spec, quantity, download = false, camera = false, tall = false, fill = false, actions, facts = true }: { spec: DesignSpec; quantity?: number; download?: boolean; camera?: boolean; tall?: boolean; fill?: boolean; actions?: ReactNode; facts?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [partsOpen, setPartsOpen] = useState(false); // the parts and materials panel over the model
@@ -133,7 +133,7 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-brand-navy">
                     {name}
-                    {part.requested === false && <span className="ms-1.5 rounded bg-slate-100 px-1 py-0.5 text-[10px] font-medium text-slate-500">{t("not requested")}</span>}
+                    {part.requested === false && <span className="ms-1.5 rounded bg-slate-100 px-1 py-0.5 text-[11px] font-medium text-slate-500">{t("not requested")}</span>}
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] text-slate-500">
                     {used}
@@ -160,8 +160,9 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
   // The model: large, on a studio backdrop, its tools floating on glass (one part alone, undo, sizes on the model,
   // reset, full screen); the moving parts' bar and the hand icons are the viewer's own.
   const modelCard = (
-    <section className={`${card} overflow-hidden`}>
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6">
+    // fill: the model alone, filling its box (the request page's grid cell): no card or title of its own.
+    <section aria-label={fill ? t("The model to make") : undefined} className={fill ? "h-full" : `${card} overflow-hidden`}>
+      <div className={`flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 ${fill ? "hidden" : ""}`}>
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-100 to-amber-50 text-[#b8731d] ring-1 ring-amber-200/60"><Box className="size-5" aria-hidden /></span>
           <div className="min-w-0">
@@ -171,8 +172,8 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
         </div>
       </div>
       {spec.glb_url ? (
-        <div ref={viewer} className="relative scroll-mt-20 px-3 pb-3 sm:px-4 [&:fullscreen]:flex [&:fullscreen]:items-center [&:fullscreen]:bg-white [&:fullscreen]:p-6">
-          <div className="w-full">
+        <div ref={viewer} className={`relative scroll-mt-20 ${fill ? "h-full" : "px-3 pb-3 sm:px-4"} [&:fullscreen]:flex [&:fullscreen]:items-center [&:fullscreen]:bg-white [&:fullscreen]:p-6`}>
+          <div className={`w-full ${fill ? "h-full" : ""}`}>
             <ModelViewer
               url={spec.glb_url}
               dimensions={d}
@@ -181,6 +182,7 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
               partSizes={partSizes}
               resetView={resetView}
               tall={tall}
+              stretch={fill}
               bar
               // The editor's movable parts, read-only: their hand icons open and close them; nothing is saved. Older
               // requests carry only part names: their doors and drawers are found from those.
@@ -245,7 +247,7 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
 
 
   return (
-    <div className="space-y-4">
+    <div className={fill ? "h-full" : "space-y-4"}>
       {modelCard}
       {!spec.glb_url && <section className={`${card} overflow-hidden`}><p className="flex items-center gap-2 border-b border-slate-100 px-5 py-4 font-bold text-brand-navy"><Layers className="size-4 text-[#b8731d]" aria-hidden /> {t("Parts and materials")}</p>{partsList}</section>}
     </div>
@@ -262,7 +264,7 @@ function isSameSize(spec: DesignSpec) {
 
 /** The model at a glance: its size and how many as spec chips, the wood, what to make, then the buttons (the report,
  * the camera, the 3D file). `narrow`: two chips per row and the lock note on its own line, for a side column. */
-export function DesignSpecFacts({ spec, quantity, download = false, camera = false, actions, narrow = false, className = "" }: { spec: DesignSpec; quantity?: number; download?: boolean; camera?: boolean; actions?: ReactNode; narrow?: boolean; className?: string }) {
+export function DesignSpecFacts({ spec, quantity, download = false, camera = false, actions, narrow = false, assets = true, className = "" }: { spec: DesignSpec; quantity?: number; download?: boolean; camera?: boolean; actions?: ReactNode; narrow?: boolean; assets?: boolean; className?: string }) {
   const t = useT();
   const d = spec.dimensions;
   const s = spec.source;
@@ -273,13 +275,13 @@ export function DesignSpecFacts({ spec, quantity, download = false, camera = fal
   // The whole model is made in one wood (the editor applies it to every wooden part).
   const wood = spec.materials.find((x) => x.material?.kind === "wood");
   return (
-      <div className={`space-y-4 ${className}`}>
-        <dl className={`grid grid-cols-2 gap-2 ${narrow ? "" : "sm:grid-cols-4"}`}>
+      <div className={`${narrow ? "space-y-2.5" : "space-y-4"} ${className}`}>
+        <dl className={`grid grid-cols-2 gap-2 ${narrow ? "sm:grid-cols-4 lg:gap-1.5" : "sm:grid-cols-4"}`}>
           {([["Width", d?.width, true], ["Height", d?.height, true], ["Depth", d?.depth, true], ["Quantity", quantity, false]] as const).filter(([, v]) => v != null).map(([label, v, size]) => (
-            <div key={label} className={`rounded-2xl px-4 py-3 ring-1 transition hover:-translate-y-0.5 hover:shadow-sm ${size ? "bg-[#F6F7F9] ring-[#E5E7EB]" : "bg-amber-50 ring-amber-200/70"}`}>
+            <div key={label} className={`rounded-2xl ring-1 transition ${narrow ? "px-2.5 py-2" : "px-4 py-3"} hover:-translate-y-0.5 hover:shadow-sm ${size ? "bg-[#F6F7F9] ring-[#E5E7EB]" : "bg-amber-50 ring-amber-200/70"}`}>
               <dt className={`text-xs font-medium ${size ? "text-slate-500" : "text-[#9a5b0b]"}`}>{t(label)}</dt>
               <dd className="mt-0.5 flex items-baseline gap-1">
-                <span className="text-xl font-extrabold tabular-nums tracking-tight text-brand-navy">{size ? cm(v as number) : v}</span>
+                <span className={`${narrow ? "text-lg" : "text-xl"} font-extrabold tabular-nums tracking-tight text-brand-navy`}>{size ? cm(v as number) : v}</span>
                 {size && <span className="text-xs font-medium text-slate-500">{t("cm")}</span>}
               </dd>
             </div>
@@ -293,21 +295,28 @@ export function DesignSpecFacts({ spec, quantity, download = false, camera = fal
         )}
         {partial && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">{t("Make only: {parts}", { parts: requested.map((p) => t(p.name)).join(", ") })}</p>}
         {stretched && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("The customer changed width, height and depth separately: parts were scaled with the model, so check proportions of cushions, legs and frame.")}</p>}
-        {(actions || (spec.glb_url && (camera || download))) && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF0F3] pt-4">
+        {assets && <DesignSpecAssets spec={spec} download={download} camera={camera} actions={actions} narrow={narrow} className="border-t border-[#EEF0F3] pt-4" />}
+      </div>
+  );
+}
+
+/** The request's files: the report, the model in the room, the .glb (or why it is locked). */
+export function DesignSpecAssets({ spec, download = false, camera = false, actions, narrow = false, className = "" }: { spec: DesignSpec; download?: boolean; camera?: boolean; actions?: ReactNode; narrow?: boolean; className?: string }) {
+  const t = useT();
+  if (!actions && !(spec.glb_url && (camera || download))) return null;
+  return (
+          <div className={`${narrow ? "grid gap-2 [&>*]:w-full [&_a]:h-11 [&_a]:justify-start [&_button]:h-11 [&_button]:w-full [&_button]:justify-start" : "flex flex-wrap items-center gap-2"} ${className}`}>
             {actions}
             {spec.glb_url && camera && <ViewInCamera glb={spec.glb_url} title={spec.title} size={spec.dimensions} />}
             {spec.glb_url && download && (
-              <a href={spec.glb_url} download className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm font-semibold text-brand-navy transition hover:-translate-y-0.5 hover:border-brand-amber/60 hover:shadow-sm">
-                <Download className="size-4" aria-hidden /> {t("3D model (.glb)")}
+              <a href={spec.glb_url} download className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm font-semibold text-brand-navy transition hover:-translate-y-0.5 hover:border-brand-amber/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/50">
+                <Download className="size-4" aria-hidden /> {t("Download 3D model (.glb)")}
               </a>
             )}
             {spec.glb_url && !download && (
-              <span className={`inline-flex items-center gap-1.5 text-xs text-slate-500 ${narrow ? "basis-full" : "sm:ms-auto"}`}><Lock className="size-3.5" aria-hidden />{t("The 3D model can be downloaded once the customer accepts your offer.")}</span>
+              <span className={`inline-flex items-center gap-1.5 text-xs text-slate-500 ${narrow ? "" : "sm:ms-auto"}`}><Lock className="size-3.5" aria-hidden />{t("The 3D model can be downloaded once the customer accepts your offer.")}</span>
             )}
           </div>
-        )}
-      </div>
   );
 }
 
