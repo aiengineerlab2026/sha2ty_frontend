@@ -11,10 +11,6 @@ export { AWAITING_APPROVAL, MESHY_PHASES, type GenerateProgress, type GenerateSt
 /** How the model is made (backend services/hybrid.py): rebuilt part by part from the photo ("hybrid", the default;
  * "deterministic" the same engine), or by the 3D generator ("meshy": the admin's Meshy / GPT Astra / Sol). */
 export type GenerationMode = "hybrid" | "deterministic" | "meshy";
-export const GENERATION_MODES: { id: GenerationMode; label: string; hint: string }[] = [
-  { id: "hybrid", label: "Rebuilt part by part (recommended)", hint: "Straight panels, separate doors and handles, the photo's own colours. Mostly upholstered or carved pieces go to the 3D generator." },
-  { id: "meshy", label: "3D generator", hint: "A sculpted mesh from the photo: better for sofas, carvings and organic shapes; parts may be fused." },
-];
 /** The steps of a part-by-part rebuild, shown while it runs (it answers in one request: the step is estimated). */
 export const HYBRID_STAGES = ["Image analysis", "Component detection", "Structural reconstruction", "Decorative reconstruction", "Material processing", "Model assembly", "Validation", "Export"];
 

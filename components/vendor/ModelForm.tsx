@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { on } from "@/lib/events";
-import { decideCleaning, fetchGenerationQuota, generateFromPhoto, GENERATION_MODES, measurePhoto, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
+import { decideCleaning, fetchGenerationQuota, generateFromPhoto, measurePhoto, retrySplit, splitStates, type GenerateProgress, type GenerateStep, type GenerationMode, type PhotoReading } from "@/lib/vendor/generate";
 import { AWAITING_APPROVAL, phaseStates, type TaskCleaningCheck } from "@/lib/vendor/meshyPhases";
 import { GenerationDiagnostics } from "./GenerationDiagnostics";
 import { ComponentReview } from "./ComponentReview";
@@ -71,7 +71,7 @@ function ModelFormBody() {
   // The generator is the admin's choice (admin portal); the backend uses it whatever is sent. Known from the quota.
   const [provider, setProvider] = useState<ModelProvider>("meshy");
   // How the model is made: rebuilt part by part from the photo (default) or by the 3D generator.
-  const [mode, setMode] = useState<GenerationMode>("hybrid");
+  const mode: GenerationMode = "meshy"; // ponytail: the part-by-part rebuild was removed from the form; the backend still accepts it
   const [photo, setPhoto] = useState<File | null>(null);
   const [glb, setGlb] = useState<File | null>(null);
   // The size read from the chosen GLB (glTF is in metres), shown under the file input.
@@ -540,18 +540,6 @@ function ModelFormBody() {
           {source === "photo" && (
             <>
               {quota && <p className="text-xs text-slate-500">{t("3D generations left")} <TriesLeft n={quota[provider]} /></p>}
-              <fieldset className="space-y-2 rounded-xl border border-slate-200 p-3">
-                <legend className="px-1 text-sm font-medium">{t("How to make the 3D model")}</legend>
-                {GENERATION_MODES.map((m) => (
-                  <label key={m.id} className="flex items-start gap-2 text-sm">
-                    <input type="radio" name="generation-mode" className="mt-1" checked={mode === m.id} onChange={() => setMode(m.id)} />
-                    <span>
-                      {t(m.label)}
-                      <span className="block text-xs text-slate-500">{t(m.hint)}</span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
               {/* Upload, drag and drop, or paste a copied image (button or Ctrl/⌘+V). */}
               {category === "wardrobe" && (
                 <fieldset className="space-y-2 rounded-xl border border-slate-200 p-3">

@@ -11,13 +11,14 @@
  * the part, and goes into the exported GLB with it (marked in glTF extras, so a reader never takes it for a part). */
 
 import {
-  BufferAttribute, BufferGeometry, Color, ExtrudeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
-  Raycaster, Shape, Vector2, Vector3,
+  BufferAttribute, BufferGeometry, CatmullRomCurve3, Color, ExtrudeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
+  Raycaster, Shape, SphereGeometry, TubeGeometry, Vector2, Vector3,
 } from "three";
+import { neonStrokes } from "./neon";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Brush, Evaluator, SUBTRACTION } from "three-bvh-csg";
 import { outlines, simplify, toMetres, traceLoops, type Outline } from "./glyphs";
-import { TEXT_FINISHES, TEXT_FONTS, textDirection, textLines, type Lighting, type TextElement } from "./text";
+import { DEFAULT_LIGHTING, TEXT_FINISHES, TEXT_FONTS, textDirection, textLines, type Lighting, type TextElement } from "./text";
 
 const PX = 160; // drawing size of one em: fine enough to trace, small enough to be quick
 const MARK = "sha2tyText";
@@ -156,6 +157,7 @@ export function letterMaterial(part: Mesh | null, finish: TextElement["finish"],
 /** The 3D letters for one element, as a child of its part (the incision itself is cut into the part: engrave()). The
  * part's world scale is undone on the group so letters keep their real size on a resized part. */
 export async function buildText(e: TextElement, part: Mesh | null, partScale = new Vector3(1, 1, 1), cut = false): Promise<Group | null> {
+  if (e.replaces && e.geometry === "neon") return buildNeon(e, partScale);
   const out = await textOutlines(e);
   if (!out || !out.shapes.length) return null;
   const group = placed(e);
@@ -181,6 +183,39 @@ export async function buildText(e: TextElement, part: Mesh | null, partScale = n
     const mesh = new Mesh(geometry, letterMaterial(part, e.finish, e.color));
     mesh.name = group.name;
     group.add(mesh);
+  }
+  group.traverse((n) => (n.userData[MARK] = e.id));
+  return group;
+}
+
+export const NEON_COLOR = "#ff4fd8";
+
+/** Neon lettering: a glass tube (its diameter the text's depth) along one line through each letter, round at its ends,
+ * lying on the surface. It glows with the product's light (switchLights), in the text's colour. */
+async function buildNeon(e: TextElement, partScale: Vector3): Promise<Group | null> {
+  const drawn = await drawText(e);
+  if (!drawn) return null;
+  const neon = neonStrokes(drawn.alpha, drawn.w, drawn.h, PX, e.size);
+  if (!neon.strokes.length) return null;
+  const group = placed(e);
+  group.scale.set(1 / partScale.x, 1 / partScale.y, 1 / partScale.z);
+  const r = Math.max(0.001, e.depth / 2);
+  group.userData.textSize = { width: neon.width + 2 * r, height: neon.height + 2 * r };
+  const color = e.color ?? NEON_COLOR;
+  const glow = lightMaterial(color, { color, intensity: 1 }, DEFAULT_LIGHTING);
+  glow.userData.light = { color, intensity: 1 };
+  for (const s of neon.strokes) {
+    if (s.points.length < 2) continue;
+    const pts = s.points.map(([x, y]) => new Vector3(x, y, r));
+    const curve = new CatmullRomCurve3(pts, s.closed, "centripetal");
+    const tube = new Mesh(new TubeGeometry(curve, Math.min(400, Math.max(8, pts.length * 8)), r, 10, s.closed), glow);
+    tube.name = group.name;
+    group.add(tube);
+    if (!s.closed) for (const end of [pts[0], pts[pts.length - 1]]) {
+      const cap = new Mesh(new SphereGeometry(r, 10, 8), glow);
+      cap.position.copy(end);
+      group.add(cap);
+    }
   }
   group.traverse((n) => (n.userData[MARK] = e.id));
   return group;

@@ -470,9 +470,9 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     const own = item?.components ?? null;
     if (!listingId || item?.base_glb_url || !liveParts?.components.length) return own && listingId && liveParts ? { ...own, addable: liveParts.addable } : own;
     if (!own?.components.length) return liveParts;
-    const variants = new Map(liveParts.components.map((c) => [c.id, c.variants]));
-    // What the vendor lets customers add or pick is the listing's now (never an older copy saved in the design).
-    return { ...own, addable: liveParts.addable, components: own.components.map((c) => ({ ...c, variants: variants.get(c.id) ?? c.variants })) };
+    const live = new Map(liveParts.components.map((c) => [c.id, c]));
+    // What the vendor lets customers add, pick or reword is the listing's now (never an older copy saved in the design).
+    return { ...own, addable: liveParts.addable, components: own.components.map((c) => ({ ...c, variants: live.get(c.id)?.variants ?? c.variants, custom_text: live.get(c.id)?.custom_text })) };
   }, [base, item?.components, item?.base_glb_url, listingId, liveParts]);
   // The price guide for this listing at the size on screen (re-asked half a second after the size settles).
   const [guide, setGuide] = useState<PriceGuide | null | undefined>(undefined);

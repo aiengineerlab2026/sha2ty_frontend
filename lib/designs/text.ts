@@ -70,6 +70,11 @@ export interface TextElement {
   /** Incised text: "geometry" when the cut was made in the part's mesh (a boolean subtraction that checked out),
    * "visual" when only drawn as a recess (the part's mesh could not be cut: the vendor confirms how it is made). */
   incision?: "geometry" | "visual";
+  /** The text that replaces its part (a part the vendor marked "Customisable text", lib/designs/customText.ts): the
+   * part is hidden and these letters are fitted into its space. Its pose and size come from the part, not the click. */
+  replaces?: boolean;
+  /** Replacing text: solid letters, or a neon tube along one line through each letter. */
+  geometry?: "solid" | "neon";
 }
 
 /** The product's light (lamps and illuminated text): the preview switch and the requested light. */
@@ -126,7 +131,8 @@ export function graphemes(text: string): string[] {
 /** A text element as it may be saved: everything in range, unknown values replaced by the defaults. */
 export function normalizeText(e: Omit<Partial<TextElement>, "style"> & { id: string; target: string; engraving?: string; style?: string }): TextElement {
   const raw = e.style ?? "";
-  const style = (TEXT_STYLES as readonly string[]).includes(raw) ? (raw as TextStyle) : LEGACY_STYLE[raw] ?? "raised";
+  const named = (TEXT_STYLES as readonly string[]).includes(raw) ? (raw as TextStyle) : LEGACY_STYLE[raw] ?? "raised";
+  const style = e.replaces && named === "incised" ? "raised" : named; // replacing letters stand where the part was
   const font = TEXT_FONTS.some((f) => f.id === e.font) ? (e.font as TextFont) : "alexandria";
   const n = e.normal && Math.hypot(...e.normal) > 1e-6 ? e.normal.map((v) => v / Math.hypot(...e.normal!)) as [number, number, number] : [0, 0, 1] as [number, number, number];
   const finish = style === "incised" ? "match" : TEXT_FINISHES.some((f) => f.id === e.finish) ? (e.finish as TextFinish) : "match";
@@ -150,6 +156,7 @@ export function normalizeText(e: Omit<Partial<TextElement>, "style"> & { id: str
     ...(e.width && e.height ? { width: e.width, height: e.height } : {}),
     ...(e.placement ? { placement: e.placement } : {}),
     ...(style === "incised" ? { incision: cut === "geometry" ? "geometry" : "visual" } : {}),
+    ...(e.replaces ? { replaces: true, geometry: e.geometry === "neon" ? "neon" : "solid" } : {}),
   };
 }
 
@@ -192,6 +199,8 @@ export function textSpec(e: TextElement, partName: string) {
     thickness_mm: mm(e.placement?.thickness),
     rotation: e.rotation,
     incision: e.incision ?? null,
+    replaces: e.replaces ? partName : null,
+    geometry: e.replaces ? e.geometry ?? "solid" : null,
   };
 }
 

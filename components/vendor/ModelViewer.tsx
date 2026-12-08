@@ -2,17 +2,19 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, CheckSquare, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type } from "lucide-react";
+import { Check, CheckSquare, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
-import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix4, Mesh, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
+import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix3, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FILL_POSITION, KEY_POSITION, STUDIO_LIGHT } from "@/lib/vendor/studioLight";
-import { buildText, engrave, fitOnPart, isTextNode, switchLights, textIdOf } from "@/lib/designs/textGeometry";
+import { buildText, engrave, fitOnPart, isTextNode, poseGroup, switchLights, textIdOf } from "@/lib/designs/textGeometry";
+import { normalizeSlot, replacementPose, replacementText, slotFrame, type CustomTextSlot } from "@/lib/designs/customText";
+import { CustomTextPanel, CustomTextSettings } from "@/components/designs/CustomTextPanel";
 import { DEFAULT_LIGHTING, duplicateText, maxIncision, normalizeText, splitOrphans, textIssues, type Lighting, type TextElement, type TextIssue } from "@/lib/designs/text";
-import { LightingPanel, TextPanel, type TextDraft } from "@/components/designs/TextPanel";
+import { LightingPanel, NEW_TEXT, TextPanel, type TextDraft } from "@/components/designs/TextPanel";
 import { TextHandles } from "@/components/designs/TextHandles";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { alignLike, fitScale, measure, normalizeModel, refitShut, type CatalogSize, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
@@ -628,6 +630,38 @@ export function prepare(root: Object3D, server?: PartDocument | null): { slots: 
   return { slots, cleaned };
 }
 
+/** Black or white, whichever reads on this part: its colour times its texture's average. */
+function surfaceTone(slot: Slot | undefined): string {
+  const m = slot ? (slotMaterial(slot) as MeshStandardMaterial) : null;
+  const c = m?.color ? m.color.clone() : new Color(0.6, 0.45, 0.3);
+  const img = m?.map?.image as CanvasImageSource | undefined;
+  if (img) {
+    try {
+      const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      x.drawImage(img, 0, 0, 1, 1);
+      const [r, g, b] = x.getImageData(0, 0, 1, 1).data;
+      c.multiply(new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace));
+    } catch { /* a texture the canvas cannot read: its colour alone */ }
+  }
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.18 ? "#000000" : "#ffffff"; // linear light: 0.18 is mid grey
+}
+
+/** The highlighted text in its tone (display only: the saved colour and the exported model are untouched). Its
+ * letters wear a plain matte material meanwhile: the wood's own (grain, sheen, reflections) would tint them. */
+function paintHighlight(groups: Group[], id: string | null, tone: string | null) {
+  for (const g of groups) g.traverse((n) => {
+    const mesh = n as Mesh;
+    if (!mesh.isMesh) return;
+    if (tone && g.userData.sha2tyText === id) {
+      mesh.userData.hlMaterial ??= mesh.material;
+      mesh.material = new MeshLambertMaterial({ color: tone, emissive: tone === "#ffffff" ? "#808080" : "#000000" });
+    } else if (mesh.userData.hlMaterial) {
+      mesh.material = mesh.userData.hlMaterial;
+      delete mesh.userData.hlMaterial;
+    }
+  });
+}
+
 export function slotMaterial(slot: Slot): Material {
   return materials(slot.mesh)[slot.materialIndex];
 }
@@ -913,6 +947,18 @@ function FrontOnSignal({ signal }: { signal?: number }) {
     const { center, distance } = bounds.refresh().clip().getSize();
     bounds.to({ position: [center.x, center.y, center.z + distance], target: [center.x, center.y, center.z] });
   }, [signal, bounds]);
+  return null;
+}
+
+type CameraGoal = { position: [number, number, number]; target: [number, number, number]; at: number };
+/** Turns the view to a goal through Bounds (a direct camera move is overwritten while Bounds is animating a refit). */
+function FocusOn({ goal }: { goal: CameraGoal | null }) {
+  const bounds = useBounds();
+  // The canvas resizing just after (the panel opening) refits the whole model: a fresh goal is applied again after it.
+  const size = useThree((state) => state.size);
+  useEffect(() => {
+    if (goal && Date.now() - goal.at < 2500) bounds.to(goal);
+  }, [goal, bounds, size]);
   return null;
 }
 
@@ -1647,6 +1693,17 @@ export function ModelViewer({
   const [orphans, setOrphans] = useState(0);
   const [textProblems, setTextProblems] = useState<Record<string, TextIssue[]>>({}); // per text, from the last build
   const [moving, setMoving] = useState<string | null>(null); // an existing text waiting for its new place
+  const [placeTip, setPlaceTip] = useState<{ x: number; y: number } | null>(null); // the tip beside the pointer while placing
+  // A text just added and not confirmed yet: shown and edited live; Cancel removes it (and its undo step).
+  const [pendingText, setPendingText] = useState<string | null>(null);
+  // The highlighted text (a new one starts highlighted; a click on it toggles): black or white, in a dotted frame.
+  const [lit, setLit] = useState<string | null>(null);
+  const focusNext = useRef<string | null>(null);
+  // A text just added that lands on another one steps down the surface, a few times at most.
+  const nudge = useRef<{ id: string; left: number } | null>(null);
+  // Each text's last pose that fit its surface: a drag, turn or resize past the edge goes back to it.
+  const lastGood = useRef(new Map<string, TextElement>()); // the view turns to this text once its letters are built
+  const beforeAdd = useRef<{ texts: TextElement[]; steps: number } | null>(null); // what Cancel goes back to
   const [past, setPast] = useState(0);
   const [future, setFuture] = useState(0);
   // Dimension lines on the model: off unless the user turns them on (remembered in this browser).
@@ -1862,10 +1919,29 @@ export function ModelViewer({
     hiddenRef.current = hidden;
     setVisibility(slots, hidden);
   }, [hidden, slots]);
+  // Replaceable text: the parts the vendor marked "Customisable text" (their settings, with a vendor's unsaved change),
+  // and the parts a customer's text replaces now, with the lights of that lettering: hidden, in the view and the export.
+  const [customEdits, setCustomEdits] = useState<Record<string, CustomTextSlot | null>>({});
+  const customSlots = useMemo(() => {
+    const out = new Map<string, CustomTextSlot>();
+    for (const c of server?.components ?? []) {
+      const slot = normalizeSlot(c.custom_text);
+      if (slot) out.set(c.id, slot);
+    }
+    for (const [id, slot] of Object.entries(customEdits)) if (slot) out.set(id, slot); else out.delete(id);
+    return out;
+  }, [server, customEdits]);
+  const replacedParts = useMemo(
+    () => new Set(texts.filter((e) => e.replaces && customSlots.has(e.target)).flatMap((e) => [e.target, ...customSlots.get(e.target)!.lights])),
+    [texts, customSlots],
+  );
+  const replacedRef = useRef(replacedParts);
+  const goneOrReplaced = () => new Set([...removedRef.current, ...replacedRef.current]);
   useEffect(() => {
     removedRef.current = removed;
-    setRemoved3d(slots, removed);
-  }, [removed, slots]);
+    replacedRef.current = replacedParts;
+    setRemoved3d(slots, new Set([...removed, ...replacedParts]));
+  }, [removed, replacedParts, slots]);
   const base = report?.finalSize;
   // The model shown at exactly the size on screen (the customer's, else the catalogue's): one dimension source for
   // the product page, the editor and the request (lib/plan/modelNormalization fitScale).
@@ -2155,7 +2231,15 @@ export function ModelViewer({
   };
   /** The click that puts the waiting text on a part: where it was clicked, in that mesh's own space. */
   const placeText = (hit: { id: string; object: Object3D; point: Vector3; normal: Vector3 | null }) => {
-    if (!placing && !moving) return false;
+    if (!placing && !moving && !pendingText) return false;
+    if (!placing && !moving && pendingText) {
+      // The new text, not confirmed yet: a click on another surface puts it there.
+      const mesh = hit.object as Mesh;
+      const local = mesh.worldToLocal(hit.point.clone());
+      const n = (hit.normal ?? new Vector3(0, 0, 1)).clone().normalize();
+      changeTexts(textsRef.current.map((x) => (x.id === pendingText ? normalizeText({ ...x, target: hit.id, position: [local.x, local.y, local.z], normal: [n.x, n.y, n.z], width: undefined, placement: undefined }) : x)), `${pendingText}:surface`);
+      return true;
+    }
     const mesh = hit.object as Mesh;
     const local = mesh.worldToLocal(hit.point.clone());
     const n = (hit.normal ?? new Vector3(0, 0, 1)).clone().normalize();
@@ -2175,15 +2259,99 @@ export function ModelViewer({
     return true;
   };
   // The selected text's handles in the view (drag to move, corner handle or wheel to resize).
-  const pickedText = shopper && edit && textPick && !placing && !moving ? texts.find((x) => x.id === textPick) ?? null : null;
+  const pickedText = shopper && edit && textPick && !placing && !moving ? texts.find((x) => x.id === textPick && !x.replaces) ?? null : null;
   const handleParts = useMemo(() => slots.map((item) => ({ id: item.id, mesh: item.mesh })), [slots]);
+  const litId = pickedText && lit === pickedText.id ? lit : null;
+  const litTone = useMemo(() => (litId && pickedText ? surfaceTone(slots.find((item) => item.id === pickedText.target)) : null), [litId, pickedText, slots, edits]); // eslint-disable-line react-hooks/exhaustive-deps
   const findPickedGroup = useCallback(() => textGroups.current.find((g) => g.userData.sha2tyText === textPick) ?? null, [textPick]);
   const commitPicked = (patch: Partial<TextElement>) => {
     if (textPick) editText(textPick, patch);
   };
+  /** Where a new text goes without asking: the selected part, else the most visible part facing the view (wood
+   * before upholstery, larger first), at the middle of what the view sees of it. In that mesh's own space. */
+  const autoSpot = (): { id: string; position: [number, number, number]; normal: [number, number, number] } | null => {
+    const cam = (orbit.current as unknown as { object?: PerspectiveCamera } | null)?.object;
+    if (!cam) return null;
+    const live = slots.filter((item) => !removedRef.current.has(item.id) && item.mesh.visible);
+    const woody = new Set([...woodParts, ...boardParts].map((item) => item.id));
+    const size = (item: Slot) => new Box3().setFromObject(item.mesh).getSize(new Vector3()).length();
+    const order = [
+      ...live.filter((item) => item.id === selected),
+      // Wooden parts first (as the wood picker sees them), the biggest first.
+      ...live.filter((item) => item.id !== selected).sort((a, b) => Number(!woody.has(a.id)) - Number(!woody.has(b.id)) || size(b) - size(a)),
+    ];
+    const ray = new Raycaster();
+    for (const item of order) {
+      const centre = new Box3().setFromObject(item.mesh).getCenter(new Vector3());
+      ray.set(cam.position, centre.clone().sub(cam.position).normalize());
+      const hit = ray.intersectObject(item.mesh, false).find((h) => h.face && !isTextNode(h.object));
+      if (!hit) continue;
+      const worldN = hit.face!.normal.clone().applyMatrix3(new Matrix3().getNormalMatrix(item.mesh.matrixWorld)).normalize();
+      if (worldN.dot(cam.position.clone().sub(hit.point).normalize()) < 0.35) continue; // seen too much from the side
+      const local = item.mesh.worldToLocal(hit.point.clone());
+      const n = hit.face!.normal.clone().normalize();
+      return { id: item.id, position: [local.x, local.y, local.z], normal: [n.x, n.y, n.z] };
+    }
+    return null;
+  };
+  /** Add Text: a placeholder on the model at once, selected, the view turned to it. */
+  const addTextNow = (draft: TextDraft) => {
+    const spot = autoSpot();
+    if (!spot) {
+      setPlacing(draft); // nothing suitable in view: the customer clicks a surface
+      return;
+    }
+    const e = normalizeText({ ...draft, id: crypto.randomUUID(), target: spot.id, position: spot.position, normal: spot.normal, rotation: 0 });
+    beforeAdd.current = { texts: textsRef.current, steps: history.current.length };
+    changeTexts([...textsRef.current, e]);
+    setTextPick(e.id);
+    setPendingText(e.id);
+    focusNext.current = e.id;
+    setLit(e.id);
+    nudge.current = { id: e.id, left: 6 };
+  };
+  const confirmText = () => {
+    nudge.current = null;
+    beforeAdd.current = null;
+    setPendingText(null);
+    say(t("Text added"), true);
+  };
+  const cancelText = () => {
+    nudge.current = null;
+    if (pendingText && beforeAdd.current) {
+      // Back to before it was added: the text and every undo step it made go.
+      history.current.length = beforeAdd.current.steps;
+      ahead.current = [];
+      setPast(history.current.length);
+      setFuture(0);
+      textsRef.current = beforeAdd.current.texts;
+      setTexts(beforeAdd.current.texts);
+    }
+    beforeAdd.current = null;
+    setPendingText(null);
+    setTextPick(null);
+    setPlacing(null);
+    setMoving(null);
+  };
+  /** Turn the view to face a text, close enough to read it. */
+  const [cameraGoal, setCameraGoal] = useState<CameraGoal | null>(null);
+  const focusText = (group: Group) => {
+    const centre = new Box3().setFromObject(group).getCenter(new Vector3());
+    const normal = new Vector3(0, 0, 1).applyQuaternion(group.getWorldQuaternion(new Quaternion())).normalize();
+    const width = (group.userData.textSize?.width as number | undefined) ?? 0.2;
+    const distance = Math.min(2.5, Math.max(0.45, width * 3.2));
+    const eye = centre.clone().addScaledVector(normal, distance).add(new Vector3(0, distance * 0.12, 0));
+    setCameraGoal({ position: eye.toArray(), target: centre.toArray(), at: Date.now() });
+  };
   const editText = (id: string, patch: Partial<TextElement>) =>
     changeTexts(textsRef.current.map((e) => (e.id === id ? normalizeText({ ...e, ...patch }) : e)), `${id}:${Object.keys(patch).join(",")}`);
   const textGroups = useRef<Group[]>([]);
+  const litPaint = useRef<[string | null, string | null]>([null, null]);
+  // Repainted after every rebuild of the letters (each build sets new problems).
+  useEffect(() => {
+    litPaint.current = [litId, litTone];
+    paintHighlight(textGroups.current, litId, litTone);
+  }, [litId, litTone, textProblems]);
   const textBuild = useRef(0);
   const textKey = JSON.stringify(texts);
   useEffect(() => {
@@ -2204,10 +2372,32 @@ export function ModelViewer({
       }
       const built: Group[] = [];
       const sizes = new Map<string, { width: number; height: number }>();
+      const fitted = new Map<string, ReturnType<typeof replacementPose>>();
       for (const e of placed) {
         const mesh = meshes.get(e.target)!;
+        const custom = e.replaces ? customSlots.get(e.target) : undefined;
+        if (e.replaces && !custom) continue; // no longer offered by the vendor: the original lettering stays
         const group = await buildText(e, mesh, metres(mesh), cut.get(e.id) === "geometry");
         if (!group) continue;
+        if (custom) {
+          // In the part's place: on its back face, upright, centred (or at the vendor's anchor) and shrunk to fit its
+          // space. Hung from the part's parent, since the part itself is hidden.
+          const scale = metres(mesh);
+          mesh.geometry.computeBoundingBox();
+          const box = mesh.geometry.boundingBox!;
+          const toLocal = new Matrix4().copy(mesh.matrixWorld).invert();
+          const dir = (v: Vector3) => v.transformDirection(toLocal).toArray() as [number, number, number];
+          const frame = slotFrame({ min: box.min.toArray(), max: box.max.toArray() }, scale.toArray(), dir(new Vector3(0, 1, 0)), dir(new Vector3(0, 0, 1)));
+          const pose = replacementPose(custom, frame, scale.toArray(), group.userData.textSize);
+          poseGroup(group, pose);
+          group.scale.multiplyScalar(pose.k);
+          group.updateMatrix();
+          group.applyMatrix4(mesh.matrix); // ponytail: assumes the part's own scale has no shear with the letters' turn
+          group.userData.parent = mesh.parent;
+          fitted.set(e.id, pose);
+          built.push(group);
+          continue;
+        }
         sizes.set(e.id, group.userData.textSize);
         if (e.style === "incised" && cut.get(e.id) === "geometry" && !e.color) continue; // the cut itself shows it (a colour: paint in it)
         group.userData.parent = mesh;
@@ -2215,7 +2405,7 @@ export function ModelViewer({
       }
       if (run !== textBuild.current) return; // a newer change is being built
       for (const g of textGroups.current) g.removeFromParent();
-      for (const g of built) (g.userData.parent as Mesh).add(g);
+      for (const g of built) (g.userData.parent as Object3D).add(g);
       textGroups.current = built;
       switchLights(modelRoot, lightingRef.current);
       // Measured where they are: size, distance from the part's left and bottom edges, the wood under them, and the
@@ -2245,7 +2435,45 @@ export function ModelViewer({
           },
         });
       }
+      for (const [id, pose] of fitted) measured.set(id, { width: Math.round(pose.width * 10000) / 10000, height: Math.round(pose.height * 10000) / 10000 });
       setTextProblems(problems);
+      // Replacing text too big for its space: its letter height becomes what fits (once: then it fits as is).
+      const shrink = [...fitted].filter(([, pose]) => pose.k < 0.98);
+      if (shrink.length) {
+        setTexts((now) => now.map((e) => {
+          const pose = fitted.get(e.id);
+          return pose && pose.k < 0.98 ? normalizeText({ ...e, size: Math.max(0.01, Math.floor(e.size * pose.k * 1000) / 1000) }) : e;
+        }));
+        return;
+      }
+      if (focusNext.current) {
+        const g = built.find((x) => x.userData.sha2tyText === focusNext.current);
+        if (g) {
+          focusText(g);
+          focusNext.current = null;
+        }
+      }
+      const n = nudge.current;
+      const stacked = n && n.left > 0 ? placed.find((e) => e.id === n.id && problems[e.id]?.includes("overlap")) : undefined;
+      if (stacked) {
+        n!.left -= 1;
+        focusNext.current = stacked.id;
+        setTexts((now) => now.map((e) => (e.id === stacked.id ? { ...duplicateText(e, e.id), width: undefined, placement: undefined } : e)));
+        return;
+      }
+      for (const e of placed) if (!problems[e.id]?.includes("outside")) lastGood.current.set(e.id, e);
+      const back = placed.filter((e) => problems[e.id]?.includes("outside") && e.id !== nudge.current?.id && lastGood.current.has(e.id));
+      if (back.length) {
+        setTexts((now) => now.map((e) => (back.some((x) => x.id === e.id) ? lastGood.current.get(e.id)! : e)));
+        say(t("That would go past the edge of the surface, so the text was put back."));
+        return;
+      }
+      // A new text past its surface's edge is made smaller until it fits (not below the smallest letters).
+      const tooBig = placed.filter((e) => problems[e.id]?.includes("outside") && e.size > 0.015);
+      if (tooBig.length) {
+        setTexts((now) => now.map((e) => (tooBig.some((x) => x.id === e.id) ? normalizeText({ ...e, size: Math.max(0.015, e.size * 0.85), width: undefined, placement: undefined }) : e)));
+        return;
+      }
       const changed = placed.some((e) => {
         const m = measured.get(e.id);
         return (m && JSON.stringify([m.width, m.height, m.placement]) !== JSON.stringify([e.width, e.height, e.placement])) || (e.style === "incised" && cut.has(e.id) && cut.get(e.id) !== e.incision);
@@ -2259,7 +2487,7 @@ export function ModelViewer({
       }
     })();
     // Rebuilt when the texts, the parts or the size change.
-  }, [edit, modelRoot, slots, textKey, designSize]);
+  }, [edit, modelRoot, slots, textKey, designSize, t, customSlots]);
   useEffect(() => {
     if (modelRoot) switchLights(modelRoot, lighting);
   }, [modelRoot, lighting]);
@@ -2367,7 +2595,7 @@ export function ModelViewer({
       reject(new Error("The model is not ready to export."));
       return;
     }
-    const restoreView = showAll(slots, gone);
+    const restoreView = showAll(slots, new Set([...gone, ...replacedRef.current])); // a replaced part goes out as its new text
     // Saved shut, with the movable parts as glTF animation clips from shut; the next frame poses them again. A door the
     // file showed open is saved shut on its hinge (checkMovers finds every door shut in the new file).
     applyPoses(slots, undefined);
@@ -2402,14 +2630,18 @@ export function ModelViewer({
         for (const map of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) if (map) map.userData.mimeType = "image/jpeg";
       }
     }
+    paintHighlight(textGroups.current, null, null);
+    const relight = () => paintHighlight(textGroups.current, ...litPaint.current);
     new GLTFExporter().parse(
       authored(root.current),
       (bin) => {
         restoreView();
+        relight();
         resolve(new Blob([bin as ArrayBuffer], { type: "model/gltf-binary" }));
       },
       (error) => {
         restoreView();
+        relight();
         reject(error);
       },
       { binary: true, onlyVisible: true, maxTextureSize: 2048, animations: clips },
@@ -2429,7 +2661,7 @@ export function ModelViewer({
         ...(server ?? {}),
         modelType: server?.modelType,
         separated: slots.filter((item) => !removedRef.current.has(item.id)).length > 1,
-        components: slots.filter((item) => !removedRef.current.has(item.id)).map((item) => ({ ...(server?.components.find((c) => c.id === item.id) ?? {}), id: item.id, name: item.name, editable: true, ...(item.naming ? { naming: item.naming } : {}), ...(item.nameAr ? { nameAr: item.nameAr } : {}), ...(item.analysisId ? { analysisId: item.analysisId } : {}), ...(item.variants?.length ? { variants: item.variants } : {}) })),
+        components: slots.filter((item) => !removedRef.current.has(item.id)).map((item) => ({ ...(server?.components.find((c) => c.id === item.id) ?? {}), id: item.id, name: item.name, editable: true, ...(item.naming ? { naming: item.naming } : {}), ...(item.nameAr ? { nameAr: item.nameAr } : {}), ...(item.analysisId ? { analysisId: item.analysisId } : {}), ...(item.variants?.length ? { variants: item.variants } : {}), ...(item.id in customEdits ? { custom_text: customEdits[item.id] } : {}) })),
         limits: slots.length > 1 ? null : WHOLE,
         ...(anim ? { animation: { ...anim, state: Object.fromEntries(Object.entries(openTarget).filter(([, v]) => v > 0)) } } : {}),
         // Always the current list, including none: a deleted added part must not stay from the previous save.
@@ -2492,7 +2724,7 @@ export function ModelViewer({
         if (!root.current) return null;
         while (loading.current.size) await Promise.all(loading.current);
         // The model as shown (oriented, at the customer's size); handles, guides and outline are not part of it.
-        const restoreView = showAll(slots, removedRef.current);
+        const restoreView = showAll(slots, goneOrReplaced());
         applyPoses(slots, undefined); // the product's picture is closed; the player opens it again on the next frame
         try {
           return await renderThumbnail(root.current, sizer.current?.scale);
@@ -2522,7 +2754,10 @@ export function ModelViewer({
       ref={viewer}
       {...(edit ? partsEditor.surface : {})}
       onContextMenu={dock ? (e) => e.preventDefault() : undefined}
-      className={`relative w-full overflow-hidden ${details !== undefined || (shopper && fill) ? "" : studio ? "rounded-2xl border border-gray-200/80" : "rounded-2xl border border-slate-200/80"} ${dark ? "bg-[#0b1220]" : dock ? "" : studio ? "bg-[#F7F8FA]" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
+      // Placing or moving a text: a hand cursor, and a tip that follows it (captured, so the editor's own handlers run).
+      onPointerMoveCapture={placing || moving ? (e) => { const r = e.currentTarget.getBoundingClientRect(); setPlaceTip({ x: e.clientX - r.left, y: e.clientY - r.top }); } : undefined}
+      onPointerLeave={placing || moving ? () => setPlaceTip(null) : undefined}
+      className={`relative w-full overflow-hidden ${placing || moving ? "[&_canvas]:!cursor-pointer" : ""} ${details !== undefined || (shopper && fill) ? "" : studio ? "rounded-2xl border border-gray-200/80" : "rounded-2xl border border-slate-200/80"} ${dark ? "bg-[#0b1220]" : dock ? "" : studio ? "bg-[#F7F8FA]" : "bg-[radial-gradient(ellipse_at_50%_35%,#ffffff_0%,#f1f5f9_55%,#e2e8f0_100%)]"} ${
         studio && !edit ? "aspect-4/3" : edit ? (details !== undefined ? "h-full min-h-[280px] md:min-h-[420px]" : fill ? "h-full min-h-0 max-lg:rounded-none max-lg:border-0" : "h-[52vh] min-h-[320px] lg:h-[calc(100dvh-12.5rem)] lg:min-h-[520px]") : stretch ? "h-[60vh] min-h-[340px] lg:h-full lg:min-h-0" : tall ? "h-[min(70vh,640px)] min-h-[360px] lg:h-[min(72vh,700px)]" : "h-[min(70vh,640px)]"
       }`}
     >
@@ -2548,7 +2783,7 @@ export function ModelViewer({
           {/* Room for the floating size bar above the model while editing. */}
           <Bounds fit clip observe margin={shopper && fill ? (guides ? (narrowCanvas ? 1.8 : 1.65) : narrowCanvas ? 1.45 : 1.4) : edit && designSize ? (narrowCanvas ? 1.75 : 1.45) : 1.25}>
             <group ref={sizer} name={SIZER} scale={factor}>
-              <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving ? placeText : undefined} onText={shopper ? (id) => { setTextPick(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
+              <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
                 // Clicking the selected part again deselects it (phones: the sheet lowers with it).
                 if (id && id === selected && !add && !several && also.size === 0) {
                   pick(null);
@@ -2565,6 +2800,7 @@ export function ModelViewer({
               } : undefined} />
             </group>
             <FitOnSignal signal={(resetView ?? 0) + fitKey} />
+            <FocusOn goal={cameraGoal} />
             <FrontOnSignal signal={frontView} />
           </Bounds>
           <Animator slots={slots} root={modelRoot} config={anim} target={openTarget} />
@@ -2624,10 +2860,18 @@ export function ModelViewer({
         {/* Never under the floor or upside down: a vertical drag stops just above the ground. */}
         {/* The selected text: drag it to move it, its corner handle or the wheel to resize it. */}
         {pickedText && (
-          <TextHandles text={pickedText} parts={handleParts} findGroup={findPickedGroup} onCommit={commitPicked} />
+          <TextHandles text={pickedText} parts={handleParts} findGroup={findPickedGroup} onCommit={commitPicked} tone={litTone}
+            onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)} />
       </Canvas>
+      {(placing || moving) && placeTip && (
+        <div role="tooltip" className="pointer-events-none absolute z-30 flex max-w-60 items-start gap-2 rounded-xl bg-brand-navy/90 px-3 py-2 text-xs font-medium leading-snug text-white shadow-lg backdrop-blur"
+          style={{ left: placeTip.x + 18, top: placeTip.y + 18 }}>
+          <Hand className="mt-px size-4 shrink-0 text-brand-amber" aria-hidden />
+          <span>{moving ? t("Click the new place for this text, on a flat wooden surface.") : t("Click exactly where “{text}” should go, on a flat wooden surface.", { text: placing?.text ?? "" })}</span>
+        </div>
+      )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
       {bar && loadedUrl === url && (
@@ -3045,6 +3289,11 @@ export function ModelViewer({
           onChange={(next) => setPartVariants(slot.id, next)}
         />
       )}
+      {!shopper && onUploadVariant && slot && selection.length === 1 && materials(slot.mesh).length === 1 && (
+        <CustomTextSettings key={slot.id} value={customSlots.get(slot.id) ?? null}
+          parts={slots.filter((item) => item.id !== slot.id).map((item) => ({ id: item.id, name: item.name }))}
+          onChange={(next) => { dirty.current = true; setCustomEdits((now) => ({ ...now, [slot.id]: next })); }} />
+      )}
       {shopper ? (
         <>
       {woodParts.length === 0 && boardParts.length === 0 && woodKept > 0 && (
@@ -3284,12 +3533,20 @@ export function ModelViewer({
       value: t(offered.find((v) => v.id === choices[slot.id])?.name ?? "Original"),
       body: <PartVariants key={slot.id} flat variants={offered} onValidate={(url) => variantFileProblem(slot, url, slot.variants ?? [], t)} chosen={choices[slot.id] ?? null} busy={variantBusy} error={variantError} onChoose={(variant) => chooseVariant(slot, variant)} onChange={(next) => setPartVariants(slot.id, next)} />,
     } : null;
+    const customSlot = slot && selection.length === 1 ? customSlots.get(slot.id) ?? null : null;
+    const replacing = customSlot && slot ? texts.find((e) => e.replaces && e.target === slot.id) ?? null : null;
+    const textAction: InspectorAction | null = shopper && slot && customSlot ? {
+      id: "change-text", icon: Type, label: "Change text", value: replacing?.text ?? customSlot.default_text,
+      body: <CustomTextPanel key={slot.id} slot={customSlot} text={replacing}
+        onChange={(patch) => replacing ? editText(replacing.id, patch) : changeTexts([...textsRef.current, replacementText(customSlot, slot.id, patch)])}
+        onReset={() => { changeTexts(textsRef.current.filter((e) => e !== replacing)); say(t("Back to the original text"), true); }} />,
+    } : null;
     const partActions = (
       family === "wood" ? [{ id: "part-wood", icon: Trees, label: "Wood type", value: woodName, note: "All wooden parts", swatch: woodEdit?.mapUrl ? { url: woodEdit.mapUrl } : null, body: woodBody } as InspectorAction, paintAction]
       : family === "fabric" ? [fabricAction, paintAction]
       : family ? [paintAction] // glass, metal, stone: their colour only
       : []
-    ).concat(shapeAction ? [shapeAction] : []);
+    ).concat(shapeAction ? [shapeAction] : []).concat(textAction ? [textAction] : []);
     const pieceActions: InspectorAction[] = [
       ...(woodParts.length + boardParts.length > 0 && family !== "wood" ? [{ id: "wood", icon: Trees, label: "Wood type", value: woodName, note: "All wooden parts", swatch: woodEdit?.mapUrl ? { url: woodEdit.mapUrl } : null, body: woodBody }] : []),
       ...(actions ? [{ id: "size", icon: Ruler, label: "Dimensions", value: size ? `${sizeCm(size)} ${t("cm")}` : null, body: actions }] : []),
@@ -3306,15 +3563,21 @@ export function ModelViewer({
       ...(shopper ? [{
         id: "text", icon: Type, label: "Add text", value: texts.length ? t("{n} texts", { n: texts.length }) : t("Names, initials, messages"),
         body: (
-          <TextPanel texts={texts} selected={textPick} placing={placing} moving={Boolean(moving)} orphans={orphans} problems={textProblems}
+          <TextPanel texts={texts.filter((e) => !e.replaces)} selected={textPick} placing={placing} moving={Boolean(moving)} orphans={orphans} problems={textProblems}
             partName={(id) => slots.find((item) => item.id === id)?.name ?? t("Part")}
             onSelect={setTextPick}
-            onStart={(draft) => { setPlacing(draft); setTextPick(null); if (dock) setSheet("peek"); }}
-            onCancel={() => { setPlacing(null); setMoving(null); }}
+            onStart={(draft) => addTextNow(draft)}
+            pending={pendingText}
+            onConfirm={confirmText}
+            onCancel={cancelText}
             onMove={(id) => { setMoving(id); setPlacing(null); if (dock) setSheet("peek"); }}
             onChange={editText}
             onDuplicate={(id) => { const e = textsRef.current.find((x) => x.id === id); if (e) { const copy = duplicateText(e, crypto.randomUUID()); changeTexts([...textsRef.current, copy]); setTextPick(copy.id); } }}
-            onDelete={(id) => { changeTexts(textsRef.current.filter((x) => x.id !== id)); setTextPick(null); say(t("Text deleted"), true); }} />
+            onDelete={(id) => { changeTexts(textsRef.current.filter((x) => x.id !== id)); setTextPick(null); say(t("Text deleted"), true); }}
+            onPreviewColor={(id, hex) => textGroups.current.find((g) => g.userData.sha2tyText === id)?.traverse((n) => {
+              const m = (n as Mesh).material as MeshStandardMaterial | undefined;
+              if ((n as Mesh).isMesh && m?.color) m.color.set(hex);
+            })} />
         ),
       } as InspectorAction] : []),
       ...(shopper && lightingTool ? [{
@@ -3332,7 +3595,7 @@ export function ModelViewer({
             {history2}
             {/* Personalised text: one tap from anywhere (opens its panel; the text is then placed with a click). */}
             <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70" aria-hidden />
-            <CamButton icon={Type} label="Add text" hint="Write a name or message, then click where it goes" onClick={() => (view === "text" && tab === "properties" && !partsOpen ? close() : openView("text"))} on={view === "text" && tab === "properties" && !partsOpen} />
+            <CamButton icon={Type} label="Add text" hint="Write a name or message, then click where it goes" onClick={() => { if (!(view === "text" && tab === "properties" && !partsOpen)) openView("text"); if (!pendingText) addTextNow({ ...NEW_TEXT, text: t("Your text") }); }} on={view === "text" && tab === "properties" && !partsOpen} />
             {/* Phones: the drawer can be closed, so these reopen it (wide screens: the panel is always there). */}
             <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70 lg:hidden" aria-hidden />
             <span className="flex lg:hidden">

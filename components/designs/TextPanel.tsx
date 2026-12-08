@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Copy, Lightbulb, Move, MousePointerClick, Moon, Plus, Trash2, Type } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Check, Copy, Lightbulb, Move, MousePointerClick, Moon, Plus, Trash2, Type } from "lucide-react";
 import { useT } from "@/lib/i18n";
+import { ColorPicker } from "@/components/vendor/ColorPicker";
 import { cleanText, MAX_TEXT, TEXT_FINISHES, TEXT_FONTS, TEXT_LIMITS, textDirection, type Lighting, type TextElement, type TextIssue, type TextStyle } from "@/lib/designs/text";
 
 /** Each style drawn as a cross-section of the board and its letter, so the difference shows at a glance. */
@@ -24,6 +25,12 @@ const STYLES: { id: TextStyle; label: string; hint: string; art: React.ReactNode
 export type TextDraft = Pick<TextElement, "text" | "font" | "style" | "orientation" | "align" | "size" | "depth" | "spacing" | "finish" | "color">;
 export const NEW_TEXT: TextDraft = { text: "", font: "alexandria", style: "raised", orientation: "horizontal", align: "center", size: 0.05, depth: 0.004, spacing: 0, finish: "match", color: null };
 
+/** Named colours for lettering: wood tones, paints and metals. */
+export const SWATCHES: [string, string][] = [
+  ["#1f2937", "Charcoal"], ["#000000", "Black"], ["#f4f1ea", "Off-white"], ["#ffffff", "White"], ["#8b1e1e", "Burgundy"], ["#c2410c", "Terracotta"],
+  ["#1e3a8a", "Navy"], ["#0f766e", "Teal"], ["#3f6212", "Olive"], ["#c9a34a", "Gold"], ["#a8a29e", "Silver grey"], ["#5b3a22", "Walnut"],
+];
+
 const ISSUE: Record<TextIssue, string> = {
   outside: "It goes past the edge of this surface. Make it smaller or move it.",
   overlap: "It overlaps another text on this part. Move one of them.",
@@ -36,8 +43,11 @@ const seg = (on: boolean) => `flex-1 inline-flex items-center justify-center gap
 /** Personalised wooden text: write it, pick its style, click where it goes on the model, then shape it. Each text keeps
  * to its part; a click on a text on the model selects it here. */
 export function TextPanel({
-  texts, selected, placing, moving, orphans, problems, partName, onSelect, onStart, onMove, onCancel, onChange, onDuplicate, onDelete,
+  texts, selected, pending, placing, moving, orphans, problems, partName, onSelect, onStart, onConfirm, onMove, onCancel, onChange, onDuplicate, onDelete, onPreviewColor,
 }: {
+  /** The text just added, not confirmed yet (Confirm keeps it, Cancel removes it). */
+  pending: string | null;
+  onConfirm: () => void;
   texts: TextElement[];
   selected: string | null;
   /** A new text waiting for a click on the model, or an existing one being moved. */
@@ -55,12 +65,14 @@ export function TextPanel({
   onChange: (id: string, patch: Partial<TextElement>) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
+  /** While a colour is dragged in the palette: tint the letters on the model, before the colour is kept. */
+  onPreviewColor: (id: string, hex: string) => void;
 }) {
   const t = useT();
-  const [draft, setDraft] = useState<TextDraft>(NEW_TEXT);
+  const [palette, setPalette] = useState(false); // the colour palette, open under the colour
   const current = texts.find((e) => e.id === selected) ?? null;
-  const shown: TextDraft = current ?? draft;
-  const set = (patch: Partial<TextDraft>) => (current ? onChange(current.id, patch) : setDraft((d) => ({ ...d, ...patch })));
+  const shown: TextDraft = current ?? NEW_TEXT;
+  const set = (patch: Partial<TextDraft>) => current && onChange(current.id, patch);
   const mm = (v: number) => Math.round(v * 10000) / 10;
   const cm = (v: number) => Math.round(v * 1000) / 10;
 
@@ -68,7 +80,7 @@ export function TextPanel({
     return (
       <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">
         <p className="flex items-start gap-2 font-semibold"><MousePointerClick className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {moving ? t("Click the new place for this text on the model.") : t("Click the wooden surface where “{text}” goes.", { text: placing!.text })}
+          {moving ? t("Click the surface where this text should go.") : t("Click the wooden surface where “{text}” goes.", { text: placing!.text })}
         </p>
         <p className="text-xs">{t("It sticks to that part and follows it when the part moves or is resized.")}</p>
         <button type="button" onClick={onCancel} className="h-9 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold">{t("Cancel")}</button>
@@ -95,13 +107,23 @@ export function TextPanel({
           ))}
         </ul>
       )}
+      {!pending && (
+        // Any number of texts, on one part or several: each starts on the model at once, ready to type.
+        <button type="button" onClick={() => { setPalette(false); onStart({ ...NEW_TEXT, text: t("Your text") }); }}
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-amber text-sm font-semibold text-brand-navy transition hover:bg-[#e8952a]">
+          <Plus className="size-4" aria-hidden />{texts.length ? t("Add another text") : t("Add text")}
+        </button>
+      )}
       {orphans > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("{n} texts are on parts that are no longer in the model. They are kept and come back if the part does.", { n: orphans })}</p>}
 
+      {current && (
       <div className="space-y-3 rounded-xl border border-slate-200 p-3">
-        <p className="flex items-center gap-2 font-semibold text-brand-navy"><Type className="size-4" aria-hidden />{current ? t("Edit text") : t("New text")}</p>
+        <p className="flex items-center gap-2 font-semibold text-brand-navy"><Type className="size-4" aria-hidden />{pending === current.id ? t("New text") : t("Edit text")}</p>
+        {pending === current.id && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("Type your text: it changes on the model as you write. Click another surface to put it there, or drag it.")}</p>}
         <label className="block space-y-1">
           <span className="text-xs text-slate-500">{t("Text (Arabic or English)")}</span>
-          <input dir="auto" value={shown.text} maxLength={MAX_TEXT} onChange={(e) => set({ text: e.target.value })} onBlur={(e) => set({ text: cleanText(e.target.value) })} placeholder={t("e.g. Sara or سارة")} className={field} />
+          <input key={current.id} dir="auto" value={shown.text} maxLength={MAX_TEXT} autoFocus={pending === current.id} onFocus={(e) => pending === current.id && e.currentTarget.select()}
+            onChange={(e) => set({ text: e.target.value || " " })} onBlur={(e) => set({ text: cleanText(e.target.value) || t("Your text") })} placeholder={t("e.g. Sara or سارة")} className={field} />
         </label>
         {/* The style, as cards with a cross-section of each. */}
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t("Style")}>
@@ -114,7 +136,7 @@ export function TextPanel({
           ))}
         </div>
         <p className="text-xs text-slate-500">{t(STYLES.find((s) => s.id === shown.style)!.hint)}</p>
-        {current && <p className="text-xs text-slate-500">{t("Drag the text on the model to move it; drag its round handle or use the mouse wheel over it to resize.")}</p>}
+        <p className="text-xs text-slate-500">{t("On the model: drag the text to move it, the round handle to resize it, the top handle to turn it.")}</p>
         <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
           <label htmlFor="text-size" className="text-xs text-slate-500">{t("Letter height")}</label>
           <span className="flex items-center gap-2"><input id="text-size" type="range" min={TEXT_LIMITS.size[0]} max={0.3} step={0.005} value={shown.size} onChange={(e) => set({ size: Number(e.target.value) })} className="w-full accent-brand-amber" /><span className="w-14 text-end text-xs tabular-nums">{cm(shown.size)} {t("cm")}</span></span>
@@ -122,16 +144,24 @@ export function TextPanel({
           <span className="flex items-center gap-2"><input id="text-depth" type="range" min={0.001} max={0.015} step={0.0005} value={shown.depth} onChange={(e) => set({ depth: Number(e.target.value) })} className="w-full accent-brand-amber" /><span className="w-14 text-end text-xs tabular-nums">{mm(shown.depth)} {t("mm")}</span></span>
           {/* The colour: a tint over the wood (raised and carved) or the paint in an incision; none keeps the wood. */}
           <span className="text-xs text-slate-500">{shown.style === "incised" ? t("Paint in the letters") : t("Colour")}</span>
-          <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("Colour")}>
-            <button type="button" aria-pressed={!shown.color} onClick={() => set({ color: null })} title={t("No colour: the wood as it is")}
-              className={`h-8 rounded-full px-2.5 text-[11px] font-semibold ring-2 transition ${!shown.color ? "bg-amber-50 text-brand-navy ring-brand-navy" : "bg-white text-slate-500 ring-slate-200"}`}>{t("None")}</button>
-            {["#1f2937", "#f4f1ea", "#8b1e1e", "#1e3a8a", "#c9a34a"].map((c) => (
-              <button key={c} type="button" aria-pressed={shown.color === c} onClick={() => set({ color: c })} aria-label={c}
-                className={`size-8 rounded-full ring-2 transition ${shown.color === c ? "ring-brand-navy" : "ring-slate-200"}`} style={{ background: c }} />
-            ))}
-            <input type="color" value={shown.color ?? "#1f2937"} onChange={(e) => set({ color: e.target.value })} aria-label={t("Other colour")} className="h-8 w-10 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5" />
+          <span className="flex items-center gap-2">
+            <button type="button" aria-pressed={!shown.color} onClick={() => { set({ color: null }); setPalette(false); }} title={t("No colour: the wood as it is")}
+              className={`h-9 rounded-lg px-3 text-xs font-semibold ring-1 transition ${!shown.color ? "bg-amber-50 text-brand-navy ring-brand-navy" : "bg-white text-slate-500 ring-slate-200"}`}>{t("None")}</button>
+            <button type="button" aria-expanded={palette} onClick={() => setPalette((v) => !v)}
+              className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs font-semibold ring-1 transition ${palette || shown.color ? "ring-brand-navy" : "ring-slate-200"}`}>
+              <span className="size-5 rounded-md ring-1 ring-black/10" style={{ background: shown.color ?? "repeating-linear-gradient(45deg,#e5e7eb 0 3px,#fff 3px 6px)" }} aria-hidden />
+              <span dir="ltr" className="tabular-nums">{shown.color ?? t("Choose a colour")}</span>
+            </button>
           </span>
         </div>
+        {/* The full palette: any colour, with named swatches; the letters change as the colour is dragged. */}
+        {palette && (
+          <div className="rounded-xl border border-slate-200 p-2">
+            <ColorPicker value={shown.color ?? "#1f2937"} swatches={SWATCHES}
+              onInput={(hex) => (current ? onPreviewColor(current.id, hex) : undefined)}
+              onCommit={(hex) => set({ color: hex })} />
+          </div>
+        )}
         {/* Advanced: only when asked for. */}
         <details className="group">
           <summary className="cursor-pointer list-none text-xs font-semibold text-brand-navy [&::-webkit-details-marker]:hidden">{t("More settings")}</summary>
@@ -190,19 +220,21 @@ export function TextPanel({
         {current?.style === "incised" && current.incision === "visual" && (
           <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{t("Shown as a preview: this part's 3D shape could not be cut exactly. The vendor confirms how the incision is made.")}</p>
         )}
-        {current ? (
+        {pending === current.id ? (
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={onCancel} className="h-10 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50">{t("Cancel")}</button>
+            <button type="button" onClick={onConfirm} disabled={!cleanText(current.text)} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-brand-navy text-sm font-semibold text-white disabled:opacity-50"><Check className="size-4" aria-hidden />{t("Confirm")}</button>
+          </div>
+        ) : (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => onMove(current.id)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-brand-navy hover:bg-slate-50"><Move className="size-3.5" aria-hidden />{t("Move")}</button>
+            <button type="button" onClick={() => onMove(current.id)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-brand-navy hover:bg-slate-50"><Move className="size-3.5" aria-hidden />{t("Change surface")}</button>
             <button type="button" onClick={() => onDuplicate(current.id)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-brand-navy hover:bg-slate-50"><Copy className="size-3.5" aria-hidden />{t("Duplicate")}</button>
             <button type="button" onClick={() => onDelete(current.id)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-600 hover:bg-red-50"><Trash2 className="size-3.5" aria-hidden />{t("Delete")}</button>
             <button type="button" onClick={() => onSelect(null)} className="ms-auto h-9 rounded-lg bg-brand-navy px-4 text-xs font-semibold text-white">{t("Done")}</button>
           </div>
-        ) : (
-          <button type="button" disabled={!cleanText(draft.text)} onClick={() => onStart({ ...draft, text: cleanText(draft.text) })} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand-amber text-sm font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-50">
-            <Plus className="size-4" aria-hidden />{t("Place on the model")}
-          </button>
         )}
       </div>
+      )}
     </div>
   );
 }

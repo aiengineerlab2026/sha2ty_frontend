@@ -18,7 +18,9 @@ export type PartInfo = { id: string; name: string; nameAr?: string | null; analy
   /** Rebuilt models (backend services/geometry.py): the handler that built its shape, the layout compartment it is in,
    * the part it is mounted on (it moves with it), its sliding-door track (0 = front) and, for a light strip, its glow. */
   geometry?: string; compartment?: string; host?: string; track?: number;
-  light?: { color: string; optional: boolean; wiring: false } };
+  light?: { color: string; optional: boolean; wiring: false };
+  /** The part is lettering customers may change (lib/designs/customText.ts CustomTextSlot; read with normalizeSlot). */
+  custom_text?: unknown };
 /** What became of each component the photo reading listed (backend hybrid.coverage). */
 export type CoverageStatus = "reconstructed" | "approximate" | "inferred" | "unsupported" | "excluded";
 export type Coverage = {
