@@ -225,6 +225,18 @@ test("a 3 m sofa along a 4 m wall uses 75% of it, with no warning", () => {
   assert.deepEqual(localWarnings(item, geometry, [item]), []);
 });
 
+test("furniture keeps clear of a typed-in room's walls, which are drawn half their thickness inside its outline", () => {
+  const geometry = roomGeometry(4, 5); // outline on the wall centre lines, walls 0.15 m thick
+  const half = 0.075;
+  // 3 m sofa, back against the z = 0 wall: its back on the outline sinks 7.5 cm into the wall.
+  assert.ok(localWarnings(sofaItem({ x: 2, z: 0.75 }), geometry, []).some((w) => w.includes("intersects a wall")));
+  assert.deepEqual(localWarnings(sofaItem({ x: 2, z: 0.75 + half }), geometry, []), []); // against the wall's face
+  // The clear width between two walls' faces is the outline less one wall thickness.
+  assert.ok(localWarnings(sofaItem({ x: 2, z: 2.5, width_m: 3.9 }), geometry, []).some((w) => w.includes("3.85 m there")));
+  // Plans read from an image are outlined along the wall faces: no inset.
+  assert.deepEqual(localWarnings(sofaItem({ x: 2, z: 0.75 }), { ...geometry, source: "image" }, []), []);
+});
+
 test("collision uses the edited size, not an older catalogue width", () => {
   const geometry = roomGeometry(2.5, 5);
   const edited = sofaItem({ x: 1.25, z: 2.5, width_m: 1.6, size: { width: 1.6, height: 1, depth: 1.5 } });
@@ -245,7 +257,7 @@ test("furniture larger than the room warns instead of shrinking", () => {
   const geometry = roomGeometry(2.5, 5);
   const item = sofaItem({ x: 1.25, z: 2.5 });
   const warnings = localWarnings(item, geometry, [item]);
-  assert.ok(warnings.some((w) => w.includes("3.00 m wide") && w.includes("2.50 m")), warnings.join("; "));
+  assert.ok(warnings.some((w) => w.includes("3.00 m wide") && w.includes("2.35 m")), warnings.join("; ")); // between the walls' faces
   assert.equal(item.width_m, 3);
   // Turned 90°, its 1.5 m depth now runs across the 2.5 m room and its width along the 5 m side: fits.
   assert.deepEqual(localWarnings({ ...item, rotation_y: 90 }, geometry, []), []);
@@ -370,12 +382,13 @@ test("an L-shaped cupboard has an L footprint and snaps into a room corner along
   const { footprintsOverlap, cornerSnap, footprintCorners } = await import("../placementValidation");
   const room = roomGeometry(5, 4);
   // 3 m along wall A (x), 2 m along wall B (z), 0.6 m deep arms, corner at the back-left.
-  const L = sofaItem({ instanceId: "L", title: "Corner wardrobe", width_m: 3, depth_m: 2, height_m: 2.2, arm_m: 0.6, shape: "l_left", x: 1.5, z: 1 });
+  // (Its back and side against the faces of the room's 0.15 m walls, half a wall in from the outline.)
+  const L = sofaItem({ instanceId: "L", title: "Corner wardrobe", width_m: 3, depth_m: 2, height_m: 2.2, arm_m: 0.6, shape: "l_left", x: 1.575, z: 1.075 });
   assert.equal(footprintCorners(L).length, 6);
   // A small table in the empty inside of the L does not collide; one on an arm does.
-  const table = sofaItem({ instanceId: "t", title: "Table", width_m: 0.6, depth_m: 0.6, height_m: 0.7, x: 2.0, z: 1.4 });
+  const table = sofaItem({ instanceId: "t", title: "Table", width_m: 0.6, depth_m: 0.6, height_m: 0.7, x: 2.075, z: 1.475 });
   assert.equal(footprintsOverlap(L, table), false);
-  assert.equal(footprintsOverlap(L, { ...table, x: 1.5, z: 0.2 }), true);
+  assert.equal(footprintsOverlap(L, { ...table, x: 1.575, z: 0.275 }), true);
   assert.deepEqual(localWarnings(L, room, [L, table]), []);
   // Cursor near the (0, 0) corner: corner on the corner, back arm along z = 0, side arm along x = 0.
   const snap = cornerSnap({ shape: "l_left", width: 3, depth: 2, arm: 0.6 }, { ...room, source: "image", wall_thickness: 0.2 }, { x: 0.6, z: 0.5 });
@@ -384,7 +397,11 @@ test("an L-shaped cupboard has an L footprint and snaps into a room corner along
   const xs = footprintCorners(placed).map((c) => c.x);
   const zs = footprintCorners(placed).map((c) => c.z);
   assert.ok(Math.min(...xs) > -1e-6 && Math.min(...xs) < 0.01 && Math.min(...zs) > -1e-6 && Math.min(...zs) < 0.01, `${xs} ${zs}`);
-  assert.deepEqual(localWarnings(placed, room, [placed]), []);
+  assert.deepEqual(localWarnings(placed, { ...room, source: "image", wall_thickness: 0.2 }, [placed]), []);
+  // A typed-in room: the snap keeps half a wall off its outline, so it passes the same wall check.
+  const typed = cornerSnap({ shape: "l_left", width: 3, depth: 2, arm: 0.6 }, room, { x: 0.6, z: 0.5 });
+  assert.ok(typed);
+  assert.deepEqual(localWarnings({ ...L, ...typed!, rotation_y: typed!.rotation }, room, []), []);
   assert.equal(cornerSnap({ shape: "l_left", width: 3, depth: 2, arm: 0.6 }, { ...room, source: "image", wall_thickness: 0.2 }, { x: 2.5, z: 2 }), null); // mid-room: no snap
 });
 
@@ -406,12 +423,12 @@ test("furniture slides along a wall instead of going through it", async () => {
   const room = roomGeometry(4, 3); // 4 × 3 m room
   const sofa = sofaItem({ instanceId: "s", width_m: 2, depth_m: 1, x: 2, z: 1.5 });
   assert.ok(insideWalls(sofa, room));
-  // Dragged 3 m to the right (through the east wall at x = 4): stops with its side on the wall.
+  // Dragged 3 m to the right (through the east wall, centred on x = 4, 0.15 m thick): stops with its side on the wall's face.
   const east = slideInsideWalls(sofa, { x: 5, z: 1.5 }, room);
-  assert.ok(Math.abs(east.x - 3) < 0.01 && Math.abs(east.z - 1.5) < 1e-9, JSON.stringify(east));
+  assert.ok(Math.abs(east.x - 2.925) < 0.01 && Math.abs(east.z - 1.5) < 1e-9, JSON.stringify(east));
   // Dragged diagonally into the corner: it slides along both walls into it.
   const corner = slideInsideWalls(sofa, { x: 6, z: 6 }, room);
-  assert.ok(Math.abs(corner.x - 3) < 0.01 && Math.abs(corner.z - 2.5) < 0.01, JSON.stringify(corner));
+  assert.ok(Math.abs(corner.x - 2.925) < 0.01 && Math.abs(corner.z - 2.425) < 0.01, JSON.stringify(corner));
   assert.ok(insideWalls({ ...sofa, ...corner }, room));
   // Inside the room it simply follows the cursor.
   assert.deepEqual(slideInsideWalls(sofa, { x: 2.5, z: 1.2 }, room), { x: 2.5, z: 1.2 });

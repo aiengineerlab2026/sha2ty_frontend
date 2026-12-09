@@ -155,14 +155,20 @@ export function localWarnings(item: PlacedItem, geometry: PlanGeometry | null, o
   const room = geometry.rooms.find((entry) => insidePolygon(center, entry.polygon));
   if (!room) return [`${item.title} is outside the rooms.`];
 
+  // Typed-in rooms (source "dimensions") are outlined along the walls' centre lines, and each wall is drawn half its
+  // thickness either side of that line: the furniture keeps that far from the outline, or it sinks into the plaster.
+  // Plans read from an image are outlined along the wall faces already (as in cornerSnap).
+  const inset = geometry.source === "dimensions" ? (geometry.wall_thickness ?? 0) / 2 : 0;
   // Never resize to fit: report how much is missing along each of the furniture's own axes.
   const along = rotateY(1, 0, item.rotation_y);
   const across = rotateY(0, 1, item.rotation_y);
-  const spanW = clearSpan(center, along, room.polygon);
-  const spanD = clearSpan(center, across, room.polygon);
+  const spanW = clearSpan(center, along, room.polygon) - 2 * inset;
+  const spanD = clearSpan(center, across, room.polygon) - 2 * inset;
   if (size.width > spanW + 0.005) warnings.push(`${item.title} is ${size.width.toFixed(2)} m wide but ${room.name} has ${spanW.toFixed(2)} m there (${(size.width - spanW).toFixed(2)} m short).`);
   if (size.depth > spanD + 0.005) warnings.push(`${item.title} is ${size.depth.toFixed(2)} m deep but ${room.name} has ${spanD.toFixed(2)} m there (${(size.depth - spanD).toFixed(2)} m short).`);
-  if (!warnings.length && footprintCorners(item).some((c) => !insidePolygon(c, room.polygon))) {
+  const own = physicalSize(item);
+  const padded = inset ? { ...item, size: { width: own.width + 2 * inset, height: own.height, depth: own.depth + 2 * inset } } : item;
+  if (!warnings.length && footprintCorners(padded).some((c) => !insidePolygon(c, room.polygon))) {
     warnings.push(`${item.title} intersects a wall. Move it into the room.`);
   }
   if (size.height > geometry.height + 0.01) {
