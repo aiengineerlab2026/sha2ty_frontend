@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { useEffect, type ReactNode } from "react";
-import { Bug, Check, CloudAlert, Download, Footprints, Grid3x3, LoaderCircle, Plus, Hand, Redo2, Ruler, RulerDimensionLine, Save, Undo2 } from "lucide-react";
+import { Bug, Check, CloudAlert, Footprints, Grid3x3, LoaderCircle, Plus, Hand, Redo2, Ruler, RulerDimensionLine, Save, Undo2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CameraView } from "@/lib/plan/coordinateSystem";
 
@@ -20,7 +20,6 @@ export function PlanActions({
   saveStatus,
   onNew,
   onSave,
-  onExport,
 }: {
   planName: string;
   onPlanName: (name: string) => void;
@@ -29,7 +28,6 @@ export function PlanActions({
   saveStatus?: "saving" | "saved" | "failed" | "dirty" | null;
   onNew: () => void;
   onSave: () => void;
-  onExport: () => void;
 }) {
   const t = useT();
   // ⌘S / Ctrl+S opens Save, like a document app.
@@ -86,15 +84,6 @@ export function PlanActions({
             <span className="hidden lg:inline">{t("Save")}</span>
           </button>
         </div>
-        <button
-          type="button"
-          onClick={onExport}
-          // Desktop / tablet only: on phones the header has no room for it (export is a desktop task).
-          className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 hover:text-brand-navy sm:inline-flex"
-        >
-          <Download className="size-4" aria-hidden />
-          <span className="hidden xl:inline">{t("Export GLB")}</span>
-        </button>
       </div>
     </>
   );

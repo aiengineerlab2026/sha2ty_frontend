@@ -1,5 +1,6 @@
 "use client";
 
+import { onFloor } from "@/lib/plan/walk";
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Euler, Quaternion, Vector3 } from "three";
@@ -17,7 +18,12 @@ const TURN = Math.PI / 2; // R key turning speed, radians per second (a quarter 
  * walk with W/A/S/D or the arrow keys (Shift = faster); hold R to turn right, E to turn left. Walls block, doorways do not: a wall
  * piece blocks only if it reaches below eye height from the floor (door lintels start at 2.1 m).
  */
-export function WalkControls({ start, yaw = 0, walls, enabled = true }: { start: [number, number]; yaw?: number; walls: PlanWall[]; enabled?: boolean }) {
+export function WalkControls({ start, yaw = 0, walls, floors = [], enabled = true }: {
+  start: [number, number]; yaw?: number; walls: PlanWall[];
+  /** The rooms' floor outlines: walking never leaves them (no stepping off the floor through a gap or doorway outside). */
+  floors?: [number, number][][];
+  enabled?: boolean;
+}) {
   const camera = useThree((s) => s.camera);
   const dom = useThree((s) => s.gl.domElement);
   const look = useRef({ yaw: 0, pitch: 0 });
@@ -103,11 +109,14 @@ export function WalkControls({ start, yaw = 0, walls, enabled = true }: { start:
     const fz = -Math.cos(yaw);
     const dx = (fx * forward + -fz * strafe) * step;
     const dz = (fz * forward + fx * strafe) * step;
-    // Slide along walls: try each axis on its own.
+    // Slide along walls and the floor's edge: try each axis on its own. Already off the floor (a start outside it):
+    // any step is allowed, so nobody is ever stuck.
     const p = camera.position;
-    if (!blocked(p.x + dx, p.z, walls)) p.x += dx;
-    if (!blocked(p.x, p.z + dz, walls)) p.z += dz;
-    p.y = EYE;
+    const keepOn = floors.length > 0 && onFloor(p.x, p.z, floors);
+    const stop = (x: number, z: number) => blocked(x, z, walls) || (keepOn && !onFloor(x, z, floors));
+    if (!stop(p.x + dx, p.z)) p.x += dx;
+    if (!stop(p.x, p.z + dz)) p.z += dz;
+    p.y = EYE; // never through the floor or the ceiling
   });
 
   return null;

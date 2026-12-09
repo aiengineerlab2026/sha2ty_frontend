@@ -1,0 +1,121 @@
+"use client";
+
+/** Room Collections (أطقم الغرف): published furnished rooms by room type, the signed-in user's own collections, and
+ * Add Room Collection (a name, a room type and the room's size; furniture is then added in the planner). */
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { LayoutGrid, Loader2, Plus, Trash2 } from "lucide-react";
+import { AddFurniture } from "./AddFurniture";
+import { Header } from "@/components/shatably/Header";
+import { useT } from "@/lib/i18n";
+import { authSession } from "@/lib/auth/client";
+import { apiFetch } from "@/lib/api";
+import { ROOM_TYPES, ROOM_TYPE_LABEL, deleteCollection, myCollections, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
+
+export function CollectionsPage() {
+  const t = useT();
+  const router = useRouter();
+  const [type, setType] = useState<RoomType | null>(null);
+  const [shown, setShown] = useState<Collection[] | null>(null);
+  const [mine, setMine] = useState<Collection[]>([]);
+  const [signedIn, setSignedIn] = useState(false);
+  // Only admins add room collections (the backend refuses anyone else).
+  const [admin, setAdmin] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    publicCollections(type ?? undefined).then((list) => live && setShown(list), (e: Error) => live && (setShown([]), setError(e.message)));
+    return () => { live = false; };
+  }, [type]);
+  useEffect(() => {
+    void apiFetch("/api/auth/admin-me").then((r) => (r.ok ? r.json() : null)).then((body) => setAdmin(Boolean(body?.admin))).catch(() => setAdmin(false));
+  }, []);
+  useEffect(() => {
+    void authSession().then(({ data }) => {
+      if (!data.session) return;
+      setSignedIn(true);
+      myCollections().then(setMine, () => undefined);
+    });
+  }, []);
+
+  return (
+    <>
+      <Header />
+      <main className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 lg:pt-10">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-brand-navy">{t("Room collections")}</h1>
+            <p className="mt-1 text-sm text-slate-500">{t("Complete furnished rooms: every piece customisable on its own.")}</p>
+          </div>
+          {admin && (
+            <button type="button" onClick={() => (signedIn ? setAdding(true) : router.push("/login?next=/collections"))}
+              className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-brand-amber px-4 text-sm font-semibold text-brand-navy hover:bg-[#e8952a]">
+              <Plus className="size-4" aria-hidden />{t("Add room collection")}
+            </button>
+          )}
+        </div>
+        <div className="mt-6 flex flex-wrap gap-2" role="tablist">
+          {[null, ...ROOM_TYPES].map((rt) => (
+            <button key={rt ?? "all"} type="button" role="tab" aria-selected={type === rt} onClick={() => setType(rt)}
+              className={`h-9 rounded-full px-4 text-sm font-semibold transition ${type === rt ? "bg-brand-navy text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-slate-300"}`}>
+              {t(rt ? ROOM_TYPE_LABEL[rt] : "All rooms")}
+            </button>
+          ))}
+        </div>
+        {error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{t(error)}</p>}
+        {!shown ? <Loader2 className="mx-auto mt-16 size-6 animate-spin text-slate-400" /> : (
+          <Grid list={shown} empty={t("No room collections here yet.")} />
+        )}
+        {mine.length > 0 && (
+          <section className="mt-12">
+            <h2 className="text-lg font-bold text-brand-navy">{t("My room collections")}</h2>
+            <Grid list={mine} empty="" onRemove={(c) => {
+              if (!window.confirm(t("Remove “{name}”? It leaves your room collections (published, it leaves the catalogue too).", { name: c.name }))) return;
+              deleteCollection(c.id).then(() => {
+                setMine((list) => list.filter((x) => x.id !== c.id));
+                setShown((list) => list?.filter((x) => x.id !== c.id) ?? list);
+              }, (e: Error) => setError(e.message));
+            }} />
+          </section>
+        )}
+      </main>
+      {adding && <AddFurniture collection={null} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+/** `onRemove`: the user's own collections, each with a Remove button. */
+function Grid({ list, empty, onRemove }: { list: Collection[]; empty: string; onRemove?: (c: Collection) => void }) {
+  const t = useT();
+  if (!list.length) return empty ? <p className="mt-10 text-center text-sm text-slate-500">{empty}</p> : null;
+  return (
+    <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {list.map((c) => (
+        <Link key={c.id} href={`/collections/${c.id}`} className="group relative overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200 transition hover:shadow-md">
+          {onRemove && (
+            <button type="button" aria-label={t("Remove {name}", { name: c.name })} title={t("Remove")}
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(c); }}
+              className="absolute end-2 top-2 z-10 flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-red-600 shadow-sm ring-1 ring-slate-200 transition hover:bg-red-50">
+              <Trash2 className="size-4" aria-hidden />
+            </button>
+          )}
+          <div className="flex aspect-[4/3] items-center justify-center bg-slate-100">
+            {c.thumbnail_url ? <img src={c.thumbnail_url} alt="" className="size-full object-cover" /> : <LayoutGrid className="size-10 text-slate-300" aria-hidden />}
+          </div>
+          <div className="p-4">
+            <p className="font-semibold text-brand-navy">{c.name}</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {t(ROOM_TYPE_LABEL[c.room_type as RoomType] ?? "Other rooms")}
+              {c.room?.width && c.room?.depth ? ` · ${c.room.width} × ${c.room.depth} ${t("m")}` : ""}
+              {c.status === "draft" ? ` · ${t("Draft")}` : ""}
+            </p>
+          </div>
+        </Link>
+      ))}
+    </div>
+  );
+}

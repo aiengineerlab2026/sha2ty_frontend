@@ -256,7 +256,8 @@ function CutoutMedia({ kind, id, image, name }: { kind: "carpet" | "window"; id:
   return <ImageCarousel images={[image, ...variants]} alt={name} className="aspect-4/3" checker />;
 }
 
-function Layout({
+/** The product page's layout (models, finishes, room collections): picture and details, then how it works and reviews. */
+export function Layout({
   media,
   tag,
   tagLogo,
@@ -292,8 +293,8 @@ function Layout({
   /** Formatted price, or null for "Price on request". */
   price: string | null;
   facts: [string, string][];
-  /** The line "Add to cart" adds (guests are sent to log in by addToCart). */
-  cart: CartLine;
+  /** The line "Add to cart" adds (guests are sent to log in by addToCart); none: no cart (a room collection). */
+  cart?: CartLine;
   /** The main action instead of "Add to cart" (a customisable model: customise and request bids). */
   primary?: ReactNode;
   /** With `primary`: also offer the listed piece in the cart, as a secondary button. */
@@ -335,8 +336,8 @@ function Layout({
 
         {/* The main action, at the bottom of the column (level with the bottom of the picture). */}
         <div className="flex flex-col gap-3 lg:mt-auto">
-          {primary ?? <AddToCart line={cart} />}
-          {primary && secondaryCart && <AddToCart line={cart} secondary />}
+          {primary ?? (cart && <AddToCart line={cart} />)}
+          {primary && secondaryCart && cart && <AddToCart line={cart} secondary />}
           {note && (
             <p className="flex gap-2 text-sm leading-relaxed text-gray-500">
               <Info className="mt-1 size-[18px] shrink-0" aria-hidden />{note}
@@ -368,7 +369,7 @@ function Layout({
   );
 }
 
-const OVER_TAB = (on: boolean) =>
+export const OVER_TAB = (on: boolean) =>
   `flex h-10 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[13px] font-medium transition ${on ? "bg-brand-navy text-white" : "text-[#111827] hover:bg-slate-100"}`;
 
 /** How made-to-order works: four tiles, the first (where the customer starts) in amber. */
@@ -396,7 +397,7 @@ function StepsGrid() {
 }
 
 /** Share the piece: the phone's share sheet, or the link copied where there is none. */
-function ShareButton({ title }: { title: string }) {
+export function ShareButton({ title }: { title: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const share = async () => {

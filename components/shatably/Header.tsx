@@ -24,6 +24,7 @@ const GET_APP = "#get-app";
 /** Guests and customers: the catalogue, the plan builder and their requests. */
 const CATALOG_NAV: NavItem[] = [
   { href: "/catalog/models", label: "Models" },
+  { href: "/collections", label: "Room collections" },
   ...(CARPETS_ENABLED ? [{ href: "/catalog/carpets", label: "Carpets" }] : []),
   ...(WINDOWS_ENABLED ? [{ href: "/catalog/windows", label: "Windows" }] : []),
   { href: "/tasks", label: "Requests" },
@@ -35,6 +36,7 @@ const VENDOR_NAV: NavItem[] = [
   { href: "/vendor/tasks", label: "Customer requests" },
   { href: "/vendor", label: "My models" },
   { href: "/catalog/models", label: "Catalogue" },
+  { href: "/collections", label: "Room collections" },
   { href: GET_APP, label: "Get the app" },
 ];
 

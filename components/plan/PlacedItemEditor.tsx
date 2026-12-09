@@ -122,8 +122,12 @@ export function PlacedItemEditor({
 
   const setDim = (key: "width_m" | "height_m" | "depth_m", metres: number) => {
     if (!(metres > 0) || metres > 20) return;
+    // Keep proportions: the other two follow by the same factor; off: only this axis changes (the model stretches).
+    const k = metres / (item[key] || metres);
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    const size = item.stretch ? { [key]: metres } : { width_m: r(item.width_m * k), height_m: r(item.height_m * k), depth_m: r(item.depth_m * k), [key]: metres };
     onPatch({
-      [key]: metres,
+      ...size,
       sizedByUser: true,
       catalogSize: item.catalogSize ?? { width: item.width_m, height: item.height_m, depth: item.depth_m },
     });
@@ -208,6 +212,14 @@ export function PlacedItemEditor({
     </label>
   );
 
+  const proportions = (
+    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+      <input type="checkbox" checked={!item.stretch} onChange={(e) => onPatch({ stretch: !e.target.checked })} className="cursor-pointer accent-brand-amber" />
+      {t("Keep proportions")}
+      <span className="text-slate-400">· {t(item.stretch ? "each side on its own (the model stretches)" : "the other sides follow")}</span>
+    </label>
+  );
+
   return (
     <aside aria-label={t("Item details")} className="flex h-full w-80 shrink-0 flex-col border-s border-slate-200 bg-white max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:h-[72dvh] max-md:w-full max-md:rounded-t-2xl max-md:border-t max-md:shadow-2xl">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-100 px-3">
@@ -238,6 +250,16 @@ export function PlacedItemEditor({
               {t("In the room")} {shown.width.toFixed(2)} × {shown.height.toFixed(2)} × {shown.depth.toFixed(2)} m
             </p>
             <p className="text-xs text-slate-500">{t("Your edits stay on this copy. The vendor's listing is not changed.")}</p>
+            {!editing && (
+              <div className="space-y-2 pt-2">
+                <div className="grid grid-cols-3 gap-2">
+                  {dim("width_m", "Width")}
+                  {dim("height_m", "Height")}
+                  {dim("depth_m", "Depth")}
+                </div>
+                {proportions}
+              </div>
+            )}
             {item.openGlbUrl && (
               // Same place, size, turn and edits: only the doors and drawers change.
               <StateToggle className="mt-2" value={item.state === "open" ? "open" : "closed"} onChange={(state) => onPatch({ state })} />
@@ -252,6 +274,7 @@ export function PlacedItemEditor({
               {dim("height_m", "Height")}
               {dim("depth_m", "Depth")}
             </div>
+            {proportions}
             <select value={unit} onChange={(e) => setUnit(e.target.value as Unit)} className="rounded-lg border border-slate-200 px-2 py-1 text-sm">
               <option value="m">m</option>
               <option value="cm">cm</option>
