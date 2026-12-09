@@ -8,14 +8,14 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Box, Camera, Globe2, Images, Loader2, Pencil, Smartphone, Sofa } from "lucide-react";
+import { ArrowLeft, Box, Camera, FilePenLine, Globe2, Images, Loader2, Pencil, Smartphone, Sofa, X } from "lucide-react";
 import { Header } from "@/components/shatably/Header";
 import { ImageCarousel } from "@/components/shatably/ImageCarousel";
 import { Layout, OVER_TAB, ShareButton } from "@/components/home/CatalogDetail";
 import { useT } from "@/lib/i18n";
 import { authSession } from "@/lib/auth/client";
 import {
-  ROOM_TYPE_LABEL, collectionJobs, customiseCollection, getCollection, publishCollection, type CollectionDetail, type RoomType,
+  ROOM_TYPES, ROOM_TYPE_LABEL, collectionJobs, customiseCollection, getCollection, publishCollection, updateCollection, type CollectionDetail, type RoomType,
 } from "@/lib/collections/api";
 import type { SceneItem } from "@/lib/collections/scene";
 import { CollectionRoom } from "./CollectionRoom";
@@ -34,6 +34,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [shown, setShown] = useState<"3d" | number | null>(null);
   // Furniture still being reviewed or made from photos: one click back to it.
   const [open, setOpen] = useState<{ id: string; status: string } | null>(null);
@@ -179,6 +180,9 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 {c.can_edit && (
                   <button type="button" onClick={() => setAdding(true)} className={secondary}><Camera className="size-4" aria-hidden />{t("Add furniture")}</button>
                 )}
+                {c.can_edit && (
+                  <button type="button" onClick={() => setEditing(true)} className={secondary}><FilePenLine className="size-4" aria-hidden />{t("Edit details")}</button>
+                )}
                 {c.can_edit && c.made_by !== "customer" && (
                   <button type="button" onClick={() => void publish()} disabled={busy !== null} className={secondary}>
                     {busy === "publish" ? <Loader2 className="size-4 animate-spin" /> : <Globe2 className="size-4" aria-hidden />}{t(c.status === "published" ? "Unpublish" : "Publish")}
@@ -193,6 +197,59 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Layout>
       </main>
       {adding && <AddFurniture collection={{ id: c.id, plan_id: c.plan_id }} onClose={() => setAdding(false)} />}
+      {editing && <EditDetails collection={c} onClose={() => setEditing(false)} onSaved={(next) => { setC({ ...c, ...next }); setEditing(false); }} />}
     </>
+  );
+}
+
+const field = "w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20";
+
+/** The owner's name, room type and description. The room itself (walls, furniture) is edited in the planner. */
+function EditDetails({ collection, onClose, onSaved }: { collection: CollectionDetail; onClose: () => void; onSaved: (next: Partial<CollectionDetail>) => void }) {
+  const t = useT();
+  const [name, setName] = useState(collection.name);
+  const [type, setType] = useState(collection.room_type);
+  const [description, setDescription] = useState(collection.description ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await updateCollection(collection.id, { name: name.trim(), room_type: type, description });
+      onSaved({ name: saved.name, room_type: saved.room_type, description: saved.description });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="dialog" aria-modal="true" aria-label={t("Edit details")} className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4">
+      <div className="w-full max-w-lg space-y-3 rounded-t-2xl bg-white p-5 text-sm shadow-xl sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold text-brand-navy">{t("Edit details")}</h2>
+          <button type="button" onClick={onClose} aria-label={t("Close")} className="cursor-pointer rounded-full p-1 text-slate-500 hover:bg-slate-100"><X className="size-5" /></button>
+        </div>
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-500">{t("Name")}</span>
+          <input dir="auto" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} className={`${field} h-10`} autoFocus />
+        </label>
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-500">{t("Room type")}</span>
+          <select value={type} onChange={(e) => setType(e.target.value)} className={`${field} h-10`}>
+            {ROOM_TYPES.map((rt) => <option key={rt} value={rt}>{t(ROOM_TYPE_LABEL[rt])}</option>)}
+          </select>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-xs text-slate-500">{t("Description")}</span>
+          <textarea dir="auto" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} rows={5} className={`${field} py-2`} />
+        </label>
+        {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-red-700">{t(error)}</p>}
+        <button type="button" disabled={busy || !name.trim()} onClick={() => void save()}
+          className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand-navy font-semibold text-white disabled:opacity-50">
+          {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{t("Save")}
+        </button>
+      </div>
+    </div>
   );
 }
