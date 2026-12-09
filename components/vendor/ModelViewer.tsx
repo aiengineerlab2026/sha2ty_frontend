@@ -1241,8 +1241,11 @@ function LoadedModel({
   onSurface,
   onText,
   onMenu,
+  stretch = false,
 }: {
   url: string;
+  /** Each axis takes the typed size (vendors entering the furniture's real size), instead of one factor for all. */
+  stretch?: boolean;
   /** Another state's file (the closed wardrobe) whose fit this one takes: see alignLike. */
   frameUrl?: string;
   dimensions: CatalogSize | null;
@@ -1285,10 +1288,10 @@ function LoadedModel({
   const preparedFor = useRef<{ object: Object3D; saved: typeof saved } | null>(null);
   const { object, report } = useMemo(() => {
     const target = w && h ? { width: w, height: h, ...(d ? { depth: d } : {}) } : null;
-    if (!frameUrl) return normalizeModel(scene, target, url);
-    const reference = normalizeModel(frame, target, frameUrl);
+    if (!frameUrl) return normalizeModel(scene, target, url, stretch);
+    const reference = normalizeModel(frame, target, frameUrl, stretch);
     return { object: alignLike(scene, reference.object), report: reference.report };
-  }, [scene, frame, frameUrl, w, h, d, url]);
+  }, [scene, frame, frameUrl, w, h, d, url, stretch]);
   useEffect(() => onReport(report), [onReport, report]);
   // Viewing: the parts are needed only to find and play movable ones (a model of several parts), or to lay a
   // saved picture back on a file that was exported without it.
@@ -1406,6 +1409,7 @@ export function ModelViewer({
   woodModel,
   onDesignSize,
   proportional = true,
+  exactSize = false,
   onProportional,
   sizeNote,
   shopper = false,
@@ -1448,6 +1452,9 @@ export function ModelViewer({
   onDesignSize?: (size: Dimensions) => void;
   /** Handles keep the proportions (true) or change one axis (false). */
   proportional?: boolean;
+  /** `dimensions` is the furniture's real size (the vendor's form): width, height and depth each shown exactly as
+   * typed, the mesh stretched if its proportions differ. Default: one factor for all, a mismatch flagged. */
+  exactSize?: boolean;
   /** With it, a "Lock proportions" switch beside the typed sizes. */
   onProportional?: (on: boolean) => void;
   /** What the size under the model is called, instead of the catalogue's (a request: "Requested size"). */
@@ -2783,7 +2790,7 @@ export function ModelViewer({
           {/* Room for the floating size bar above the model while editing. */}
           <Bounds fit clip observe margin={shopper && fill ? (guides ? (narrowCanvas ? 1.8 : 1.65) : narrowCanvas ? 1.45 : 1.4) : edit && designSize ? (narrowCanvas ? 1.75 : 1.45) : 1.25}>
             <group ref={sizer} name={SIZER} scale={factor}>
-              <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
+              <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} stretch={exactSize} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
                 // Clicking the selected part again deselects it (phones: the sheet lowers with it).
                 if (id && id === selected && !add && !several && also.size === 0) {
                   pick(null);

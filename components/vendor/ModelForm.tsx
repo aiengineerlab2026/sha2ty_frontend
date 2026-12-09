@@ -469,6 +469,7 @@ function ModelFormBody() {
               onApi={(api) => { editor.current = api; }}
               url={shown === "open" && review.states?.open ? review.states.open.glb_url : review.glbUrl}
               frameUrl={shown === "open" && review.states?.open ? review.glbUrl : undefined}
+              exactSize
               dimensions={w && h ? { width: w, height: h, ...(d ? { depth: d } : {}) } : null}
             />
             <div className="space-y-1.5">
