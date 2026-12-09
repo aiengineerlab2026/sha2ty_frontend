@@ -5,10 +5,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { LayoutGrid, Loader2, Plus, Trash2 } from "lucide-react";
 import { AddFurniture } from "./AddFurniture";
-import { Header } from "@/components/shatably/Header";
+import { ADD_ROOM, Header } from "@/components/shatably/Header";
 import { useT } from "@/lib/i18n";
 import { authSession } from "@/lib/auth/client";
 import { apiFetch } from "@/lib/api";
@@ -20,7 +20,7 @@ export function CollectionsPage() {
   const [type, setType] = useState<RoomType | null>(null);
   const [shown, setShown] = useState<Collection[] | null>(null);
   const [mine, setMine] = useState<Collection[]>([]);
-  const [signedIn, setSignedIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
   // Only admins add room collections (the backend refuses anyone else).
   const [admin, setAdmin] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -36,11 +36,30 @@ export function CollectionsPage() {
   }, []);
   useEffect(() => {
     void authSession().then(({ data }) => {
+      setSignedIn(Boolean(data.session));
       if (!data.session) return;
       setSignedIn(true);
       myCollections().then(setMine, () => undefined);
     });
   }, []);
+
+  // A room belongs to an account: an admin signed in only to the console adds it as the Sha2ty catalogue account (a
+  // full load, so every page reads that session). Sending them to /login would end the admin session.
+  const startAdding = async () => {
+    if (signedIn) return setAdding(true);
+    if (!admin) return router.push("/login?next=/collections");
+    const res = await apiFetch("/api/auth/admin-studio", { method: "POST" }).catch(() => null);
+    if (res?.ok) window.location.assign(ADD_ROOM);
+    else setError("Could not open the Sha2ty catalogue.");
+  };
+  // The header's Add room link (?add=1) opens the dialog once the session is known.
+  const addParam = useSearchParams().get("add") === "1";
+  useEffect(() => {
+    if (!addParam || !admin || signedIn === null) return;
+    router.replace("/collections");
+    void Promise.resolve().then(startAdding); // after this render, not inside the effect
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addParam, admin, signedIn]);
 
   return (
     <>
@@ -52,7 +71,7 @@ export function CollectionsPage() {
             <p className="mt-1 text-sm text-slate-500">{t("Complete furnished rooms: every piece customisable on its own.")}</p>
           </div>
           {admin && (
-            <button type="button" onClick={() => (signedIn ? setAdding(true) : router.push("/login?next=/collections"))}
+            <button type="button" onClick={() => void startAdding()}
               className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-brand-amber px-4 text-sm font-semibold text-brand-navy hover:bg-[#e8952a]">
               <Plus className="size-4" aria-hidden />{t("Add room collection")}
             </button>

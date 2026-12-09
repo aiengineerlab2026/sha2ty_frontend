@@ -6,7 +6,7 @@ import { setLocale, useLocale, useT } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Check, ChevronDown, LogOut, Menu, PackageCheck, Shapes, Shield } from "lucide-react";
+import { Check, ChevronDown, LogOut, Menu, PackageCheck, Shapes } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { getUser, logout, onAuthChange, type AuthUser } from "@/lib/auth/client";
 import { supabase } from "@/lib/supabase/client";
@@ -20,6 +20,8 @@ type NavItem = { href: string; label: string };
 
 /** "Get the app" opens the install popup (QR code + download link) instead of navigating. */
 const GET_APP = "#get-app";
+/** Opens the Add room collection dialog on the collections page. */
+export const ADD_ROOM = "/collections?add=1";
 
 /** Guests and customers: the catalogue, the plan builder and their requests. */
 const CATALOG_NAV: NavItem[] = [
@@ -38,6 +40,14 @@ const VENDOR_NAV: NavItem[] = [
   { href: "/catalog/models", label: "Catalogue" },
   { href: "/collections", label: "Room collections" },
   { href: GET_APP, label: "Get the app" },
+];
+
+/** Admins: one bar on every page (the console included), with adding a room a click away. */
+const ADMIN_NAV: NavItem[] = [
+  { href: "/admin", label: "Admin" },
+  { href: "/catalog/models", label: "Models" },
+  { href: "/collections", label: "Room collections" },
+  { href: ADD_ROOM, label: "Add room" },
 ];
 
 /** The most specific nav entry containing the path (/catalog/models/x is Models). */
@@ -67,7 +77,8 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
   }, [user]);
   const isVendor = Boolean(user && vendorOf === user.id);
   // Requests are a signed-in feature: guests do not see the link (the page itself asks them to log in).
-  const nav = isVendor ? VENDOR_NAV : CATALOG_NAV.filter((item) => user || item.href !== "/tasks");
+  const [admin, setAdmin] = useState(false);
+  const nav = admin ? ADMIN_NAV : isVendor ? VENDOR_NAV : CATALOG_NAV.filter((item) => user || item.href !== "/tasks");
   // Log in / sign up come back to this page afterwards (the listing or design the visitor was on).
   const here = pathname && !pathname.startsWith("/vendor/") && pathname !== "/" ? `?next=${encodeURIComponent(pathname)}` : "";
   const current = activeHref(pathname, nav);
@@ -98,7 +109,6 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
     return () => observer.disconnect();
   }, [actions, nav.length]);
   const showLinks = actions ? "hidden 2xl:flex" : fits ? "flex" : "pointer-events-none invisible absolute flex";
-  const [admin, setAdmin] = useState(false);
   useEffect(() => {
     void getUser().then(setUser);
     return onAuthChange(setUser);
@@ -138,7 +148,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
         {/* overflow-x-clip: the hidden copy of the links that is measured never widens the page (right-to-left it stuck
             out past the left edge, so phones could scroll sideways). */}
         <nav ref={navRef} className="relative flex h-full min-w-9 flex-1 items-center gap-4 overflow-x-clip xl:gap-6" aria-label={t("Main")}>
-          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user)} admin={admin} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} who={user ? { name: accountName(user), email: user.email } : null} account={isVendor ? [] : [{ href: "/designs", label: "My designs" }, { href: "/orders", label: "Bought items" }]} onSignOut={() => void signOut()} />}
+          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user || admin)} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} who={user ? { name: accountName(user), email: user.email } : null} account={isVendor || admin ? [] : [{ href: "/designs", label: "My designs" }, { href: "/orders", label: "Bought items" }]} onSignOut={() => void signOut()} />}
           {/* Kept laid out when hidden (invisible): its natural width is what is measured. */}
           <ul ref={linksRef} aria-hidden={!actions && !fits ? true : undefined} className={`h-full shrink-0 items-center gap-1 whitespace-nowrap ${showLinks}`}>
             {nav.map((item) => {
@@ -170,19 +180,9 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
         </nav>
 
         <div className="flex shrink-0 items-center gap-1 text-sm sm:gap-2">
-          {admin && (
-            <Link
-              href="/admin"
-              title={t("Admin")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
-            >
-              <Shield className="size-4" aria-hidden />
-              <span className="sr-only sm:not-sr-only">{t("Admin")}</span>
-            </Link>
-          )}
           <LanguageSwitch />
           {user && <NotificationBell me={user.id} />}
-          {user && !isVendor && (
+          {user && !isVendor && !admin && (
             <Link
               href="/designs"
               title={t("My designs")}
@@ -192,10 +192,10 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
               <span className="sr-only 2xl:not-sr-only">{t("My designs")}</span>
             </Link>
           )}
-          {!isVendor && <CartMenu />}
-          {user ? (
+          {!isVendor && !admin && <CartMenu />}
+          {user || admin ? (
             <>
-              {!isVendor && <Link
+              {!isVendor && !admin && <Link
                 href="/orders"
                 title={t("Bought items")}
                 className="max-sm:hidden inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
@@ -203,11 +203,11 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
                 <PackageCheck className="size-4" aria-hidden />
                 <span className="sr-only 2xl:not-sr-only">{t("Bought items")}</span>
               </Link>}
-              <SignedIn who={{ name: accountName(user), email: user.email }} />
+              {user && <SignedIn who={{ name: accountName(user), email: user.email }} />}
               <button
                 type="button"
                 onClick={() => void signOut()}
-                title={user.email}
+                title={user?.email}
                 className="max-sm:hidden inline-flex h-9 items-center gap-1.5 rounded-lg px-3 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-red-600"
               >
                 <LogOut className="size-4" aria-hidden />
@@ -274,7 +274,7 @@ function SignedIn({ who }: { who: { name: string; email?: string } }) {
   );
 }
 
-function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, who, account, onSignOut }: { nav: NavItem[]; current: string | null; signedIn: boolean; admin: boolean; wideOnly: boolean; onGetApp: () => void;
+function MobileNav({ nav, current, signedIn, wideOnly, onGetApp, who, account, onSignOut }: { nav: NavItem[]; current: string | null; signedIn: boolean; wideOnly: boolean; onGetApp: () => void;
   /** Phones: the account's own pages (labelled here instead of bare icons in the bar), and signing out. */
   who?: { name: string; email?: string } | null; account?: NavItem[]; onSignOut?: () => void }) {
   const t = useT();
@@ -324,16 +324,6 @@ function MobileNav({ nav, current, signedIn, admin, wideOnly, onGetApp, who, acc
               </DropdownMenuItem>
             ))}
             {onSignOut && <DropdownMenuItem onSelect={onSignOut} className="cursor-pointer text-red-600 sm:hidden">{t("Sign out")}</DropdownMenuItem>}
-          </>
-        )}
-        {admin && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <Link href="/admin" className="cursor-pointer">
-                {t("Admin")}
-              </Link>
-            </DropdownMenuItem>
           </>
         )}
         {!signedIn && (

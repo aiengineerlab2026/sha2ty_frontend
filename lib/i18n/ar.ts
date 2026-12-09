@@ -1771,6 +1771,7 @@ export const AR: Record<string, string> = {
   "The back wall": "الحائط الخلفي",
   "Add furniture from the catalogue or your designs, arrange it, then save it to the collection.": "أضف الأثاث من الكتالوج أو تصاميمك، ورتّبه، ثم احفظه في الطقم.",
   "Add room collection": "إضافة طقم غرفة",
+  "Add room": "إضافة غرفة",
   "All rooms": "كل الغرف",
   "Complete furnished rooms: every piece customisable on its own.": "غرف كاملة مفروشة: كل قطعة قابلة للتخصيص بمفردها.",
   "Create and add furniture": "إنشاء وإضافة الأثاث",
