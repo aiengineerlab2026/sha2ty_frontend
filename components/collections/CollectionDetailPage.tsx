@@ -1,0 +1,198 @@
+"use client";
+
+/** A room collection's product page, laid out exactly like a model's (components/home/CatalogDetail Layout): its
+ * photos or the furnished 3D room, its name and facts, Customise room as the main action, then how it works beside
+ * the furniture in the room. Its owner also manages the photos (add, cover, remove), adds furniture, edits the room
+ * in the planner and publishes. */
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Box, Camera, Globe2, Images, Loader2, Pencil, Smartphone, Sofa } from "lucide-react";
+import { Header } from "@/components/shatably/Header";
+import { ImageCarousel } from "@/components/shatably/ImageCarousel";
+import { Layout, OVER_TAB, ShareButton } from "@/components/home/CatalogDetail";
+import { useT } from "@/lib/i18n";
+import { authSession } from "@/lib/auth/client";
+import {
+  ROOM_TYPE_LABEL, collectionJobs, customiseCollection, getCollection, publishCollection, type CollectionDetail, type RoomType,
+} from "@/lib/collections/api";
+import type { SceneItem } from "@/lib/collections/scene";
+import { CollectionRoom } from "./CollectionRoom";
+import { AddFurniture } from "./AddFurniture";
+import { RoomPhotos } from "./RoomPhotos";
+
+const cm = (m: number) => Math.round(m * 100);
+const secondary = "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-brand-navy ring-1 ring-slate-200 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+
+export function CollectionDetailPage({ id }: { id: string }) {
+  const t = useT();
+  const router = useRouter();
+  const [c, setC] = useState<CollectionDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [shown, setShown] = useState<"3d" | number | null>(null);
+  // Furniture still being reviewed or made from photos: one click back to it.
+  const [open, setOpen] = useState<{ id: string; status: string } | null>(null);
+
+  useEffect(() => {
+    getCollection(id).then((got) => {
+      setC(got);
+      if (got.can_edit) collectionJobs(id).then((jobs) => setOpen(jobs.find((j) => j.status === "review" || j.status === "generating") ?? null), () => undefined);
+    }, (e: Error) => setError(e.message));
+  }, [id]);
+  const items = useMemo(() => ((c?.version?.scene.items ?? []) as unknown as SceneItem[]), [c]);
+  const photos = useMemo(() => [...new Set([c?.thumbnail_url, ...(c?.reference_images ?? [])].filter((u): u is string => Boolean(u)))], [c]);
+  const view = shown ?? (photos.length ? 0 : "3d");
+  const picked = items.find((i) => i.instanceId === selected) ?? null;
+
+  const act = async (what: string, work: () => Promise<void>) => {
+    setBusy(what);
+    setError(null);
+    try { await work(); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+  };
+  const customise = () => act("customise", async () => {
+    const { data } = await authSession();
+    if (!data.session) return router.push(`/login?next=/collections/${id}`);
+    const copy = await customiseCollection(id);
+    router.push(`/plan?plan=${copy.plan_id}`);
+  });
+  const publish = () => act("publish", async () => {
+    await publishCollection(id, c?.status === "published" ? "private" : "public");
+    setC(await getCollection(id));
+  });
+
+  if (error && !c) return (<><Header /><p className="mx-auto mt-16 max-w-md text-center text-sm text-red-700">{t(error)}</p></>);
+  if (!c) return (<><Header /><Loader2 className="mx-auto mt-24 size-6 animate-spin text-slate-400" /></>);
+  const pieces = c.inventory.reduce((n, r) => n + r.quantity, 0);
+  const room = c.room ?? {};
+  const typeLabel = t(ROOM_TYPE_LABEL[c.room_type as RoomType] ?? "Other rooms");
+
+  const media = (
+    <div className="flex h-full flex-col gap-3">
+      <div className="relative h-[60vh] min-h-[22rem] lg:h-auto lg:min-h-[540px] lg:flex-1">
+        {view === "3d" ? (
+          items.length ? (
+            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
+          ) : (
+            <div className="flex h-full items-center justify-center rounded-3xl bg-[#eceef2] p-6 text-center text-sm text-slate-500">
+              {c.can_edit ? t("No furniture yet: add furniture, then save the room to the collection.") : t("No furniture yet.")}
+            </div>
+          )
+        ) : (
+          <ImageCarousel fill images={photos} alt={c.name} className="aspect-4/3 rounded-3xl bg-[#eceef2] ring-0 lg:aspect-auto" />
+        )}
+        {/* The choice of view and sharing sit on the picture, as on a model's page. */}
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2 sm:inset-x-4 sm:top-4">
+          {photos.length > 0 ? (
+            <div className="pointer-events-auto flex gap-1 rounded-[14px] bg-white/95 p-1 shadow-sm" role="tablist" aria-label={t("View")}>
+              <button type="button" role="tab" aria-selected={view !== "3d"} onClick={() => setShown(0)} className={`${OVER_TAB(view !== "3d")} cursor-pointer`}>
+                <Images className="size-[18px] shrink-0" aria-hidden /> {t("Photos · {n}", { n: photos.length })}
+              </button>
+              <button type="button" role="tab" aria-selected={view === "3d"} onClick={() => setShown("3d")} className={`${OVER_TAB(view === "3d")} cursor-pointer`}>
+                <Box className="size-[18px] shrink-0" aria-hidden /> {t("3D room")}
+              </button>
+            </div>
+          ) : <span />}
+          <ShareButton title={c.name} />
+        </div>
+      </div>
+      {/* The owner's photos of the room: add, pick the cover, remove. */}
+      {c.can_edit && (
+        <div className="border-t border-gray-200/70 pt-3">
+          <RoomPhotos collection={c} onChange={(next) => setC({ ...c, ...next })} onOpen={(i) => setShown(i)} />
+        </div>
+      )}
+    </div>
+  );
+
+  const inventory = (
+    <section className="flex h-full flex-col gap-3 rounded-[22px] border border-[#e8eaee] bg-white p-6">
+      <h2 className="text-[22px] font-bold text-[#111827]">{t("Furniture in this room")}</h2>
+      {picked && (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span className="font-semibold">{picked.title}</span> · {cm(picked.width_m)} × {cm(picked.depth_m)} × {cm(picked.height_m)} {t("cm")}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {c.inventory.map((r) => (
+          <li key={r.instances[0]}>
+            <button type="button" onClick={() => { setSelected(r.instances[0]); setShown("3d"); }}
+              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2 text-start hover:bg-slate-50">
+              <span className="min-w-0">
+                <span className="block truncate text-[15px] font-semibold text-brand-navy">{r.title}</span>
+                <span className="block text-sm text-slate-500">{cm(r.width_m)} × {cm(r.depth_m)} × {cm(r.height_m)} {t("cm")}{r.measurement === "estimated" ? ` · ${t("estimated size")}` : ""}</span>
+              </span>
+              <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold text-slate-700">× {r.quantity}</span>
+            </button>
+          </li>
+        ))}
+        {!c.inventory.length && <li className="text-sm text-slate-400">{t("No furniture yet.")}</li>}
+      </ul>
+    </section>
+  );
+
+  return (
+    <>
+      <Header />
+      <main className="mx-auto w-full max-w-[1280px] px-4 pb-16 pt-6 sm:px-8">
+        <Link href="/collections" className="group inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 transition hover:text-brand-navy">
+          <ArrowLeft className="size-4 transition-transform rtl:-scale-x-100" aria-hidden /> {t("Room collections")}
+        </Link>
+        {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{t(error)}</p>}
+        {notice && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</p>}
+        {open && (
+          <Link href={`/collections/${id}/build?job=${open.id}`} className="mt-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:underline">
+            {t(open.status === "review" ? "Furniture found in your photo is waiting for your review →" : "Furniture is being made from your photo: see its progress →")}
+          </Link>
+        )}
+        <Layout
+          media={media}
+          tag={typeLabel}
+          tagPlace={c.status === "draft" ? t("Draft") : undefined}
+          title={c.name}
+          price={null}
+          facts={[
+            ["Room size", room.width && room.depth ? `${room.width} × ${room.depth} ${t("m")}` : t("Not set")],
+            ["Pieces", String(pieces)],
+            ["Room height", room.height ? `${room.height} ${t("m")}` : t("Not set")],
+            ["Room type", typeLabel],
+          ]}
+          note={t("Customising copies this room into your designs: change each piece's size, wood and fabric, move them, then request offers. The collection itself stays as it is.")}
+          primary={
+            <div className="flex flex-col gap-2">
+              <button type="button" onClick={() => void customise()} disabled={busy !== null || !items.length}
+                className="inline-flex h-14 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand-amber text-base font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:cursor-not-allowed disabled:opacity-50">
+                {busy === "customise" ? <Loader2 className="size-5 animate-spin" /> : <Sofa className="size-5" aria-hidden />}{t("Customise room")}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className={secondary}
+                  onClick={() => setNotice(t("Open this collection in the Sha2ty app on an Android phone: Room collections → {name} → View entire room in AR.", { name: c.name }))}>
+                  <Smartphone className="size-4" aria-hidden />{t("View in AR")}
+                </button>
+                {c.can_edit && c.plan_id && (
+                  <Link href={`/plan?plan=${c.plan_id}&collection=${c.id}`} className={secondary}><Pencil className="size-4" aria-hidden />{t("Edit room")}</Link>
+                )}
+                {c.can_edit && (
+                  <button type="button" onClick={() => setAdding(true)} className={secondary}><Camera className="size-4" aria-hidden />{t("Add furniture")}</button>
+                )}
+                {c.can_edit && c.made_by !== "customer" && (
+                  <button type="button" onClick={() => void publish()} disabled={busy !== null} className={secondary}>
+                    {busy === "publish" ? <Loader2 className="size-4 animate-spin" /> : <Globe2 className="size-4" aria-hidden />}{t(c.status === "published" ? "Unpublish" : "Publish")}
+                  </button>
+                )}
+              </div>
+            </div>
+          }
+          reviews={inventory}
+        >
+          {c.description ? <p className="whitespace-pre-line">{c.description}</p> : <p className="text-sm text-slate-400">{t("No description.")}</p>}
+        </Layout>
+      </main>
+      {adding && <AddFurniture collection={{ id: c.id, plan_id: c.plan_id }} onClose={() => setAdding(false)} />}
+    </>
+  );
+}

@@ -6,10 +6,15 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, ChevronUp, Download, Footprints, LayoutGrid, FolderOpen, LoaderCircle, PaintRoller, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { AppWindow, Armchair, Check, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Loader2, LoaderCircle, PaintRoller, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import Link from "next/link";
+import { addGlb, getCollection, myCollections, saveCollectionVersion, type Collection } from "@/lib/collections/api";
+import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
+import { uploadPublicFile } from "@/lib/vendor/storage";
+import { RoomPhotos } from "@/components/collections/RoomPhotos";
 import { Header } from "@/components/shatably/Header";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
-import { API, PlanValidationError, createRoomFromDimensions, createRoomFromImage, exportRoomGlb, listPlans, loadPlan, rebuildFromGeometry, savePlan } from "@/lib/plan/api";
+import { API, PlanValidationError, createRoomFromDimensions, createRoomFromImage, listPlans, loadPlan, rebuildFromGeometry, savePlan } from "@/lib/plan/api";
 import { downloadBlob } from "@/lib/plan/exportPlan";
 import { exportApartmentGlb } from "@/lib/plan/sceneExport";
 import type { CameraView } from "@/lib/plan/coordinateSystem";
@@ -19,7 +24,8 @@ import { doorPose, doorways, isDoorModel, raiseLintel } from "@/lib/plan/doorFit
 import { clearPendingPlan, stashPlan, takePendingPlan } from "@/lib/plan/pendingPlan";
 import type { CatalogModel, PlanGeometry, PlacedItem, PlacedDoor, PlacedRug, PlacedWindow, WallPaint } from "@/lib/plan/types";
 import type { VendorProfile } from "@/lib/vendor/types";
-import { FloorPlanViewer, rotationKey, type Vec3 } from "./FloorPlanViewer";
+import { FloorPlanViewer, rotationKey, turned, type Vec3 } from "./FloorPlanViewer";
+import { CompactItemPanel } from "./CompactItemPanel";
 import { ModelSidebar } from "./ModelSidebar";
 import { ModelDetails } from "./ModelDetails";
 import { PlacedItemEditor } from "./PlacedItemEditor";
@@ -340,12 +346,13 @@ export function PlanLayout() {
     setPlacing(model); // clicking another model just switches the preview
   };
 
-  const placeModel = (model: CatalogModel, x: number, z: number, rotationY: number, size: Dimensions, rotationX = 0) => {
-    if (!geometry) return;
+  /** The placed copy of a model at a spot (its catalogue size; `size`: as rendered). */
+  const itemFor = (model: CatalogModel, x: number, z: number, rotationY: number, size: Dimensions, rotationX = 0): PlacedItem | null => {
+    if (!geometry) return null;
     const dims = catalogDimensions(model);
-    if (!dims) return;
+    if (!dims) return null;
     const { width, height, depth } = dims;
-    const next: PlacedItem = {
+    return {
       instanceId: crypto.randomUUID(),
       modelId: model.id,
       title: model.title,
@@ -380,10 +387,163 @@ export function PlanLayout() {
       rotation_x: rotationX,
       warnings: [],
     };
+  };
+
+  const placeModel = (model: CatalogModel, x: number, z: number, rotationY: number, size: Dimensions, rotationX = 0) => {
+    const next = itemFor(model, x, z, rotationY, size, rotationX);
+    if (!next || !geometry) return;
     pushHistory(applyWarnings([...items, next], geometry));
     setSelectedId(next.instanceId);
     setDetail(null); // the placed copy is what you edit; the catalogue card steps aside
     setPlacing(null); // back to normal selection
+  };
+
+  // GLB files chosen from this computer: shown from the file itself (a local link) until the room is saved.
+  const localFiles = useRef(new Map<string, File>());
+  const uploadLocal = async (list: PlacedItem[], geo: PlanGeometry): Promise<{ items: PlacedItem[]; geometry: PlanGeometry }> => {
+    const local = [...new Set(list.map((i) => i.glbUrl).filter(isLocal))];
+    const rugs = (geo.rugs ?? []).filter((r) => isLocal(r.image_url));
+    if (!local.length && !rugs.length) return { items: list, geometry: geo };
+    if (!collectionId) throw new Error(t("These 3D files can only be saved in a room collection."));
+    const file = (url: string) => {
+      const f = localFiles.current.get(url);
+      if (!f) throw new Error(t("A 3D file added before reloading the page is gone: add it again."));
+      return f;
+    };
+    const done = new Map<string, { id: string; glb_url: string }>();
+    for (const url of local) {
+      const { model } = await addGlb(collectionId, file(url), list.find((i) => i.glbUrl === url)!.title, false);
+      done.set(url, { id: model.id, glb_url: model.glb_url });
+    }
+    const images = new Map<string, string>();
+    for (const r of rugs) if (!images.has(r.image_url)) images.set(r.image_url, await uploadPublicFile("", file(r.image_url), `collections/${collectionId}/carpets`));
+    const items = list.map((i) => (done.has(i.glbUrl) ? { ...i, modelId: done.get(i.glbUrl)!.id, glbUrl: done.get(i.glbUrl)!.glb_url } : i));
+    const geometry = { ...geo, rugs: (geo.rugs ?? []).map((r) => (images.has(r.image_url) ? { ...r, image_url: images.get(r.image_url)! } : r)) };
+    setItems(items);
+    setGeometry(geometry);
+    return { items, geometry };
+  };
+  /** The room rebuilt at a new size (a plan made from dimensions): furniture keeps its size and place, pulled inside
+   * the new walls if it would be outside. Returns the new room. */
+  const resizeRoom = async (width: number, depth: number, height: number, list: PlacedItem[] = items): Promise<PlanGeometry | null> => {
+    if (!geometry) return null;
+    const room = await createRoomFromDimensions({ width, depth, height, wall_thickness: geometry.wall_thickness || 0.12, name: planName });
+    const next = { ...room, rugs: geometry.rugs, wall_paints: geometry.wall_paints, floor_paints: geometry.floor_paints };
+    setGeometry(next);
+    const inside = list.map((i) => ({ ...i, x: Math.min(Math.max(i.x, i.width_m / 2), Math.max(i.width_m / 2, width - i.width_m / 2)), z: Math.min(Math.max(i.z, i.depth_m / 2), Math.max(i.depth_m / 2, depth - i.depth_m / 2)) }));
+    setItems(applyWarnings(inside, next));
+    return next;
+  };
+  const roomSize = (geo: PlanGeometry) => {
+    const pts = (geo.rooms ?? []).flatMap((r) => r.polygon);
+    if (!pts.length) return { width: geo.extents?.width ?? 4, depth: geo.extents?.depth ?? 4 };
+    return { width: Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0])), depth: Math.max(...pts.map((p) => p[1])) - Math.min(...pts.map((p) => p[1])) };
+  };
+  // Only a room made from dimensions (one rectangle) is rebuilt at another size; a plan from a drawing keeps its walls.
+  const resizable = Boolean(geometry && geometry.source === "dimensions" && (geometry.rooms ?? []).length <= 1);
+  /** Fit to furniture: the room just around everything in it (a walkway all round), furniture moved with it. */
+  const fitRoomToFurniture = async () => {
+    if (!geometry || !items.length) return;
+    const pieces = items.map((i) => {
+      const a = (i.rotation_y * Math.PI) / 180;
+      return { width: Math.abs(Math.cos(a)) * i.width_m + Math.abs(Math.sin(a)) * i.depth_m, depth: Math.abs(Math.sin(a)) * i.width_m + Math.abs(Math.cos(a)) * i.depth_m, height: i.height_m, centre: [i.x, i.z] as [number, number], bottom: i.y ?? 0 };
+    });
+    const a = arrangement(pieces);
+    await resizeRoom(a.width, a.depth, Math.max(geometry.height || 2.8, a.height), items.map((i, k) => ({ ...i, x: a.places[k].x, z: a.places[k].z })));
+  };
+
+  /** GLB files into the room: read here (size from the file), nothing uploaded until the room is saved. Pieces cut
+   * from one assembled room keep that room's arrangement and the room is sized around it; separate pieces take free
+   * spots, the room growing first when they would not fit. */
+  const addLocalGlbs = async (files: File[]): Promise<string[]> => {
+    if (!geometry) return [];
+    const read: { glb: LocalGlb; model: CatalogModel }[] = [];
+    const problems: string[] = [];
+    for (const file of files) {
+      try {
+        const glb = await readLocalGlb(file);
+        localFiles.current.set(glb.url, file);
+        read.push({ glb, model: { id: `local-${crypto.randomUUID()}`, title: glb.title, width_m: glb.width, height_m: glb.height, depth_m: glb.depth, glb_url: glb.url, thumbnail: null, company_id: "", company: "", category: "furniture" } });
+      } catch (e) {
+        problems.push(`${file.name}: ${(e as Error).message}`);
+      }
+    }
+    if (!read.length) return problems;
+    const pieces = read.map(({ glb }) => glb);
+    try {
+      if (resizable && !items.length && sharesOrigin(pieces)) {
+        const a = arrangement(pieces);
+        const placed = read.map(({ model }, k) => {
+          const item = itemFor(model, a.places[k].x, a.places[k].z, 0, { width: model.width_m!, height: model.height_m!, depth: model.depth_m! });
+          return item ? ({ ...item, y: a.places[k].y, stretch: true } as PlacedItem) : null;
+        }).filter((i): i is PlacedItem => Boolean(i));
+        const room = await resizeRoom(a.width, a.depth, Math.max(geometry.height || 2.8, a.height), []);
+        if (room) {
+          pushHistory(applyWarnings(placed, room));
+          setSelectedId(null);
+        }
+        return problems;
+      }
+      const grown = resizable ? roomFor([...items.map((i) => ({ width: i.width_m, depth: i.depth_m })), ...pieces], roomSize(geometry)) : null;
+      const room = grown ? await resizeRoom(grown.width, grown.depth, geometry.height || 2.8) : geometry;
+      addModels(read.map((r) => r.model), room ?? geometry, { stretch: true }); // their own files: each side set on its own
+    } catch (e) {
+      problems.push((e as Error).message);
+    }
+    return problems;
+  };
+  /** A carpet from a photo: laid on the floor like a catalogue carpet (it follows the mouse, a click lays it); the
+   * image is uploaded when the room is saved. */
+  const addCarpetImage = (file: File, width: number, length: number) => {
+    const url = URL.createObjectURL(file);
+    localFiles.current.set(url, file);
+    cancelRug();
+    setPlacing(null);
+    setBrush(null);
+    setRugDraft({ rug: { id: crypto.randomUUID(), carpetId: `local-${crypto.randomUUID()}`, name: file.name.replace(/\.[^.]+$/, ""), image_url: url, width, length, rotation: 0, price: null, price_unit: "item" } });
+  };
+
+  /** A piece turned (keys, buttons): next to a wall it must not be pushed through, so it is nudged to the nearest
+   * spot inside. */
+  const rotateItem = (id: string, rotation: { rotation_y: number; rotation_x: number; rotation_z?: number }) => {
+    if (!geometry) return;
+    setItems((list) =>
+      applyWarnings(
+        list.map((item) => {
+          if (item.instanceId !== id) return item;
+          const turned = { ...item, ...rotation };
+          if (insideWalls(turned, geometry)) return turned;
+          const spot = nearestValidSpot(turned, geometry, []);
+          return spot ? { ...turned, ...spot } : turned;
+        }),
+        geometry,
+      ),
+    );
+  };
+  // Design D: in a room collection the selected piece shows the compact panel; More (or Edit model) opens the full one.
+  const [fullFor, setFullFor] = useState<string | null>(null);
+
+  /** Several models into the room at once (uploaded files): each at the nearest free spot from the room's centre,
+   * one undo step; the last one selected (drag to move it, its corner handle to resize it). */
+  const addModels = (models: CatalogModel[], room: PlanGeometry | null = geometry, extra: Partial<PlacedItem> = {}) => {
+    const geometry = room;
+    if (!geometry || !models.length) return;
+    const pts = (geometry.rooms ?? []).flatMap((r) => r.polygon);
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : (geometry.extents?.width ?? 4) / 2;
+    const cz = zs.length ? (Math.min(...zs) + Math.max(...zs)) / 2 : (geometry.extents?.depth ?? 4) / 2;
+    const added: PlacedItem[] = [];
+    for (const model of models) {
+      const dims = catalogDimensions(model);
+      const item = dims && itemFor(model, cx, cz, 0, { width: dims.width, height: dims.height, depth: dims.depth ?? 0.5 });
+      if (!item) continue;
+      const spot = nearestValidSpot(item, geometry, [...items, ...added]);
+      added.push({ ...(spot ? { ...item, x: spot.x, z: spot.z } : item), ...extra }); // no free spot: in the middle, flagged by the checks
+    }
+    if (!added.length) return;
+    pushHistory(applyWarnings([...items, ...added], geometry));
+    setSelectedId(added[added.length - 1].instanceId);
+    setPlacing(null);
   };
 
   const applyPaint = (field: "wall_paints" | "floor_paints", key: string) => {
@@ -587,15 +747,30 @@ export function PlanLayout() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const [collectionParam] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("collection")));
+  // The open plan is a room collection's room however it was opened (its link, Your plans, the last plan): found by plan.
+  const [collectionOf, setCollectionOf] = useState<{ plan: string; id: string } | null>(null);
+  useEffect(() => {
+    if (!planId || !signedIn) return;
+    let live = true;
+    myCollections().then((list) => {
+      const own = list.find((c) => c.plan_id === planId);
+      if (live && own) setCollectionOf({ plan: planId, id: own.id });
+    }, () => undefined);
+    return () => { live = false; };
+  }, [planId, signedIn]);
+  const collectionId = collectionParam ?? (collectionOf?.plan === planId ? collectionOf.id : null);
   const snapshot = geometry ? JSON.stringify([planName, planGeometry(geometry), items]) : null;
   const dirty = Boolean(snapshot && snapshot !== savedSnapshot);
 
   // Saves run one after another, so a new plan's id is used by every later save.
   const store = (name: string, allow: boolean) => {
     if (!geometry) return Promise.reject(new Error(t("Nothing to save yet.")));
-    const body = { name, source: geometry.source, geometry: planGeometry(geometry), items, warnings: allWarnings, allow_invalid: allow };
-    const stored = JSON.stringify([body.name, body.geometry, body.items]);
     const run = saveChain.current.then(async () => {
+      // 3D files added from this computer are uploaded now (once each, checked by the server), then saved with the room.
+      const saving = await uploadLocal(items, geometry);
+      const body = { name, source: saving.geometry.source, geometry: planGeometry(saving.geometry), items: saving.items, warnings: allWarnings, allow_invalid: allow };
+      const stored = JSON.stringify([body.name, body.geometry, body.items]);
       const saved = await savePlan(body, planIdRef.current ?? undefined);
       planIdRef.current = saved.id;
       setSavedSnapshot(stored);
@@ -634,21 +809,6 @@ export function PlanLayout() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const exportGlb = async () => {
-    setBusy(t("Exporting…"));
-    try {
-      if (planId) {
-        const blob = await exportRoomGlb(planId);
-        downloadBlob(blob, `${planName}-room.glb`);
-      }
-      // Room GLB from the API is dimensionally accurate. Furnished export is the in-browser scene when available.
-      setBusy(null);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-      setBusy(null);
-    }
-  };
-
   // ?design=<id> (the editor's "View in 3D planner"): once a room is open, that customised model follows the mouse
   // to be placed (its latest saved version). Read once, then dropped from the address.
   const pendingDesign = useRef<string | null>(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("design"));
@@ -673,7 +833,7 @@ export function PlanLayout() {
   }, [geometry, t]);
 
   return (
-    <div className="flex h-dvh flex-col bg-slate-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-100">
       <Header
         vendor={vendor}
         actions={
@@ -704,9 +864,8 @@ export function PlanLayout() {
                   return;
                 }
                 leavingToSave.current = true;
-                window.location.href = `/login?next=${encodeURIComponent("/plan?resume=1")}`;
+                window.location.assign(`/login?next=${encodeURIComponent("/plan?resume=1")}`);
               }}
-              onExport={() => void exportGlb()}
               onNew={() => {
                 setGeometry(null);
                 setDraft(null);
@@ -722,7 +881,11 @@ export function PlanLayout() {
           ) : undefined
         }
       />
-      {geometry && (
+      {/* ?collection=<id>: this plan is a room collection's room (lib/collections): save it into the collection. */}
+      {collectionId && geometry && <CollectionBar id={collectionId} save={() => save(planName.trim() || t("Untitled plan"), allowInvalid)}
+        status={saveStatus === "saving" || saveStatus === "failed" ? saveStatus : dirty ? "dirty" : saveStatus} />}
+      {/* A room collection is saved to the collection (its bar), not to My designs. */}
+      {geometry && !collectionId && (
         <div className="flex justify-end border-b border-slate-200 bg-white px-3 py-1">
           <SaveToDesigns
             signedIn={signedIn}
@@ -829,7 +992,7 @@ export function PlanLayout() {
           {/* Phones: the catalogue is a slide-in drawer over the plan (open with the Catalogue button). */}
           {catalogOpen && <div className="fixed inset-0 z-30 bg-slate-900/30 md:hidden" onClick={() => setCatalogOpen(false)} aria-hidden />}
           <div
-            className={`relative flex w-72 shrink-0 flex-col border-e border-slate-200 bg-white max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:z-40 max-md:w-[min(20rem,88vw)] max-md:shadow-2xl max-md:transition-transform max-md:duration-200 ${
+            className={`relative flex ${collectionId ? "w-[340px]" : "w-72"} shrink-0 flex-col border-e border-slate-200 bg-white max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:z-40 max-md:w-[min(20rem,88vw)] max-md:shadow-2xl max-md:transition-transform max-md:duration-200 ${
               catalogOpen ? "" : "max-md:-translate-x-full rtl:max-md:translate-x-full"
             }`}
           >
@@ -855,53 +1018,75 @@ export function PlanLayout() {
                 <X className="size-5" />
               </button>
             </div>
-            {/* Catalogue type: a radio group (2 × 2) so all four always fit; arrow keys move between them. */}
-            <div
-              role="radiogroup"
-              aria-label={t("Catalogue")}
-              className="m-3 mb-0 grid shrink-0 grid-cols-2 gap-1.5"
-              onKeyDown={(event) => {
-                const order = (["models", "paints", "carpets", "windows"] as const).filter(kindEnabled);
-                const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-                if (!step) return;
-                event.preventDefault();
-                const next = order[(order.indexOf(tab) + step + order.length) % order.length];
-                chooseTab(next);
-                (event.currentTarget.querySelector(`[data-tab="${next}"]`) as HTMLElement | null)?.focus();
-              }}
-            >
-              {(
-                [
-                  ["models", "Furniture", Armchair],
-                  ["paints", "Paint", PaintRoller],
-                  ["carpets", "Carpets", RectangleHorizontal],
-                  ["windows", "Windows", AppWindow],
-                ] as const
-              ).filter(([id]) => kindEnabled(id)).map(([id, label, Icon]) => {
-                const on = tab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    data-tab={id}
-                    tabIndex={on ? 0 : -1}
-                    onClick={() => chooseTab(id)}
-                    className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-start text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 ${
-                      on ? "border-brand-amber/60 bg-brand-amber-soft/60 text-brand-navy shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                    }`}
-                  >
-                    <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${on ? "border-brand-amber bg-brand-amber" : "border-slate-300 bg-white"}`} aria-hidden>
-                      {on && <span className="size-1.5 rounded-full bg-white" />}
-                    </span>
-                    <Icon className={`size-4 shrink-0 ${on ? "text-brand-amber" : "text-slate-400"}`} aria-hidden />
-                    <span className="truncate">{t(label)}</span>
+            {/* Page 1 · Room card in sidebar: the room's size first, always in view. */}
+            {collectionId && (
+              <div className="shrink-0 px-6 pt-5">
+                <RoomSize room={{ ...roomSize(geometry), height: geometry.height || 2.8 }} resizable={resizable}
+                  onResize={(w, d, h) => resizeRoom(w, d, h).then(() => undefined)} onFit={fitRoomToFurniture} />
+              </div>
+            )}
+            {collectionId ? (
+              // A room collection's panel has three tabs (its pieces, paint, carpets from photos).
+              <div role="tablist" aria-label={t("Catalogue")} className="mx-6 mt-5 grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-[#F1F2F4] p-1">
+                {([["models", "Furniture"], ["paints", "Paint"], ["carpets", "Carpets"]] as const).map(([id, label]) => (
+                  <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => chooseTab(id)}
+                    className={`h-10 cursor-pointer rounded-[9px] text-sm transition ${tab === id ? "bg-white font-semibold text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-[#4B5563] hover:text-[#111827]"}`}>
+                    {t(label)}
                   </button>
-                );
-              })}
-            </div>
-            {tab === "models" ? (
+                ))}
+              </div>
+            ) : (
+              // Catalogue type: a radio group (2 × 2) so all four always fit; arrow keys move between them.
+              <div
+                role="radiogroup"
+                aria-label={t("Catalogue")}
+                className="m-3 mb-0 grid shrink-0 grid-cols-2 gap-1.5"
+                onKeyDown={(event) => {
+                  const order = (["models", "paints", "carpets", "windows"] as const).filter(kindEnabled);
+                  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+                  if (!step) return;
+                  event.preventDefault();
+                  const next = order[(order.indexOf(tab) + step + order.length) % order.length];
+                  chooseTab(next);
+                  (event.currentTarget.querySelector(`[data-tab="${next}"]`) as HTMLElement | null)?.focus();
+                }}
+              >
+                {(
+                  [
+                    ["models", "Furniture", Armchair],
+                    ["paints", "Paint", PaintRoller],
+                    ["carpets", "Carpets", RectangleHorizontal],
+                    ["windows", "Windows", AppWindow],
+                  ] as const
+                ).filter(([id]) => kindEnabled(id)).map(([id, label, Icon]) => {
+                  const on = tab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      data-tab={id}
+                      tabIndex={on ? 0 : -1}
+                      onClick={() => chooseTab(id)}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-start text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 ${
+                        on ? "border-brand-amber/60 bg-brand-amber-soft/60 text-brand-navy shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${on ? "border-brand-amber bg-brand-amber" : "border-slate-300 bg-white"}`} aria-hidden>
+                        {on && <span className="size-1.5 rounded-full bg-white" />}
+                      </span>
+                      <Icon className={`size-4 shrink-0 ${on ? "text-brand-amber" : "text-slate-400"}`} aria-hidden />
+                      <span className="truncate">{t(label)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {tab === "models" && collectionId ? (
+              <CollectionUpload onUpload={addLocalGlbs}
+                items={items} selectedId={selectedId} onSelect={(id) => { setEditing(false); setSelectedId(id); }} />
+            ) : tab === "models" ? (
               <>
               <MyCustomisedModels signedIn={signedIn} activeId={placing?.design?.id ?? null} onPlace={startPlacing} />
               <MyPrivateModels signedIn={signedIn} activeId={placing?.id ?? null} onPlace={startPlacing} />
@@ -928,6 +1113,8 @@ export function PlanLayout() {
                   setFinish({ kind: "paint", paint });
                 }}
               />
+            ) : tab === "carpets" && collectionId ? (
+              <CollectionCarpet onCarpet={addCarpetImage} />
             ) : tab === "carpets" ? (
               <CarpetPicker
                 activeId={rugDraft?.rug.carpetId ?? (finish?.kind === "carpet" ? finish.carpet.id : null)}
@@ -1059,22 +1246,8 @@ export function PlanLayout() {
                       }
                     : undefined
                 }
-                onRotate={(id, rotation) => {
-                  if (!geometry) return;
-                  setItems((list) =>
-                    applyWarnings(
-                      list.map((item) => {
-                        if (item.instanceId !== id) return item;
-                        const turned = { ...item, ...rotation };
-                        // Turning next to a wall must not push it through: nudge to the nearest spot inside.
-                        if (insideWalls(turned, geometry)) return turned;
-                        const spot = nearestValidSpot(turned, geometry, []);
-                        return spot ? { ...turned, ...spot } : turned;
-                      }),
-                      geometry,
-                    ),
-                  );
-                }}
+                onRotate={rotateItem}
+                compactGuide={Boolean(collectionId)}
                 onMove={(id, x, z) => {
                   if (!geometry) return;
                   setItems((list) => applyWarnings(list.map((item) => (item.instanceId === id ? { ...item, x, z } : item)), geometry));
@@ -1095,6 +1268,9 @@ export function PlanLayout() {
                   });
                 }}
                 onDrop={(id) => setItems((list) => settle(list, geometry, [id]))}
+                onResize={(id, size) => setItems((list) => applyWarnings(list.map((item) => (item.instanceId === id
+                  ? { ...item, ...size, sizedByUser: true, catalogSize: item.catalogSize ?? { width: item.width_m, height: item.height_m, depth: item.depth_m } }
+                  : item)), geometry))}
               />
             </div>
 
@@ -1369,7 +1545,45 @@ export function PlanLayout() {
               onUpdate={(patch) => pushHistory(applyWarnings(items.map((i) => (i.instanceId === selectedItem.instanceId ? { ...i, ...patch } : i)), geometry!))}
             />
           )}
-          {!detail && !finish && selectedItem && (
+          {!detail && !finish && selectedItem && collectionId && !editing && fullFor !== selectedItem.instanceId && (
+            <CompactItemPanel
+              key={selectedItem.instanceId}
+              item={selectedItem}
+              swatch={swatch(selectedItem.modelId || selectedItem.instanceId)}
+              onClose={() => setSelectedId(null)}
+              onPatch={(patch) => {
+                if (!geometry) return;
+                setItems((list) => applyWarnings(list.map((item) => (item.instanceId === selectedItem.instanceId ? { ...item, ...patch } : item)), geometry));
+              }}
+              onTurn={(axis, step) => rotateItem(selectedItem.instanceId, turned(selectedItem, axis, step))}
+              onUpright={() => rotateItem(selectedItem.instanceId, { rotation_y: selectedItem.rotation_y, rotation_x: 0, rotation_z: 0 })}
+              onDuplicate={() => {
+                if (!geometry) return;
+                const copy: PlacedItem = { ...structuredClone(selectedItem), instanceId: crypto.randomUUID(), x: selectedItem.x + 0.4, designId: undefined, warnings: [] };
+                pushHistory(applyWarnings([...items, copy], geometry));
+                setSelectedId(copy.instanceId);
+              }}
+              onReset={() => {
+                if (!geometry) return;
+                const size = selectedItem.catalogSize ?? { width: selectedItem.width_m, height: selectedItem.height_m, depth: selectedItem.depth_m };
+                pushHistory(applyWarnings(items.map((i) => (i.instanceId === selectedItem.instanceId
+                  ? { ...i, width_m: size.width, height_m: size.height, depth_m: size.depth, sizedByUser: false, rotation_x: 0, rotation_z: 0, materialEdits: {}, partPoses: {}, surfaceMaterials: [] }
+                  : i)), geometry));
+              }}
+              onDelete={() => {
+                pushHistory(items.filter((i) => i.instanceId !== selectedItem.instanceId));
+                setSelectedId(null);
+              }}
+              onMore={() => setFullFor(selectedItem.instanceId)}
+              onEdit={() => {
+                editSnap.current = structuredClone(selectedItem);
+                setPlacing(null);
+                setBrush(null);
+                setEditing(true);
+              }}
+            />
+          )}
+          {!detail && !finish && selectedItem && !(collectionId && !editing && fullFor !== selectedItem.instanceId) && (
             <PlacedItemEditor
               key={selectedItem.instanceId}
               item={selectedItem}
@@ -1609,5 +1823,220 @@ function WalkRoomBanner({ onCancel }: { onCancel: () => void }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** Design A · Focused workspace: the bar under the header for a room collection's room. The way back (Room
+ * collections / its name), whether it is saved, then its photos, the collection page and Save to collection (the plan
+ * saved, its own 3D files uploaded, then snapshotted as the collection's next version; refused when someone saved
+ * the collection meanwhile). */
+function CollectionBar({ id, save, status }: { id: string; save: () => Promise<string | null>; status: "saving" | "saved" | "failed" | "dirty" | null }) {
+  const t = useT();
+  const [state, setState] = useState<{ busy?: boolean; error?: string | null; saved?: number; base?: number }>({});
+  const [collection, setCollection] = useState<Collection | null>(null);
+  const [photos, setPhotos] = useState(false);
+  useEffect(() => {
+    getCollection(id).then((c) => { setCollection(c); setState({ base: c.version_count }); }, (e: Error) => setState({ error: e.message }));
+  }, [id]);
+  const run = async () => {
+    setState((s) => ({ ...s, busy: true, error: null }));
+    const problem = await save();
+    if (problem) return setState((s) => ({ ...s, busy: false, error: problem }));
+    try {
+      const c = await saveCollectionVersion(id, state.base ?? 0);
+      setState((s) => ({ ...s, busy: false, base: c.version_count, saved: c.version_count }));
+    } catch (e) {
+      setState((s) => ({ ...s, busy: false, error: (e as Error).message }));
+    }
+  };
+  const count = collection ? new Set([collection.thumbnail_url, ...collection.reference_images].filter(Boolean)).size : 0;
+  const shown = state.busy ? "saving" : status;
+  const ghost = "inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-[#E6E2DA] bg-white px-3.5 text-sm text-[#1F2A3D] hover:bg-slate-50";
+  return (
+    <div className="border-b border-[#E6E2DA] bg-white px-6 py-2.5">
+      <div className="flex flex-wrap items-center gap-4">
+        <nav aria-label={t("Room collection")} className="flex items-center gap-2 text-sm text-[#5A6476]">
+          <Link href="/collections" className="hover:text-[#1F2A3D]">{t("Room collections")}</Link>
+          <span aria-hidden>/</span>
+          <span className="text-base font-semibold text-[#1F2A3D]">{collection?.name ?? "…"}</span>
+        </nav>
+        {shown === "saved" && !state.error && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#E7F4EC] px-2.5 py-0.5 text-xs text-[#1E6B3A]"><Check className="size-3.5" aria-hidden />{t("Saved")}</span>
+        )}
+        {shown === "dirty" && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs text-amber-800">{t("Unsaved changes")}</span>}
+        {shown === "saving" && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600"><Loader2 className="size-3.5 animate-spin" aria-hidden />{t("Saving…")}</span>}
+        {state.saved ? <span className="text-xs text-[#1E6B3A]">{t("Saved as version {n}", { n: state.saved })}</span> : null}
+        {state.error && <span className="max-w-md truncate text-xs text-red-700" title={state.error}>{t(state.error)}</span>}
+        <span className="flex-1" />
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setPhotos((v) => !v)} aria-expanded={photos} className={ghost}>
+            <ImageIcon className="size-4" aria-hidden />{t("Room photos")} · {count}
+          </button>
+          <Link href={`/collections/${id}`} className={ghost}>{t("View collection")}</Link>
+          <button type="button" onClick={run} disabled={state.busy} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[#1F2A3D] px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+            {state.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{t("Save to collection")}
+          </button>
+        </div>
+      </div>
+      {photos && collection && (
+        <div className="mt-2.5 rounded-xl border border-[#E6E2DA] bg-[#FBFAF7] p-3">
+          <RoomPhotos collection={collection} onChange={(next) => setCollection({ ...collection, ...next })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A colour per piece (its swatch in the list), steady for the same piece. */
+function swatch(id: string) {
+  const palette = ["#4F5D73", "#6B7A90", "#8C6A48", "#C98B6B", "#7A8F6E", "#B07D62", "#5E6E8C", "#9C7B5B"];
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return palette[h % palette.length];
+}
+
+/** Design A's furniture tab for a room collection: the room's size, the pieces' own 3D files (drop them on the upload
+ * row or choose them), and the pieces in the room (a click selects one: then move, turn or resize it). */
+function CollectionUpload({ onUpload, items, selectedId, onSelect }: {
+  onUpload: (files: File[]) => Promise<string[]>;
+  items: PlacedItem[]; selectedId: string | null; onSelect: (id: string) => void;
+}) {
+  const t = useT();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const [problems, setProblems] = useState<string[]>([]);
+  const add = (files: File[]) => {
+    const glbs = files.filter((f) => /\.glb$/i.test(f.name));
+    if (!glbs.length) return;
+    setBusy(true);
+    void onUpload(glbs).then(setProblems).finally(() => setBusy(false));
+  };
+  const pieces = items.filter((i) => i.category !== "door");
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-6 py-5">
+      {/* Design D: one compact upload button (files may be dropped on it too). */}
+      <button type="button" disabled={busy} onClick={() => input.current?.click()}
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); add([...e.dataTransfer.files]); }}
+        title={t("Drop GLB files here or choose them from your device")}
+        className={`flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed text-sm text-[#1F2A3D] transition disabled:cursor-not-allowed disabled:opacity-60 ${over ? "border-brand-amber bg-amber-50" : "border-[#CFC8BA] bg-[#FBFAF7] hover:border-brand-amber"}`}>
+        {busy ? <Loader2 className="size-[18px] animate-spin text-brand-amber" /> : <Upload className="size-[18px]" aria-hidden />}{t("Upload GLB models")}
+      </button>
+      <input ref={input} type="file" accept=".glb,model/gltf-binary" multiple hidden
+        onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; add(files); }} />
+      {problems.length > 0 && <ul className="space-y-1 text-xs text-red-700">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[15px] font-semibold text-[#1F2A3D]">{t("In the room")}</h2>
+          <span className="text-xs text-[#5A6476]">{t("{n} pieces", { n: pieces.length })}</span>
+        </div>
+        {pieces.length === 0 && <p className="text-xs text-[#5A6476]">{t("Upload your 3D models: they appear here and in the room.")}</p>}
+        <ul className="flex flex-col gap-2">
+          {pieces.map((i) => {
+            const on = i.instanceId === selectedId;
+            return (
+              <li key={i.instanceId}>
+                <button type="button" onClick={() => onSelect(i.instanceId)} aria-pressed={on}
+                  className={`flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-[10px] border px-2.5 text-start text-[#1F2A3D] transition ${on ? "border-[#E8A54F] bg-[#FFF6EC]" : "border-[#E6E2DA] bg-white hover:border-[#CFC8BA]"}`}>
+                  <span className="h-3.5 w-[18px] shrink-0 rounded" style={{ background: swatch(i.modelId || i.instanceId) }} aria-hidden />
+                  <span dir="auto" className="min-w-0 flex-1 truncate text-[13px]" title={i.title}>{i.title}</span>
+                  <span dir="ltr" className="shrink-0 text-[11px] tabular-nums text-[#5A6476]">{i.width_m.toFixed(2)} × {i.depth_m.toFixed(2)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+/** Design A's carpets tab for a room collection: a carpet from its photo, laid on the floor with a click. */
+function CollectionCarpet({ onCarpet }: { onCarpet: (file: File, width: number, length: number) => void }) {
+  const t = useT();
+  const carpet = useRef<HTMLInputElement>(null);
+  const [rug, setRug] = useState({ width: 2, length: 3 });
+  const field = "mt-1 h-10 w-full rounded-lg border border-[#E6E2DA] px-2.5 text-sm text-[#1F2A3D]";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5">
+      <h2 className="text-[15px] font-semibold text-[#1F2A3D]">{t("Add a carpet (image)")}</h2>
+      <div className="grid grid-cols-2 gap-2">
+        {(["width", "length"] as const).map((k) => (
+          <label key={k} className="text-xs text-[#5A6476]">
+            {t(k === "width" ? "Width" : "Length")} ({t("m")})
+            <input type="number" step={0.1} min={0.3} max={12} value={rug[k]} onChange={(e) => setRug((r) => ({ ...r, [k]: Number(e.target.value) }))} className={field} />
+          </label>
+        ))}
+      </div>
+      <button type="button" onClick={() => carpet.current?.click()} disabled={!(rug.width > 0 && rug.length > 0)}
+        className="flex cursor-pointer items-center gap-3 rounded-xl border-[1.5px] border-dashed border-[#CFC8BA] bg-[#FBFAF7] p-4 text-start text-[#1F2A3D] hover:border-brand-amber disabled:cursor-not-allowed disabled:opacity-60">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-[#E6E2DA] bg-white"><ImageIcon className="size-5" aria-hidden /></span>
+        <span className="flex flex-col gap-0.5">
+          <span className="text-sm font-semibold">{t("Choose the carpet's photo")}</span>
+          <span className="text-xs text-[#5A6476]">{t("Then click the floor to lay it (2D or 3D); click it again to move it.")}</span>
+        </span>
+      </button>
+      <input ref={carpet} type="file" accept="image/jpeg,image/png,image/webp" hidden
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onCarpet(f, rug.width, rug.length); }} />
+    </div>
+  );
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** Page 1's room card: the room's width, depth and height with its floor area (a room made from dimensions is rebuilt
+ * at the new size; furniture keeps its size and is moved inside the new walls), Apply and Fit to furniture. */
+function RoomSize({ room, resizable, onResize, onFit }: {
+  room: { width: number; depth: number; height: number }; resizable: boolean;
+  onResize: (width: number, depth: number, height: number) => Promise<void>; onFit: () => Promise<void>;
+}) {
+  const t = useT();
+  const shown = { width: round2(room.width), depth: round2(room.depth), height: round2(room.height) };
+  const [draft, setDraft] = useState<typeof shown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const value = draft ?? shown;
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try { await work(); setDraft(null); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <section aria-labelledby="room-size" className="flex flex-col gap-3.5 rounded-[14px] border border-[#E5E7EB] p-4 text-[#111827]">
+      <div className="flex items-center justify-between">
+        <h2 id="room-size" className="text-base font-bold">{t("Room size")}</h2>
+        <span dir="ltr" className="rounded-full bg-[#F7F7F8] px-2.5 py-0.5 text-[13px] tabular-nums text-[#374151]">{(value.width * value.depth).toFixed(1)} m²</span>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {(["width", "depth", "height"] as const).map((k) => (
+          <label key={k} className="flex flex-col gap-1 text-xs font-semibold text-[#374151]">
+            {t(k === "width" ? "Width" : k === "depth" ? "Depth" : "Height")}
+            <span className={`flex h-11 items-center rounded-[10px] border border-[#E5E7EB] bg-[#F7F7F8] px-2.5 focus-within:border-brand-amber ${resizable ? "" : "opacity-70"}`}>
+              <input type="number" step={0.1} min={k === "height" ? 2 : 1} max={k === "height" ? 6 : 30} dir="ltr" value={value[k]} disabled={!resizable}
+                onChange={(e) => setDraft({ ...value, [k]: Number(e.target.value) })}
+                className="min-w-0 flex-1 border-0 bg-transparent text-center text-base font-semibold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+              <span className="text-xs font-normal text-[#6B7280]">{t("m")}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {resizable ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={busy || !draft} onClick={() => void run(() => onResize(value.width, value.depth, value.height))}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] bg-[#1F2A44] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+              {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{t("Apply")}
+            </button>
+            <button type="button" disabled={busy} onClick={() => void run(onFit)}
+              className="min-h-11 cursor-pointer rounded-[10px] border border-[#E5E7EB] bg-white text-sm font-semibold text-[#1F2A44] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{t("Fit to furniture")}</button>
+          </div>
+          <p className="text-xs leading-normal text-[#6B7280]">{t("Furniture keeps its size; pieces outside the walls are moved inside.")}</p>
+        </>
+      ) : (
+        <p className="text-xs leading-normal text-[#6B7280]">{t("This room comes from a drawing: change its walls in the room editor.")}</p>
+      )}
+      {error && <p className="text-xs text-red-700">{t(error)}</p>}
+    </section>
   );
 }

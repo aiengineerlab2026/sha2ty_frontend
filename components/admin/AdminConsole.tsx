@@ -3,13 +3,13 @@
 import { apiFetch } from "@/lib/api";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Box, Check, Clock, Eye, LoaderCircle, LogOut, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
+import { Box, Check, Clock, Eye, LoaderCircle, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReportButton } from "@/components/tasks/ReportButton";
 import { AdminTaskDetail } from "./AdminTaskDetail";
 import { CATEGORY, COMPLAINT_STATUS } from "@/components/tasks/Implementation";
 import { Logo } from "@/components/shatably/Logo";
-import { LanguageSwitch } from "@/components/shatably/Header";
+import { Header } from "@/components/shatably/Header";
 import { AdminWoods } from "./AdminWoods";
 import { AdminModels } from "./AdminModels";
 import { AdminPaintColors } from "./AdminPaintColors";
@@ -80,11 +80,6 @@ export function AdminRequests() {
     }
   };
 
-  const signOut = async () => {
-    await apiFetch("/api/auth/admin-logout", { method: "POST" });
-    router.push("/login");
-  };
-
   const statusOf = (v: VendorProfile): Status => v.status ?? "approved";
   const count = (s: Status | "all") => (vendors ?? []).filter((v) => !v.platform && (s === "all" || statusOf(v) === s)).length;
   // The Sha2ty catalogue vendor is managed above, not approved or suspended here.
@@ -95,18 +90,7 @@ export function AdminRequests() {
 
   return (
     <div className="min-h-dvh bg-slate-50">
-      <header className="sticky top-0 z-10 border-b border-slate-100 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
-          <Logo size={36} label={t("Admin")} />
-          <div className="flex items-center gap-1">
-            <LanguageSwitch />
-            <Button variant="ghost" onClick={() => void signOut()}>
-              <LogOut className="size-4" aria-hidden />
-              {t("Sign out")}
-            </Button>
-          </div>
-        </div>
-      </header>
+      <Header />
       <main className="mx-auto max-w-6xl px-4 py-8">
         <PlatformCatalog call={call} />
         <div className="mt-6"><VisionModelSetting call={call} /></div>

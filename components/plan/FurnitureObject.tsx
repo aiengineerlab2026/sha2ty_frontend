@@ -26,7 +26,10 @@ export function FurnitureObject({
   onPickPart,
   interactive = true,
   onMovable,
+  onPress,
 }: {
+  /** The left button pressed on the model: a drag may start (the viewer moves it while the button is held). */
+  onPress?: () => void;
   item: PlacedItem;
   selected: boolean;
   showDimensions?: boolean;
@@ -54,8 +57,8 @@ export function FurnitureObject({
   // Normalisation depends only on the source and the catalogue size — never on the item's
   // position, rotation, the room or the camera — so dragging/rotating cannot change scale.
   const { object: closed, report } = useMemo(
-    () => normalizeModel(scene, { width: item.width_m, height: item.height_m, ...(item.depth_m > 0 ? { depth: item.depth_m } : {}) }, item.modelId),
-    [scene, item.width_m, item.height_m, item.depth_m, item.modelId],
+    () => normalizeModel(scene, { width: item.width_m, height: item.height_m, ...(item.depth_m > 0 ? { depth: item.depth_m } : {}) }, item.modelId, Boolean(item.stretch)),
+    [scene, item.width_m, item.height_m, item.depth_m, item.modelId, item.stretch],
   );
   // The open state (a wardrobe): its own file, placed exactly like the closed one (same scale, rotation, origin), so
   // switching never moves or resizes the item. Edits and part poses are by part id, the same in both states.
@@ -153,6 +156,8 @@ export function FurnitureObject({
       onClick={
         interactive && !editing
           ? (event) => {
+              // Panning or turning the view across a model is not a click: it never selects it.
+              if (event.delta > DRAG) return;
               // The selected item: a click on a door, drawer or its handle opens / closes it instead.
               if (selected && toggleHit(animSlots, movable, event, (id) => onMovable?.({ toggle: id }))) return;
               event.stopPropagation();
@@ -160,11 +165,18 @@ export function FurnitureObject({
             }
           : undefined
       }
+      // Only the selected model is moved by dragging it; a drag that starts on any other model pans / turns the view.
+      onPointerDown={interactive && !editing && onPress && selected ? (event) => {
+        if (event.button !== 0) return; // only the left button moves furniture
+        if (selected && toggleHit(animSlots, movable, event, () => undefined)) return; // a door or drawer is clicked, not dragged
+        event.stopPropagation();
+        onPress();
+      } : undefined}
       onPointerMove={selected && interactive && !editing && movable ? (event) => hoverHit(animSlots, movable, lit, event) : undefined}
       onPointerOut={movable ? () => hoverHit(animSlots, movable, lit, null) : undefined}
     >
       {/* Tilt about the model's own X through its base centre, lifted so no corner goes below the floor. */}
-      <group position={[0, tilted(size, item.rotation_x).lift, 0]} rotation={[((item.rotation_x ?? 0) * Math.PI) / 180, 0, 0]}>
+      <group position={[0, tilted(size, item.rotation_x, item.rotation_z).lift, 0]} rotation={[((item.rotation_x ?? 0) * Math.PI) / 180, 0, ((item.rotation_z ?? 0) * Math.PI) / 180]}>
         <primitive
           object={object}
           onClick={

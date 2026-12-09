@@ -16,16 +16,26 @@ type Sized = Pick<PlacedItem, "width_m" | "height_m" | "depth_m" | "size">;
  * item's local z, and how far it must be lifted so its lowest corner touches the floor.
  * (three.js rotation.x: y' = y·cos − z·sin, z' = y·sin + z·cos.)
  */
-export function tilted(size: { width: number; height: number; depth: number }, deg = 0) {
-  const t = (deg * Math.PI) / 180;
-  const c = Math.abs(Math.cos(t));
-  const s = Math.abs(Math.sin(t));
+/** A box standing on its base centre, tilted `deg` about its own X axis and `degZ` about its own Z axis (three.js
+ * Euler XYZ, as drawn): the size it then takes up, where its footprint centre moved (`shift` along z, `shiftX` along
+ * x) and how far it must be lifted so no corner goes below the floor. Measured from its eight corners. */
+export function tilted(size: { width: number; height: number; depth: number }, deg = 0, degZ = 0) {
+  const [a, b] = [(deg * Math.PI) / 180, (degZ * Math.PI) / 180];
+  const [ca, sa, cb, sb] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  for (const x of [-size.width / 2, size.width / 2]) for (const y of [0, size.height]) for (const z of [-size.depth / 2, size.depth / 2]) {
+    // Rz first, then Rx (Euler XYZ applied to a vector).
+    const x1 = x * cb - y * sb, y1 = x * sb + y * cb;
+    xs.push(x1);
+    ys.push(y1 * ca - z * sa);
+    zs.push(y1 * sa + z * ca);
+  }
+  const span = (v: number[]) => Math.max(...v) - Math.min(...v);
   return {
-    width: size.width,
-    height: size.height * c + size.depth * s,
-    depth: size.height * s + size.depth * c,
-    shift: (size.height * Math.sin(t)) / 2,
-    lift: (size.depth / 2) * s,
+    width: span(xs), height: span(ys), depth: span(zs),
+    shift: (Math.max(...zs) + Math.min(...zs)) / 2,
+    shiftX: (Math.max(...xs) + Math.min(...xs)) / 2,
+    lift: -Math.min(...ys) + 0, // + 0: never -0
   };
 }
 
@@ -37,7 +47,7 @@ export function physicalSize(item: Sized) {
   return item.size ?? { width: item.width_m, height: item.height_m, depth: item.depth_m };
 }
 
-type Footprinted = Pick<PlacedItem, "x" | "z" | "width_m" | "height_m" | "depth_m" | "rotation_y" | "rotation_x" | "size" | "shape" | "arm_m">;
+type Footprinted = Pick<PlacedItem, "x" | "z" | "width_m" | "height_m" | "depth_m" | "rotation_y" | "rotation_x" | "rotation_z" | "size" | "shape" | "arm_m">;
 
 const isL = (item: Pick<PlacedItem, "shape">) => item.shape === "l_left" || item.shape === "l_right";
 
@@ -86,14 +96,14 @@ export function footprintCorners(item: Footprinted): Pt[] {
     const size = physicalSize(item);
     return lLocal(size.width, size.depth, armOf(item), item.shape as "l_left" | "l_right").outline.map(place(item));
   }
-  const t = tilted(physicalSize(item), item.rotation_x);
+  const t = tilted(physicalSize(item), item.rotation_x, item.rotation_z);
   const hw = t.width / 2;
   const hd = t.depth / 2;
   return [
-    [-hw, t.shift - hd],
-    [hw, t.shift - hd],
-    [hw, t.shift + hd],
-    [-hw, t.shift + hd],
+    [t.shiftX - hw, t.shift - hd],
+    [t.shiftX + hw, t.shift - hd],
+    [t.shiftX + hw, t.shift + hd],
+    [t.shiftX - hw, t.shift + hd],
   ].map(([x, z]) => {
     const p = rotateY(x, z, item.rotation_y);
     return { x: p.x + item.x, z: p.z + item.z };
@@ -139,8 +149,8 @@ export function localWarnings(item: PlacedItem, geometry: PlanGeometry | null, o
   if (item.category === "door") return []; // stands in a doorway (outside the room outlines); its fit is checked when it is placed
   const warnings: string[] = [];
   // A tilted item's footprint centre moves along its own z: measure the room from there.
-  const size = tilted(physicalSize(item), item.rotation_x);
-  const offset = rotateY(0, size.shift, item.rotation_y);
+  const size = tilted(physicalSize(item), item.rotation_x, item.rotation_z);
+  const offset = rotateY(size.shiftX, size.shift, item.rotation_y);
   const center = { x: item.x + offset.x, z: item.z + offset.z };
   const room = geometry.rooms.find((entry) => insidePolygon(center, entry.polygon));
   if (!room) return [`${item.title} is outside the rooms.`];
@@ -290,12 +300,17 @@ export function slideInsideWalls(item: PlacedItem, to: { x: number; z: number },
   return candidates.reduce((best, c) => (Math.hypot(c.x - to.x, c.z - to.z) < Math.hypot(best.x - to.x, best.z - to.z) ? c : best));
 }
 
-const isTable = (i: Pick<PlacedItem, "category">) => i.category === "table";
-/** What stands on a table top when placed over one: TVs, and lamps small enough for a table (table and bedside lamps,
- * night lights, letter lamps); a floor lamp stays on the floor. */
+// Pieces of the room's own 3D files carry no catalogue category: what they are is read from their names too.
+const SURFACE = /table|desk|console|sideboard|buffet|cabinet|dresser|chest|nightstand|bedside|shelf|shelves|stand|stool|counter|طاولة|ترابيزة|تربيزة|كومود|منضدة|بوفيه|رف|مكتب|كونسول/i;
+const TABLETOP = /lamp|light|vase|tray|book|bowl|basket|candle|clock|plant|pot|sculpture|decor|frame|مصباح|أباجورة|اباجورة|لمبة|إضاءة|فازة|مزهرية|صينية|كتاب|كتب|طبق|سلة|شمعة|ساعة|نبات|تحفة|ديكور/i;
+const isTable = (i: Pick<PlacedItem, "category" | "title">) =>
+  i.category === "table" || (i.category !== "lighting" && SURFACE.test(i.title ?? "") && !TABLETOP.test(i.title ?? "")); // a table lamp is not a table
+/** What stands on a table top when placed over one: TVs, and lamps and table decor small enough for a table (table
+ * and bedside lamps, night lights, letter lamps, vases, trays, books); a floor lamp stays on the floor. */
 export const TABLE_LAMP_MAX = 0.9;
-export const standsOnTables = (i: PlacedItem) =>
-  i.category === "tv" || (i.category === "lighting" && physicalSize(i).height <= TABLE_LAMP_MAX);
+export const liftsOntoTables = (category: string | undefined, title: string | undefined, height: number) =>
+  category === "tv" || ((category === "lighting" || TABLETOP.test(title ?? "")) && height <= TABLE_LAMP_MAX);
+export const standsOnTables = (i: PlacedItem) => liftsOntoTables(i.category, i.title, physicalSize(i).height);
 const onTable = (top: PlacedItem, below: PlacedItem) => standsOnTables(top) && isTable(below);
 
 /** Height of the highest table top under the item's centre, or 0 when it stands on the floor. */
@@ -305,7 +320,7 @@ export function surfaceHeight(item: Pick<PlacedItem, "x" | "z" | "instanceId">, 
     if (t.instanceId === item.instanceId || !isTable(t)) continue;
     const corners = footprintCorners(t).map((c) => [c.x, c.z] as [number, number]);
     if (!insidePolygon({ x: item.x, z: item.z }, corners)) continue;
-    top = Math.max(top, (t.y ?? 0) + tilted(physicalSize(t), t.rotation_x).height);
+    top = Math.max(top, (t.y ?? 0) + tilted(physicalSize(t), t.rotation_x, t.rotation_z).height);
   }
   return top;
 }

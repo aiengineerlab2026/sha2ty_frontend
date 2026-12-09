@@ -1,5 +1,6 @@
 "use client";
 
+import { RotateCcw, RotateCw } from "lucide-react";
 import { assetUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -28,7 +29,7 @@ import {
 } from "three";
 import { catalogDimensions, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import { doorFit, doorways, type Doorway } from "@/lib/plan/doorFit";
-import { clampTilt, cornerSnap, fitWindowOnWall, localWarnings, slideInsideWalls, normalizeYaw, rugWarnings, surfaceHeight, tilted } from "@/lib/plan/placementValidation";
+import { clampTilt, cornerSnap, fitWindowOnWall, liftsOntoTables, localWarnings, slideInsideWalls, normalizeYaw, rugWarnings, surfaceHeight, tilted } from "@/lib/plan/placementValidation";
 import { cameraForView, type CameraView } from "@/lib/plan/coordinateSystem";
 import { FACADE, finishFor, tileSize, wallSides, wallTexture } from "@/lib/plan/roomMaterials";
 import { WalkControls } from "./WalkControls";
@@ -56,6 +57,8 @@ export function FloorPlanViewer({
   onMove,
   onRotate,
   onDrop,
+  onResize,
+  compactGuide = false,
   onItemNormalized,
   paintSurface = null,
   onPaintWall,
@@ -99,9 +102,13 @@ export function FloorPlanViewer({
   onCancelPlacing: () => void;
   onMove: (id: string, x: number, z: number) => void;
   /** Turn (Y) / tilt (X) the furniture being carried, in degrees. */
-  onRotate?: (id: string, rotation: { rotation_y: number; rotation_x: number }) => void;
+  onRotate?: (id: string, rotation: { rotation_y: number; rotation_x: number; rotation_z?: number }) => void;
   /** A carried item was dropped: the parent fixes its placement if it doesn't fit there. */
   onDrop?: (id: string) => void;
+  /** Drag the selected piece's corner handle: its new size (metres, proportions kept). */
+  onResize?: (id: string, size: { width_m: number; height_m: number; depth_m: number }) => void;
+  /** The item panel holds the turn buttons (design D): the canvas only shows a small hint for the selected piece. */
+  compactGuide?: boolean;
   onItemNormalized: (id: string, report: NormalizationReport) => void;
   /** Paint brush surface: clicking a wall face calls onPaintWall(`${wallId}:L|R`), a floor onPaintFloor(areaId). */
   paintSurface?: "wall" | "floor" | "any" | null;
@@ -172,6 +179,8 @@ export function FloorPlanViewer({
   const [showDimensions, setShowDimensions] = useState(false);
   // Carry mode: click furniture to pick it up, it follows the cursor on the floor, next click drops it.
   const [carrying, setCarrying] = useState<{ id: string; origin: [number, number] } | null>(null);
+  // Resizing with the corner handle: the piece's size and the handle's distance from its centre when the drag began.
+  const [resizing, setResizing] = useState<{ id: string; base: { w: number; h: number; d: number }; dist0: number } | null>(null);
   useEffect(() => {
     if (!editing || !carrying) return;
     onDrop?.(carrying.id);
@@ -313,15 +322,21 @@ export function FloorPlanViewer({
     if (rugDraft || windowDraft || doorDraft || painting) return; // placing something else: no other selection
     if (measurePoints) return; // measuring: a click is a measure point (MeasureClicks), nothing is picked up
     if (placing) return; // clicks during placement place the new model, they do not pick others up
-    if (carrying) {
-      setCarrying(null); // the click landed on the carried item itself: drop it here
-      onDrop?.(carrying.id);
-      return;
-    }
-    justPicked.current = true; // this same click must not also count as the drop
-    onSelect(item.instanceId);
+    justPicked.current = true; // this click selects the piece; it is not a click on the floor
+    // A click toggles: on the selected model it deselects it.
+    onSelect(item.instanceId === selectedId ? null : item.instanceId);
+  };
+  /** The left button pressed on a piece: it follows the mouse only while the button is held, and drops on release. */
+  const press = (item: PlacedItem) => {
+    if (walking || onPickRoom || panning || rugDraft || windowDraft || doorDraft || painting || measurePoints || placing || resizing) return;
     if (editing || item.category === "door") return; // editing selects a mesh; a fitted door stays in its doorway
+    onSelect(item.instanceId);
     setCarrying({ id: item.instanceId, origin: [item.x, item.z] });
+  };
+  const release = () => {
+    if (!carrying) return;
+    setCarrying(null);
+    onDrop?.(carrying.id);
   };
 
   useEffect(() => {
@@ -330,9 +345,7 @@ export function FloorPlanViewer({
       const turn = rotationKey(event);
       const item = items.find((i) => i.instanceId === carrying.id);
       if (turn && item && onRotate) {
-        const y = turn.axis === "y" ? normalizeYaw(item.rotation_y + turn.step) : item.rotation_y;
-        const x = turn.axis === "x" ? clampTilt((item.rotation_x ?? 0) + turn.step) : (item.rotation_x ?? 0);
-        onRotate(carrying.id, { rotation_y: y, rotation_x: x });
+        onRotate(carrying.id, turned(item, turn.axis, turn.step));
         return;
       }
       if (event.key !== "Escape") return;
@@ -343,12 +356,35 @@ export function FloorPlanViewer({
     return () => window.removeEventListener("keydown", cancel);
   }, [carrying, onMove, onRotate, items]);
 
+  // The selected piece turns with the same keys while it is not being moved.
+  const chosen = !carrying && !placing && !walking && !editing ? items.find((i) => i.instanceId === selectedId && i.category !== "door") ?? null : null;
+  useEffect(() => {
+    if (!chosen || !onRotate) return;
+    const onKey = (event: KeyboardEvent) => {
+      const turn = rotationKey(event);
+      if (!turn) return;
+      event.preventDefault();
+      onRotate(chosen.instanceId, turned(chosen, turn.axis, turn.step));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chosen, onRotate]);
+
   return (
     <div
       ref={wrap}
       className={`relative h-full min-h-[480px] bg-[#e4eaee] ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : onPickRoom ? "cursor-pointer" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
       onPointerMove={(event) => {
         const hit = floorAt(event.clientX, event.clientY);
+        if (resizing) {
+          const item = items.find((i) => i.instanceId === resizing.id);
+          if (!hit || !item || !onResize) return;
+          // Proportional: the handle's distance from the centre over where it started (never below 20 cm, at most 10×).
+          const k = Math.max(0.2 / Math.max(resizing.base.w, resizing.base.d), Math.min(10, Math.hypot(hit.x - item.x, hit.z - item.z) / resizing.dist0));
+          const r = (v: number) => Math.round(v * k * 1000) / 1000;
+          onResize(item.instanceId, { width_m: r(resizing.base.w), height_m: r(resizing.base.h), depth_m: r(resizing.base.d) });
+          return;
+        }
         if (rugDraft) {
           preview.current = hit ? { x: hit.x, z: hit.z } : null;
           setPreviewProblem(hit ? rugProblem(hit.x, hit.z) : t("Point at a room floor."));
@@ -368,7 +404,7 @@ export function FloorPlanViewer({
           const from = last && previewItem(last.x, last.z);
           const at = hit && from ? slideInsideWalls(from, hit, geometry) : hit;
           preview.current = at ? { x: at.x, z: at.z } : null;
-          previewSurface.current = at && placing.category === "tv" ? surfaceHeight({ instanceId: "__preview__", x: at.x, z: at.z }, items) : 0;
+          previewSurface.current = at && liftsOntoTables(placing.category, placing.title, placing.height_m ?? 1) ? surfaceHeight({ instanceId: "__preview__", x: at.x, z: at.z }, items) : 0;
           setPreviewProblem(at ? checkPreview(at.x, at.z) : t("Point at the floor."));
           return;
         }
@@ -395,6 +431,8 @@ export function FloorPlanViewer({
       onPointerDown={(event) => {
         pressAt.current = { x: event.clientX, y: event.clientY };
       }}
+      onPointerUp={() => { if (resizing) setResizing(null); release(); }}
+      onPointerLeave={() => { if (resizing) setResizing(null); release(); }}
       onClick={(event) => {
         if (justPicked.current) {
           justPicked.current = false;
@@ -424,10 +462,7 @@ export function FloorPlanViewer({
           if (!problem) onPlace(placing, at.x, at.z, at.rotation, size, previewTilt);
           return;
         }
-        if (carrying) {
-          setCarrying(null);
-          onDrop?.(carrying.id);
-        }
+        // Carried pieces drop when the button is released (onPointerUp), never on a click.
       }}
     >
       {/* flat = no tone mapping: paints and floor finishes show their real swatch colour. */}
@@ -461,12 +496,12 @@ export function FloorPlanViewer({
           }}
         />
         {walking ? (
-          <WalkControls start={walk.position} yaw={walk.yaw} walls={geometry.walls} />
+          <WalkControls start={walk.position} yaw={walk.yaw} walls={geometry.walls} floors={(geometry.rooms ?? []).map((r) => r.polygon).filter((p) => p.length >= 3)} />
         ) : is2d ? (
           <>
             <PlanCamera width={width} depth={depth} />
             {/* 2D: pan and zoom only, the plan never tilts. */}
-            <MapControls key="2d" makeDefault target={[width / 2, 0, depth / 2]} enableRotate={false} screenSpacePanning enabled={!carrying && !placing && !rugDraft} />
+            <MapControls key="2d" makeDefault target={[width / 2, 0, depth / 2]} enableRotate={false} screenSpacePanning enabled={!carrying && !resizing && !placing && !rugDraft} />
           </>
         ) : (
           <OrbitControls
@@ -474,7 +509,7 @@ export function FloorPlanViewer({
             makeDefault
             target={[...cam.target]}
             enableDamping
-            enabled={!carrying && !placing && !rugDraft}
+            enabled={!carrying && !resizing && !placing && !rugDraft}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
             mouseButtons={panning ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : undefined}
             touches={panning ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : undefined}
@@ -616,11 +651,31 @@ export function FloorPlanViewer({
             onMeasured={onMeasured}
             onMovable={onMovable}
             onPick={() => pick(item)}
+            onPress={() => press(item)}
             // While a model, carpet, window or door is being placed, other objects ignore clicks.
             interactive={!walking && !onPickRoom && !panning && !placing && !rugDraft && !windowDraft && !doorDraft && !painting && (!carrying || carrying.id === item.instanceId)}
             onNormalized={(report) => onItemNormalized(item.instanceId, report)}
           />
         ))}
+        {onResize && !walking && !carrying && !placing && (() => {
+          const item = items.find((i) => i.instanceId === selectedId);
+          if (!item || item.opening_id || item.mount === "ceiling") return null;
+          const a = (item.rotation_y * Math.PI) / 180;
+          const [lx, lz] = [item.width_m / 2, item.depth_m / 2];
+          const cx = item.x + lx * Math.cos(a) + lz * Math.sin(a);
+          const cz = item.z - lx * Math.sin(a) + lz * Math.cos(a);
+          return (
+            <mesh position={[cx, (item.y ?? 0) + 0.04, cz]} renderOrder={20}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                setResizing({ id: item.instanceId, base: { w: item.width_m, h: item.height_m, d: item.depth_m }, dist0: Math.max(0.05, Math.hypot(cx - item.x, cz - item.z)) });
+              }}
+              onPointerOver={() => (document.body.style.cursor = "nwse-resize")} onPointerOut={() => (document.body.style.cursor = "")}>
+              <sphereGeometry args={[0.07, 16, 12]} />
+              <meshBasicMaterial color="#f2a33a" depthTest={false} />
+            </mesh>
+          );
+        })()}
         {placing && (
           <Suspense fallback={null}>
             <PlacementPreview
@@ -681,7 +736,7 @@ export function FloorPlanViewer({
         // Live fit check while moving: the frame turns red and the guide says why; a drop there moves it
         // to the nearest spot where it fits (never left overlapping a wall or another item).
         <PlacementGuide
-          action={t("Click where it should go")}
+          action={t("Drag it where it should go, then release")}
           problem={(() => {
             const w = items.find((i) => i.instanceId === carrying.id)?.warnings[0];
             return w ? `${w} ${t("Dropping here moves it to the nearest spot where it fits.")}` : null;
@@ -689,6 +744,9 @@ export function FloorPlanViewer({
         />
       )}
       {walking && !carrying && !placing && <WalkGuide />}
+      {chosen && compactGuide && !measurePoints && <SelectionHint />}
+      {chosen && onRotate && !compactGuide && !measurePoints && <RotateGuide item={chosen} onTurn={(axis, step) => onRotate(chosen.instanceId, turned(chosen, axis, step))}
+        onUpright={() => onRotate(chosen.instanceId, { rotation_y: chosen.rotation_y, rotation_x: 0, rotation_z: 0 })} />}
       {process.env.NODE_ENV !== "production" && (
         <label className="pointer-events-auto absolute end-2 top-2 flex items-center gap-1 rounded bg-black/60 px-2 py-1 text-[11px] text-white">
           <input type="checkbox" checked={showDimensions} onChange={() => setShowDimensions((v) => !v)} /> Dimension boxes (dev)
@@ -719,11 +777,13 @@ function FurnitureDraggable({
   onParts,
   onMeasured,
   onMovable,
+  onPress,
 }: {
   item: PlacedItem;
   selected: boolean;
   showDimensions: boolean;
   onPick: () => void;
+  onPress: () => void;
   onNormalized: (report: NormalizationReport) => void;
   interactive: boolean;
   editing?: boolean;
@@ -748,6 +808,7 @@ function FurnitureDraggable({
       onParts={onParts}
       onMeasured={onMeasured}
       onMovable={onMovable && ((change) => onMovable(item.instanceId, change))}
+      onPress={onPress}
     />
   );
 }
@@ -1281,14 +1342,26 @@ function clamp(value: number, min: number, max: number) {
 
 /** R / Shift+R turn about Y, T / Shift+T tilt about X, in 15° steps (ignored while typing). */
 /** Rotation keys while placing / moving: Y / T turn about the Y axis, F / V tilt about the X axis (15° steps). */
-const ROTATION_KEYS: Record<string, { axis: "x" | "y"; step: number }> = {
+type Axis = "x" | "y" | "z";
+const ROTATION_KEYS: Record<string, { axis: Axis; step: number }> = {
   y: { axis: "y", step: 15 },
   t: { axis: "y", step: -15 },
   f: { axis: "x", step: 15 },
   v: { axis: "x", step: -15 },
+  g: { axis: "z", step: 15 },
+  b: { axis: "z", step: -15 },
 };
 
-export function rotationKey(event: KeyboardEvent): { axis: "x" | "y"; step: number } | null {
+/** One turn of a piece about an axis: Y spins it on the floor (any angle), X and Z tilt it (−90…90°). */
+export function turned(item: PlacedItem, axis: Axis, step: number) {
+  return {
+    rotation_y: axis === "y" ? normalizeYaw(item.rotation_y + step) : item.rotation_y,
+    rotation_x: axis === "x" ? clampTilt((item.rotation_x ?? 0) + step) : (item.rotation_x ?? 0),
+    rotation_z: axis === "z" ? clampTilt((item.rotation_z ?? 0) + step) : (item.rotation_z ?? 0),
+  };
+}
+
+export function rotationKey(event: KeyboardEvent): { axis: Axis; step: number } | null {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return null;
   if (event.metaKey || event.ctrlKey || event.altKey) return null; // leave browser shortcuts alone
   return ROTATION_KEYS[event.key.toLowerCase()] ?? null;
@@ -1300,6 +1373,7 @@ function PlacementGuide({ action, problem }: { action: string; problem?: string 
   const keys: [string[], string][] = [
     [["Y", "T"], "Turn (Y axis)"],
     [["F", "V"], "Tilt (X axis)"],
+    [["G", "B"], "Tilt (Z axis)"],
     [["Esc"], "Cancel"],
   ];
   return (
@@ -1443,5 +1517,48 @@ function RoomSizeLabels({ geometry, names, sizes }: { geometry: PlanGeometry; na
         );
       })}
     </>
+  );
+}
+
+/** The selected piece: how to move it, and turn buttons for each axis with their keys (Y spins it on the floor, X and
+ * Z tilt it; it stays standing on the floor). */
+function RotateGuide({ item, onTurn, onUpright }: { item: PlacedItem; onTurn: (axis: Axis, step: number) => void; onUpright: () => void }) {
+  const t = useT();
+  const axes: [Axis, string, string, string, number][] = [
+    ["y", "Turn (Y axis)", "T", "Y", item.rotation_y],
+    ["x", "Tilt (X axis)", "V", "F", item.rotation_x ?? 0],
+    ["z", "Tilt (Z axis)", "B", "G", item.rotation_z ?? 0],
+  ];
+  const key = "rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold";
+  return (
+    <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[95%] -translate-x-1/2 flex-col items-center gap-2 rounded-2xl bg-slate-900/85 px-4 py-3 text-white shadow-lg backdrop-blur">
+      <p className="text-center text-xs font-medium">{t("Selected: drag it to move it · turn it with the buttons or the keys")}</p>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        {axes.map(([axis, label, less, more, value]) => (
+          <div key={axis} className="flex items-center gap-1.5 rounded-xl bg-white/10 px-2 py-1">
+            <span className="text-[11px] text-slate-300">{t(label)}</span>
+            <button type="button" onClick={() => onTurn(axis, -15)} aria-label={`${t(label)} −15°`} title={`${less} · −15°`}
+              className="flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold hover:bg-white/15"><RotateCcw className="size-3.5" aria-hidden /><span className={key}>{less}</span></button>
+            <span className="w-10 text-center text-xs tabular-nums">{Math.round(value)}°</span>
+            <button type="button" onClick={() => onTurn(axis, 15)} aria-label={`${t(label)} +15°`} title={`${more} · +15°`}
+              className="flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold hover:bg-white/15"><span className={key}>{more}</span><RotateCw className="size-3.5" aria-hidden /></button>
+          </div>
+        ))}
+        <button type="button" onClick={onUpright} className="h-8 cursor-pointer rounded-lg px-2.5 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/15">{t("Upright")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Design D: the selected piece's keys, small, at the bottom of the room view. */
+function SelectionHint() {
+  const t = useT();
+  const kbd = "rounded bg-white/20 px-1.5 py-px font-sans text-[11px]";
+  return (
+    <div className="pointer-events-none absolute bottom-[18px] end-6 z-20 flex h-9 items-center gap-2.5 rounded-[10px] bg-[#1F2A3D]/90 px-3 text-xs text-white">
+      <span>{t("Drag to move")}</span><span aria-hidden className="opacity-40">·</span>
+      <span className="inline-flex items-center gap-1"><kbd className={kbd}>T</kbd><kbd className={kbd}>Y</kbd>{t("Rotate")}</span><span aria-hidden className="opacity-40">·</span>
+      <span className="inline-flex items-center gap-1"><kbd className={kbd}>Del</kbd>{t("Delete")}</span>
+    </div>
   );
 }

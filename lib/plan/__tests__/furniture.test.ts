@@ -426,3 +426,18 @@ test("centimetres stored as metres are read against the model's own size, and a 
   close(fitted.finalSize, { width: 1.9, height: 0.7, depth: 0.6 }, 0.05);
   assert.deepEqual(reconcileCatalogSize({ width: 0.5, height: 0.8, depth: 0.5 }, { width: 0.5, height: 0.8, depth: 0.5 }), { width: 0.5, height: 0.8, depth: 0.5 });
 });
+
+test("with Keep proportions off the model is stretched to exactly the size asked for, still standing on the floor", () => {
+  const source = box(1, 0.6, 0.5); // proportions far from the sofa's
+  const { object, report } = normalizeModel(source, SOFA, "sofa", true);
+  const made = measure(object);
+  assert.ok(Math.abs(made.width - 3) < EPS && Math.abs(made.height - 1) < EPS && Math.abs(made.depth - 1.5) < EPS, JSON.stringify(made));
+  assert.deepEqual(report.scale.map((v) => Math.round(v * 1000) / 1000), [3, 1.667, 3]);
+  assert.equal(report.warnings.length, 0); // asked for: no proportion warning
+  assert.equal(report.stretch, true);
+  object.updateMatrixWorld(true);
+  assert.ok(Math.abs(new Box3().setFromObject(object).min.y) < EPS); // bottom on the floor
+  // Without it: one factor on every axis, as before.
+  const kept = normalizeModel(source, SOFA).report;
+  assert.ok(kept.scale.every((f) => Math.abs(f - kept.scale[0]) < 1e-9));
+});

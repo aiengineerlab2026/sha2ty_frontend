@@ -321,6 +321,8 @@ export interface PlacedItem {
   rotation_y: number;
   /** Tilt about the item's own X axis in degrees (−90…90), applied after rotation_y. */
   rotation_x?: number;
+  /** Tilt about the item's own Z axis in degrees (−90…90), with rotation_x (three.js Euler XYZ). */
+  rotation_z?: number;
   category?: string;
   /** L-shaped corner unit: width_m × depth_m is its bounding box, arm_m how deep each arm is. */
   shape?: "straight" | "l_left" | "l_right";
@@ -346,6 +348,9 @@ export interface PlacedItem {
   surfaceMaterials?: { partId: string; refId: string; name: string; price: number | null; price_unit: "item" | "m2"; area_m2: number }[];
   /** The customer set the size. A bad fit is shown in red and is not slid into a free spot. */
   sizedByUser?: boolean;
+  /** Keep proportions off: width, height and depth are set separately and the model is stretched to exactly that size
+   * (catalogue models default to one factor on every axis, never stretched). */
+  stretch?: boolean;
   designId?: string;
   /** The customised model's version this placement uses (fixed: later saves of the design do not change it; the
    * planner offers an explicit update). */

@@ -25,6 +25,8 @@ export interface NormalizationReport {
   rootTransform: { position: number[]; rotation: number[]; scale: number[] };
   nestedTransforms: number;
   warnings: string[];
+  /** Sized axis by axis (Keep proportions off). */
+  stretch?: boolean;
 }
 
 /** Per-axis stretch (max/min factor − 1) beyond which the GLB's own shape is reported as off. */
@@ -108,7 +110,9 @@ export function fitScale(target: CatalogSize | null | undefined, size: Dimension
  * With `target = null` (size unknown) only orientation and placement are normalised: the model
  * keeps its authored size, read as metres per the glTF spec.
  */
-export function normalizeModel(source: Object3D, target: CatalogSize | null, modelId?: string): { object: Group; report: NormalizationReport } {
+/** `stretch`: the size is set axis by axis (the user turned "Keep proportions" off): the mesh really takes that width,
+ * height and depth. Default: one factor on every axis, a mismatch flagged rather than stretched. */
+export function normalizeModel(source: Object3D, target: CatalogSize | null, modelId?: string, stretch = false): { object: Group; report: NormalizationReport } {
   const model = source.clone(true); // geometry/materials shared, transforms copied — source untouched
   const orient = new Group();
   orient.name = "orient";
@@ -128,7 +132,7 @@ export function normalizeModel(source: Object3D, target: CatalogSize | null, mod
   // Centimetres saved in the metres field (a 190 cm table stored as 190) are read back before anything is scaled.
   const physical = target ? reconcileCatalogSize(target, orientedSize) : null;
 
-  const { scale, finalSize, distortion, heightError, depthError, warnings } = place(wrapper, fit, orientedSize, physical);
+  const { scale, finalSize, distortion, heightError, depthError, warnings } = place(wrapper, fit, orientedSize, physical, stretch);
 
   let nestedTransforms = 0;
   source.traverse((node) => {
@@ -154,6 +158,7 @@ export function normalizeModel(source: Object3D, target: CatalogSize | null, mod
     },
     nestedTransforms,
     warnings,
+    ...(stretch ? { stretch: true } : {}),
   };
   wrapper.userData.normalization = report;
   return { object: wrapper, report };
@@ -161,13 +166,14 @@ export function normalizeModel(source: Object3D, target: CatalogSize | null, mod
 
 /** Scales `fit` to the catalogue size (one factor on every axis: a catalogue size with different proportions is
  * flagged, not stretched into) and stands the model centred on the floor. */
-function place(wrapper: Group, fit: Object3D, orientedSize: Dimensions, target: CatalogSize | null) {
+function place(wrapper: Group, fit: Object3D, orientedSize: Dimensions, target: CatalogSize | null, stretch = false) {
   const perAxis = target
     ? [target.width / orientedSize.width, target.height / orientedSize.height, ...(target.depth ? [target.depth / orientedSize.depth] : [])]
     : [1, 1, 1];
   const k = uniformFactor(perAxis);
-  const scale: [number, number, number] = [k, k, k];
-  fit.scale.set(k, k, k);
+  // Stretched: each axis its own factor (no depth given: the uniform one), so the drawn size is exactly the target.
+  const scale: [number, number, number] = stretch && target ? [perAxis[0], perAxis[1], perAxis[2] ?? k] : [k, k, k];
+  fit.scale.set(...scale);
   fit.position.set(0, 0, 0);
   // Centre on X/Z, bottom on the floor.
   const box = worldBox(wrapper);
@@ -178,7 +184,7 @@ function place(wrapper: Group, fit: Object3D, orientedSize: Dimensions, target: 
   const distortion = Math.max(...perAxis) / Math.min(...perAxis);
   const heightError = target ? Math.abs(finalSize.height - target.height) / target.height : 0;
   const depthError = target?.depth ? Math.abs(finalSize.depth - target.depth) / target.depth : 0;
-  if (target && distortion > 1 + STRETCH_TOLERANCE) {
+  if (target && !stretch && distortion > 1 + STRETCH_TOLERANCE) {
     const listed = [target.width, target.height, target.depth].filter((v): v is number => Boolean(v)).map((v) => Number(v).toFixed(2)).join(" × ");
     warnings.push(`The model's proportions differ from the catalogue size ${listed} m by ${((distortion - 1) * 100).toFixed(0)}%. It was scaled uniformly; review the dimensions.`);
   }
@@ -196,7 +202,7 @@ export function refitShut(wrapper: Object3D, shut: () => void, rest: () => void)
   fit.scale.set(1, 1, 1);
   fit.position.set(0, 0, 0);
   const orientedSize = measure(wrapper);
-  const placed = place(wrapper as Group, fit, orientedSize, report.target);
+  const placed = place(wrapper as Group, fit, orientedSize, report.target, Boolean(report.stretch));
   rest();
   wrapper.updateMatrixWorld(true);
   const next: NormalizationReport = { ...report, orientedSize, ...placed };
