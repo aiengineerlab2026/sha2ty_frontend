@@ -525,9 +525,12 @@ export function FloorPlanViewer({
             selectable={Boolean(onPickRoom)}
             selected={selectedRoomId === area.id}
             onPaint={
+              // Walls hidden: a view of the layout, no surface is picked for a material.
               onPickRoom
                 ? () => onPickRoom(area.id)
-                : paintFloors && onPaintFloor
+                : hideWalls
+                  ? undefined
+                  : paintFloors && onPaintFloor
                   ? () => onPaintFloor(area.id)
                   : onSelectRoom && !walking && !panning && !placing && !painting && !rugDraft && !windowDraft && !doorDraft && !carrying && !measurePoints
                     ? () => {
@@ -990,6 +993,7 @@ function Floor({
       onClick={
         onPaint &&
         ((event) => {
+          if (event.delta > 5) return; // the end of a drag (panning or orbiting the view), not a click
           event.stopPropagation();
           onPaint();
         })
