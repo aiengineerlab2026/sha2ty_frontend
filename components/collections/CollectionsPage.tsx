@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { LayoutGrid, Loader2, Plus, Trash2 } from "lucide-react";
+import { LayoutGrid, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { AddFurniture } from "./AddFurniture";
 import { ADD_ROOM, Header } from "@/components/shatably/Header";
 import { useT } from "@/lib/i18n";
@@ -92,7 +92,7 @@ export function CollectionsPage() {
         {mine.length > 0 && (
           <section className="mt-12">
             <h2 className="text-lg font-bold text-brand-navy">{t("My room collections")}</h2>
-            <Grid list={mine} empty="" onRemove={(c) => {
+            <Grid list={mine} empty="" onEdit={(c) => router.push(c.plan_id ? `/plan?plan=${c.plan_id}&collection=${c.id}` : `/collections/${c.id}`)} onRemove={(c) => {
               if (!window.confirm(t("Remove “{name}”? It leaves your room collections (published, it leaves the catalogue too).", { name: c.name }))) return;
               deleteCollection(c.id).then(() => {
                 setMine((list) => list.filter((x) => x.id !== c.id));
@@ -107,20 +107,31 @@ export function CollectionsPage() {
   );
 }
 
-/** `onRemove`: the user's own collections, each with a Remove button. */
-function Grid({ list, empty, onRemove }: { list: Collection[]; empty: string; onRemove?: (c: Collection) => void }) {
+/** `onEdit` / `onRemove`: the user's own collections, each with Edit (the room planner) and Remove buttons. */
+function Grid({ list, empty, onEdit, onRemove }: { list: Collection[]; empty: string; onEdit?: (c: Collection) => void; onRemove?: (c: Collection) => void }) {
   const t = useT();
   if (!list.length) return empty ? <p className="mt-10 text-center text-sm text-slate-500">{empty}</p> : null;
   return (
     <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {list.map((c) => (
         <Link key={c.id} href={`/collections/${c.id}`} className="group relative overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200 transition hover:shadow-md">
-          {onRemove && (
-            <button type="button" aria-label={t("Remove {name}", { name: c.name })} title={t("Remove")}
-              onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(c); }}
-              className="absolute end-2 top-2 z-10 flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-red-600 shadow-sm ring-1 ring-slate-200 transition hover:bg-red-50">
-              <Trash2 className="size-4" aria-hidden />
-            </button>
+          {(onEdit || onRemove) && (
+            <div className="absolute end-2 top-2 z-10 flex gap-1.5">
+              {onEdit && (
+                <button type="button" aria-label={t("Edit room")} title={t("Edit room")}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onEdit(c); }}
+                  className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-brand-navy shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50">
+                  <Pencil className="size-4" aria-hidden />
+                </button>
+              )}
+              {onRemove && (
+                <button type="button" aria-label={t("Remove {name}", { name: c.name })} title={t("Remove")}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(c); }}
+                  className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-red-600 shadow-sm ring-1 ring-slate-200 transition hover:bg-red-50">
+                  <Trash2 className="size-4" aria-hidden />
+                </button>
+              )}
+            </div>
           )}
           <div className="flex aspect-[4/3] items-center justify-center bg-slate-100">
             {c.thumbnail_url ? <img src={c.thumbnail_url} alt="" className="size-full object-cover" /> : <LayoutGrid className="size-10 text-slate-300" aria-hidden />}
