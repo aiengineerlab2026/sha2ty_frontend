@@ -16,6 +16,7 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Eye,
+  LayoutGrid,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { customisedModels, deleteDesign } from "@/lib/designs/api";
 import { DesignThumb } from "@/components/designs/DesignThumb";
+import { ROOM_TYPE_LABEL, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
 import { Header } from "@/components/shatably/Header";
 import { CategorySidebar, ModelTile, PathsHero } from "./HomePaths";
 import { ModelsBrowser, Pagination } from "./ModelsBrowser";
@@ -63,6 +65,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const [models, setModels] = useState<CatalogModel[]>([]);
   const [carpets, setCarpets] = useState<Carpet[]>([]);
   const [windows, setWindows] = useState<WindowItem[]>([]);
+  const [rooms, setRooms] = useState<Collection[]>([]);
   const [loaded, setLoaded] = useState(false); // catalogue fetched: until then rows show placeholders, not "none yet"
 
   useEffect(() => {
@@ -70,12 +73,16 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     // Home shows furniture (paints have no catalogue page). Carpets and windows load on their own /catalog page.
     let live = true;
     // Loaded once every query of this page has answered, so no row says "none yet" early.
-    let pending = (only && only !== "models" ? 1 : 0) + (!only || only === "models" ? 1 : 0);
+    let pending = (only && only !== "models" ? 1 : 0) + (!only || only === "models" ? 2 : 0);
     const finish = () => live && --pending <= 0 && setLoaded(true);
     if (!only || only === "models") {
       void fetchCatalog("", 0, false)
         .then((catalog) => live && setModels(catalog.companies.flatMap((c) => c.models)))
         .catch(() => live && setModels([]))
+        .finally(finish);
+      // Furnished rooms (published room collections) are listed with the models.
+      void publicCollections()
+        .then((list) => live && setRooms(list), () => live && setRooms([]))
         .finally(finish);
     }
     if (only && only !== "models") {
@@ -269,6 +276,35 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                   {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
                 </div>
               </section>
+            )}
+            {(!only || only === "models") && (
+              <Carousel
+                loading={!loaded}
+                grid={false}
+                title={t("Room collections")}
+                subtitle={t("Complete furnished rooms: every piece customisable on its own.")}
+                count={rooms.length}
+                empty={t("No room collections here yet.")}
+                href="/collections"
+              >
+                {rooms.map((room) => (
+                  <Card
+                    key={room.id}
+                    href={`/collections/${room.id}`}
+                    price={null}
+                    tag={t(ROOM_TYPE_LABEL[room.room_type as RoomType] ?? "Room collection")}
+                    title={room.name}
+                    meta={room.room?.width && room.room?.depth ? `${room.room.width} × ${room.room.depth} m` : "—"}
+                  >
+                    {room.thumbnail_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={room.thumbnail_url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                    ) : (
+                      <div className="flex size-full items-center justify-center"><LayoutGrid className="size-10 text-slate-300" aria-hidden /></div>
+                    )}
+                  </Card>
+                ))}
+              </Carousel>
             )}
             {CARPETS_ENABLED && show("carpets") && (
               <Carousel

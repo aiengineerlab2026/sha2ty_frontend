@@ -26,7 +26,7 @@ export function PlanActions({
   busy?: string | null;
   /** Save state, shown next to the plan name. "dirty" = changes since the last save. */
   saveStatus?: "saving" | "saved" | "failed" | "dirty" | null;
-  onNew: () => void;
+  onNew?: () => void;
   onSave: () => void;
 }) {
   const t = useT();
@@ -63,15 +63,19 @@ export function PlanActions({
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm" role="group" aria-label={t("Plan")}>
-          <button
-            type="button"
-            onClick={onNew}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
-          >
-            <Plus className="size-4" aria-hidden />
-            <span className="hidden lg:inline">{t("New room")}</span>
-          </button>
-          <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden />
+          {onNew && (
+            <>
+              <button
+                type="button"
+                onClick={onNew}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
+              >
+                <Plus className="size-4" aria-hidden />
+                <span className="hidden lg:inline">{t("New room")}</span>
+              </button>
+              <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden />
+            </>
+          )}
           <button
             type="button"
             onClick={onSave}

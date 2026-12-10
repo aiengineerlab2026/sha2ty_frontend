@@ -41,6 +41,44 @@ export const tileLabel = (p: Parameters<typeof tileSize>[0]) => {
   return w === h ? `${w} cm tile` : `${w} × ${h} cm tile`;
 };
 
+/** "Gallery White" (room collections): warm white walls over pale oak planks, the most neutral shell, so every
+ * fabric reads true. Used by the room's page and its editor. */
+export const GALLERY = { bg: "#F6F5F2", wall: "#FBFAF7", cap: "#FFFFFF", skirt: "#DDD8CF", floor: "#DCC7A6", joint: "#C9B18D" };
+export const GALLERY_FINISH: RoomFinish = { floor: GALLERY.floor, wall: GALLERY.wall, wallPattern: "plain" };
+
+/** Oak planks, one texture tile per metre (a floor shape's UVs are metres): 7 rows of 14 cm, staggered joints. Shared:
+ * never disposed by its users. */
+let planks: CanvasTexture | null = null;
+export function galleryFloorTexture(): CanvasTexture | null {
+  if (planks || typeof document === "undefined") return planks;
+  const px = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = px;
+  const g = canvas.getContext("2d");
+  if (!g) return null;
+  g.fillStyle = GALLERY.floor;
+  g.fillRect(0, 0, px, px);
+  g.strokeStyle = GALLERY.joint;
+  g.lineWidth = 2;
+  const rows = 7;
+  for (let i = 0; i < rows; i++) {
+    const y = (i * px) / rows;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(px, y);
+    for (const j of [0.12 + ((i * 0.37) % 0.4), 0.57 + ((i * 0.37) % 0.4)]) {
+      g.moveTo(j * px, y);
+      g.lineTo(j * px, y + px / rows);
+    }
+    g.stroke();
+  }
+  planks = new CanvasTexture(canvas);
+  planks.wrapS = planks.wrapT = RepeatWrapping;
+  planks.colorSpace = SRGBColorSpace;
+  planks.anisotropy = 8;
+  return planks;
+}
+
 export function finishFor(kind: string | undefined): RoomFinish {
   return ROOM_FINISHES[kind ?? ""] ?? ROOM_FINISHES.room;
 }

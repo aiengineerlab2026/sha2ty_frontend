@@ -6,9 +6,9 @@ import { useT } from "@/lib/i18n";
 import { PlanLayout } from "./PlanLayout";
 
 /** The 3D planner, except inside the mobile app: it is not supported there, so the user is told to use the web. */
-export function PlanGate() {
+export function PlanGate({ linked = false }: { linked?: boolean }) {
   const t = useT();
-  if (!useInApp()) return <PlanLayout />;
+  if (!useInApp()) return <PlanLayout linked={linked} />;
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-slate-50 px-6 text-center">
       <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-amber-soft text-brand-amber">

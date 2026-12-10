@@ -6,9 +6,9 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, Check, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Loader2, LoaderCircle, PaintRoller, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { AppWindow, Armchair, Check, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
-import { addGlb, getCollection, myCollections, saveCollectionVersion, type Collection } from "@/lib/collections/api";
+import { addGlb, getCollection, myCollections, publishCollection, saveCollectionVersion, type Collection } from "@/lib/collections/api";
 import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { RoomPhotos } from "@/components/collections/RoomPhotos";
@@ -76,7 +76,7 @@ function planGeometry(geometry: PlanGeometry): PlanGeometry {
 type Snapshot = { items: PlacedItem[]; geometry: PlanGeometry | null };
 const HISTORY_MERGE_MS = 450;
 
-export function PlanLayout() {
+export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const t = useT();
   const [vendor, setVendor] = useState<VendorProfile | null>(null);
   const [geometry, setGeometry] = useState<PlanGeometry | null>(null);
@@ -121,6 +121,9 @@ export function PlanLayout() {
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "failed" | null>(null);
   const [opening, setOpening] = useState(false);
+  // Opened on a room from its link (?plan=, e.g. a room collection being edited): until it is on screen, or if it
+  // cannot be opened, the start screen (create a room) is not offered. New room clears it.
+  const [linkedPlan, setLinkedPlan] = useState(linked);
   // Saving is explicit (Save → name dialog). savedSnapshot is what was last stored, so the header
   // can show "Unsaved changes"; saveChain keeps saves in order so a new plan's id is reused.
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
@@ -760,6 +763,7 @@ export function PlanLayout() {
     return () => { live = false; };
   }, [planId, signedIn]);
   const collectionId = collectionParam ?? (collectionOf?.plan === planId ? collectionOf.id : null);
+  const roomCopy = Boolean(geometry?.room_set);
   const snapshot = geometry ? JSON.stringify([planName, planGeometry(geometry), items]) : null;
   const dirty = Boolean(snapshot && snapshot !== savedSnapshot);
 
@@ -866,7 +870,8 @@ export function PlanLayout() {
                 leavingToSave.current = true;
                 window.location.assign(`/login?next=${encodeURIComponent("/plan?resume=1")}`);
               }}
-              onNew={() => {
+              onNew={roomCopy ? undefined : () => {
+                setLinkedPlan(false);
                 setGeometry(null);
                 setDraft(null);
                 setItems([]);
@@ -930,6 +935,20 @@ export function PlanLayout() {
               }
             }}
           />
+        </main>
+      ) : !geometry && linkedPlan ? (
+        <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[#f7f6f3] p-6 text-center text-sm">
+          {error ? (
+            <>
+              <p className="max-w-md rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700">{error}</p>
+              <button type="button" onClick={() => { setError(null); setLinkedPlan(false); }}
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg px-3 font-medium text-slate-600 ring-1 ring-slate-200 hover:bg-white hover:text-brand-navy">
+                <Plus className="size-4" aria-hidden />{t("New room")}
+              </button>
+            </>
+          ) : (
+            <LoaderCircle className="size-6 animate-spin text-slate-400" aria-label={t("Reopening your plan…")} />
+          )}
         </main>
       ) : !geometry ? (
         <main className="min-h-0 flex-1 overflow-auto bg-[#f7f6f3]">
@@ -1086,7 +1105,7 @@ export function PlanLayout() {
             {tab === "models" && collectionId ? (
               <CollectionUpload onUpload={addLocalGlbs}
                 items={items} selectedId={selectedId} onSelect={(id) => { setEditing(false); setSelectedId(id); }} />
-            ) : tab === "models" ? (
+            ) : tab === "models" && roomCopy ? null : tab === "models" ? (
               <>
               <MyCustomisedModels signedIn={signedIn} activeId={placing?.design?.id ?? null} onPlace={startPlacing} />
               <MyPrivateModels signedIn={signedIn} activeId={placing?.id ?? null} onPlace={startPlacing} />
@@ -1144,6 +1163,8 @@ export function PlanLayout() {
                 roomSizes={showRoomSizes}
                 roomNames={showRoomNames}
                 hideWalls={hideWalls}
+                lowWalls={Boolean(collectionId) || roomCopy}
+                gallery={Boolean(collectionId) || roomCopy}
                 selectedRoomId={roomId}
                 // Rooms are picked in 2D only (where the card replaces the room names); 3D clicks never select a room.
                 onSelectRoom={geometry.source === "image" ? setRoomId : undefined}
@@ -1838,13 +1859,36 @@ function CollectionBar({ id, save, status }: { id: string; save: () => Promise<s
   useEffect(() => {
     getCollection(id).then((c) => { setCollection(c); setState({ base: c.version_count }); }, (e: Error) => setState({ error: e.message }));
   }, [id]);
-  const run = async () => {
+  /** Saves the room as the collection's next version; the version saved, or null when it failed (the error shown). */
+  const run = async (): Promise<string | null> => {
     setState((s) => ({ ...s, busy: true, error: null }));
     const problem = await save();
-    if (problem) return setState((s) => ({ ...s, busy: false, error: problem }));
+    if (problem) {
+      setState((s) => ({ ...s, busy: false, error: problem }));
+      return null;
+    }
     try {
       const c = await saveCollectionVersion(id, state.base ?? 0);
       setState((s) => ({ ...s, busy: false, base: c.version_count, saved: c.version_count }));
+      setCollection((prev) => (prev ? { ...prev, current_version_id: c.current_version_id, version_count: c.version_count } : prev));
+      return c.current_version_id ?? null;
+    } catch (e) {
+      setState((s) => ({ ...s, busy: false, error: (e as Error).message }));
+      return null;
+    }
+  };
+  // Publishing: the room as it is now goes public (saved first when it changed, so visitors see what is on screen);
+  // published and unchanged, the button takes it back to a private draft.
+  const published = collection?.status === "published";
+  const upToDate = published && collection?.published_version_id === collection?.current_version_id && status !== "dirty";
+  const publish = async () => {
+    if (!collection) return;
+    if (!upToDate && (status === "dirty" || !collection.current_version_id) && !(await run())) return;
+    setState((s) => ({ ...s, busy: true, error: null }));
+    try {
+      const next = await publishCollection(id, upToDate ? "private" : "public");
+      setCollection((prev) => (prev ? { ...prev, ...next } : prev));
+      setState((s) => ({ ...s, busy: false }));
     } catch (e) {
       setState((s) => ({ ...s, busy: false, error: (e as Error).message }));
     }
@@ -1866,6 +1910,7 @@ function CollectionBar({ id, save, status }: { id: string; save: () => Promise<s
         {shown === "dirty" && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs text-amber-800">{t("Unsaved changes")}</span>}
         {shown === "saving" && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600"><Loader2 className="size-3.5 animate-spin" aria-hidden />{t("Saving…")}</span>}
         {state.saved ? <span className="text-xs text-[#1E6B3A]">{t("Saved as version {n}", { n: state.saved })}</span> : null}
+        {published && <span className="inline-flex items-center gap-1 rounded-full bg-[#E7F4EC] px-2.5 py-0.5 text-xs text-[#1E6B3A]"><Globe2 className="size-3.5" aria-hidden />{t("Public")}</span>}
         {state.error && <span className="max-w-md truncate text-xs text-red-700" title={state.error}>{t(state.error)}</span>}
         <span className="flex-1" />
         <div className="flex flex-wrap gap-2">
@@ -1873,7 +1918,12 @@ function CollectionBar({ id, save, status }: { id: string; save: () => Promise<s
             <ImageIcon className="size-4" aria-hidden />{t("Room photos")} · {count}
           </button>
           <Link href={`/collections/${id}`} className={ghost}>{t("View collection")}</Link>
-          <button type="button" onClick={run} disabled={state.busy} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[#1F2A3D] px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+          {collection && collection.made_by !== "customer" && (
+            <button type="button" onClick={() => void publish()} disabled={state.busy} className={`${ghost} disabled:cursor-not-allowed disabled:opacity-50`}>
+              <Globe2 className="size-4" aria-hidden />{t(upToDate ? "Unpublish" : published ? "Publish changes" : "Publish")}
+            </button>
+          )}
+          <button type="button" onClick={() => void run()} disabled={state.busy} className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[#1F2A3D] px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
             {state.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{t("Save to collection")}
           </button>
         </div>
