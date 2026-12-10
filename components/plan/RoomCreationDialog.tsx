@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Box, ClipboardPaste, Rotate3d, FileImage, Sofa, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useT } from "@/lib/i18n";
+import { PLAN_IMAGE_TYPES } from "@/lib/plan/api";
 import { closes, parseWalls, polygonFromSides, wallsProblem } from "@/lib/plan/roomSize";
 import type { Vec2 } from "@/lib/plan/types";
 
@@ -11,7 +12,7 @@ import type { Vec2 } from "@/lib/plan/types";
 const RoomPreview = dynamic(() => import("./RoomPreview").then((m) => m.RoomPreview), { ssr: false, loading: () => <div className="size-full animate-pulse bg-slate-100" /> });
 
 type Mode = "room" | "plan";
-const ACCEPT = ["image/png", "image/jpeg"];
+const ACCEPT = PLAN_IMAGE_TYPES;
 
 // Allowed ranges (metres): what the room builder accepts, with a message when outside.
 const LIMITS = {
@@ -77,7 +78,7 @@ export function RoomCreationDialog({
 
   const take = (next: File | undefined) => {
     if (!next) return;
-    if (!ACCEPT.includes(next.type)) return setFileError(t("Upload a PNG or JPG floor plan."));
+    if (!ACCEPT.includes(next.type)) return setFileError(t("Upload a PNG, JPG or WebP floor plan."));
     setFileError(null);
     setFile(next);
   };
@@ -203,7 +204,7 @@ export function RoomCreationDialog({
                 </div>
               )}
               {fileError && <p className="text-xs text-red-600">{fileError}</p>}
-              <p className="text-xs leading-relaxed text-slate-500">{t("PNG or JPG. Scale is read from printed sizes on the drawing when possible; you can check everything before the 3D is built.")}</p>
+              <p className="text-xs leading-relaxed text-slate-500">{t("PNG, JPG or WebP. Scale is read from printed sizes on the drawing when possible; you can check everything before the 3D is built.")}</p>
             </div>
           )}
         </div>
@@ -368,7 +369,7 @@ function PlanDrop({ file, onFile, busy }: { file: File | null; onFile: (f: File 
           </span>
           <span>
             <span className="block text-base font-semibold text-brand-navy">{t("Drop your floor plan here")}</span>
-            <span className="mt-1 block text-sm text-slate-500">{t("or click to choose a PNG or JPG")}</span>
+            <span className="mt-1 block text-sm text-slate-500">{t("or click to choose a PNG, JPG or WebP")}</span>
           </span>
         </>
       )}
