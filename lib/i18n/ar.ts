@@ -3362,4 +3362,6 @@ export const AR: Record<string, string> = {
   "Fit view": "ملاءمة العرض",
   "Reset camera": "إعادة ضبط الكاميرا",
   "Explore in 3D and save": "استكشف بالأبعاد الثلاثية واحفظ",
+  "Whole room": "الغرفة كاملة",
+  "Click a piece, or pick it above, to see it alone.": "انقر على قطعة، أو اخترها من الأعلى، لتراها وحدها.",
 };

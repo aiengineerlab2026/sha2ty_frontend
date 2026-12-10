@@ -385,7 +385,7 @@ export function FloorPlanViewer({
     <div
       ref={wrap}
       style={gallery ? { background: GALLERY.bg } : undefined}
-      className={`relative h-full min-h-[480px] ${gallery ? "" : "bg-[#e4eaee]"} ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
+      className={`relative h-full min-h-[480px] ${gallery ? "" : "bg-[#F6F5F3]"} ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
       onPointerMove={(event) => {
         const hit = floorAt(event.clientX, event.clientY);
         if (resizing) {
@@ -489,7 +489,7 @@ export function FloorPlanViewer({
         }}
       >
         {/* Soft misty blue-grey: calm next to the beige floors, easier on the eyes than near-black. */}
-        <color attach="background" args={[gallery ? GALLERY.bg : "#e4eaee"]} />
+        <color attach="background" args={[gallery ? GALLERY.bg : "#F6F5F3"]} />
         {/* Indoor light: a key from +X and a fill from −Z give each wall direction its own shade
             (~0.75–0.93 of its true colour), so two same-colour walls still read as a corner, while
             the floor stays at ~1.0. three's physical lights divide by π (Lambert), hence the π. */}
@@ -743,13 +743,13 @@ export function FloorPlanViewer({
       {placing && <PlacementGuide action={t("Click the floor to place {name}", { name: placing.title })} problem={previewProblem} />}
       {rugDraft && <PlacementGuide action={t("Click the floor to lay {name}", { name: rugDraft.name })} problem={previewProblem} />}
       {measurePoints && (
-        <p className="pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 rounded bg-black/75 px-3 py-1 text-center text-xs text-white">
+        <p className="pointer-events-none absolute bottom-24 max-md:bottom-2 left-1/2 max-w-[90%] -translate-x-1/2 rounded bg-black/75 px-3 py-1 text-center text-xs text-white">
           {measurePoints.length === 0 ? t("Click any point to measure from") : measurePoints.length === 1 ? t("Click a second point") : t("Click a point to start a new measurement")} · {t("Esc to stop measuring")}
         </p>
       )}
       {doorDraft && (
         <p
-          className={`pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 rounded px-3 py-1 text-center text-xs text-white ${(() => {
+          className={`pointer-events-none absolute bottom-24 max-md:bottom-2 left-1/2 max-w-[90%] -translate-x-1/2 rounded px-3 py-1 text-center text-xs text-white ${(() => {
             const o = doorOpenings.find((d) => d.id === doorHover);
             return o && doorFit(doorDraft, o).status === "too_big" ? "bg-red-700/90" : "bg-black/70";
           })()}`}
@@ -765,13 +765,13 @@ export function FloorPlanViewer({
       )}
       {windowDraft && (
         <p
-          className={`pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 rounded px-3 py-1 text-center text-xs text-white ${windowHover?.problem ? "bg-red-700/90" : "bg-black/70"}`}
+          className={`pointer-events-none absolute bottom-24 max-md:bottom-2 left-1/2 max-w-[90%] -translate-x-1/2 rounded px-3 py-1 text-center text-xs text-white ${windowHover?.problem ? "bg-red-700/90" : "bg-black/70"}`}
         >
           {windowHover?.problem ?? t("Click a wall to place {name}", { name: windowDraft.name })} · {t("Esc to cancel")}
         </p>
       )}
       {painting && (
-        <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded bg-black/70 px-3 py-1 text-xs text-white">
+        <p className="pointer-events-none absolute bottom-24 max-md:bottom-2 left-1/2 -translate-x-1/2 rounded bg-black/70 px-3 py-1 text-xs text-white">
           {paintSurface === "floor"
             ? t("Click a floor to apply · click it again to remove · Esc to stop")
             : t(paintSurface === "any" ? "Click a wall or floor to apply · Esc to stop" : "Click a wall to apply · Esc to stop")}
@@ -802,7 +802,7 @@ export function FloorPlanViewer({
       {chosen && onRotate && !compactGuide && !measurePoints && <RotateGuide item={chosen} onTurn={(axis, step) => onRotate(chosen.instanceId, turned(chosen, axis, step))}
         onUpright={() => onRotate(chosen.instanceId, { rotation_y: chosen.rotation_y, rotation_x: 0, rotation_z: 0 })} />}
       {process.env.NODE_ENV !== "production" && (
-        <label className="pointer-events-auto absolute end-2 top-2 flex items-center gap-1 rounded bg-black/60 px-2 py-1 text-[11px] text-white">
+        <label className="pointer-events-auto absolute end-14 top-3 z-10 flex h-9 items-center gap-1 rounded-lg bg-black/60 px-2 py-1 text-[11px] text-white">
           <input type="checkbox" checked={showDimensions} onChange={() => setShowDimensions((v) => !v)} /> Dimension boxes (dev)
         </label>
       )}
@@ -1470,7 +1470,7 @@ function PlacementGuide({ action, problem }: { action: string; problem?: string 
     [["Esc"], "Cancel"],
   ];
   return (
-    <div className="pointer-events-none absolute bottom-3 left-1/2 flex max-w-[95%] -translate-x-1/2 flex-col items-center gap-1.5 rounded-xl bg-slate-900/80 px-4 py-2.5 text-[11px] text-white shadow-lg backdrop-blur">
+    <div className="pointer-events-none absolute bottom-24 max-md:bottom-2 left-1/2 flex max-w-[95%] -translate-x-1/2 flex-col items-center gap-1.5 rounded-xl bg-slate-900/80 px-4 py-2.5 text-[11px] text-white shadow-lg backdrop-blur">
       <p className={`text-center text-xs font-medium ${problem ? "text-red-300" : "text-white"}`}>{problem ?? action}</p>
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
         {keys.map(([k, text]) => (
@@ -1596,13 +1596,13 @@ function RotateGuide({ item, onTurn, onUpright }: { item: PlacedItem; onTurn: (a
     ["x", "Tilt (X axis)", "V", "F", item.rotation_x ?? 0],
     ["z", "Tilt (Z axis)", "B", "G", item.rotation_z ?? 0],
   ];
-  const key = "rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold";
+  const key = "rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold max-md:hidden"; // phones: no keyboard
   return (
-    <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[95%] -translate-x-1/2 flex-col items-center gap-2 rounded-2xl bg-slate-900/85 px-4 py-3 text-white shadow-lg backdrop-blur">
-      <p className="text-center text-xs font-medium">{t("Selected: drag it to move it · turn it with the buttons or the keys")}</p>
-      <div className="flex flex-wrap items-center justify-center gap-3">
+    <div className="absolute bottom-24 max-md:bottom-2 left-1/2 z-20 flex max-w-[95%] -translate-x-1/2 flex-col items-center gap-2 rounded-2xl bg-slate-900/85 px-4 py-3 text-white max-md:gap-1 max-md:px-2 max-md:py-1.5 shadow-lg backdrop-blur">
+      <p className="text-center text-xs font-medium max-md:hidden">{t("Selected: drag it to move it · turn it with the buttons or the keys")}</p>
+      <div className="flex flex-wrap items-center justify-center gap-3 max-md:gap-1">
         {axes.map(([axis, label, less, more, value]) => (
-          <div key={axis} className="flex items-center gap-1.5 rounded-xl bg-white/10 px-2 py-1">
+          <div key={axis} className={`flex items-center gap-1.5 rounded-xl bg-white/10 px-2 py-1 ${axis === "y" ? "" : "max-md:hidden"}`}>{/* phones: turn only, so the guide stays one short row */}
             <span className="text-[11px] text-slate-300">{t(label)}</span>
             <button type="button" onClick={() => onTurn(axis, -15)} aria-label={`${t(label)} −15°`} title={`${less} · −15°`}
               className="flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold hover:bg-white/15"><RotateCcw className="size-3.5" aria-hidden /><span className={key}>{less}</span></button>
@@ -1611,7 +1611,7 @@ function RotateGuide({ item, onTurn, onUpright }: { item: PlacedItem; onTurn: (a
               className="flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-semibold hover:bg-white/15"><span className={key}>{more}</span><RotateCw className="size-3.5" aria-hidden /></button>
           </div>
         ))}
-        <button type="button" onClick={onUpright} className="h-8 cursor-pointer rounded-lg px-2.5 text-xs font-semibold ring-1 ring-white/25 hover:bg-white/15">{t("Upright")}</button>
+        <button type="button" onClick={onUpright} className="h-8 cursor-pointer rounded-lg px-2.5 max-md:hidden text-xs font-semibold ring-1 ring-white/25 hover:bg-white/15">{t("Upright")}</button>
       </div>
     </div>
   );
@@ -1622,7 +1622,7 @@ function SelectionHint() {
   const t = useT();
   const kbd = "rounded bg-white/20 px-1.5 py-px font-sans text-[11px]";
   return (
-    <div className="pointer-events-none absolute bottom-[18px] end-6 z-20 flex h-9 items-center gap-2.5 rounded-[10px] bg-[#1F2A3D]/90 px-3 text-xs text-white">
+    <div className="pointer-events-none absolute bottom-[18px] end-6 z-20 flex h-9 max-md:hidden items-center gap-2.5 rounded-[10px] bg-[#1F2A3D]/90 px-3 text-xs text-white">
       <span>{t("Drag to move")}</span><span aria-hidden className="opacity-40">·</span>
       <span className="inline-flex items-center gap-1"><kbd className={kbd}>T</kbd><kbd className={kbd}>Y</kbd>{t("Rotate")}</span><span aria-hidden className="opacity-40">·</span>
       <span className="inline-flex items-center gap-1"><kbd className={kbd}>Del</kbd>{t("Delete")}</span>

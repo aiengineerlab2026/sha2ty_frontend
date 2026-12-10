@@ -28,6 +28,7 @@ import { Messages } from "./request/Messages";
 import { MobileFold, ModelPreview, panel, SpecSection } from "./request/Spec";
 import { ChosenVendor, CountCard, MyBidSummary, StatusCard } from "./request/Context";
 import { Proposals } from "./request/Proposals";
+import { RequestRoom } from "./request/RequestRoom";
 import { ReviewForm } from "./request/ReviewForm";
 import { VendorBid } from "./request/VendorBid";
 
@@ -332,7 +333,15 @@ export function TaskDetail({ id }: { id: string }) {
                     Wide screens: the grid fills the window under the header. */}
                 <div className="grid gap-3.5 lg:h-[calc(100dvh-13.5rem)] lg:min-h-[600px] lg:grid-cols-12 lg:grid-rows-[auto_minmax(0,1fr)_auto]">
                   <div className="min-h-0 min-w-0 lg:col-span-7 lg:row-span-3">
-                    {design ? <DesignSpecView spec={design} facts={false} fill /> : <div className="h-full overflow-y-auto rounded-[20px] [&>section]:min-h-full"><SpecSection task={task} notes={false} /></div>}
+                    {design ? <DesignSpecView spec={design} facts={false} fill />
+                      : task.plan_id ? (
+                        // A room request: the room itself (whole, or a piece alone), its items under it.
+                        <div className="flex h-full flex-col gap-3.5">
+                          <RequestRoom planId={task.plan_id} className="lg:flex-[3]" />
+                          <div className="min-h-0 overflow-y-auto rounded-[20px] lg:flex-[2]"><SpecSection task={task} notes={false} /></div>
+                        </div>
+                      )
+                      : <div className="h-full overflow-y-auto rounded-[20px] [&>section]:min-h-full"><SpecSection task={task} notes={false} /></div>}
                   </div>
                   {next && <StatusCard className={count ? "lg:col-span-3" : "lg:col-span-5"} headline={headline} text={next.text} action={next.action} busy={busy} />}
                   {count && <CountCard className={next ? "lg:col-span-2" : "lg:col-span-5"} {...count} />}

@@ -6,7 +6,7 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, Check, Maximize2, Save, Upload, ChevronUp, Download, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { AppWindow, Armchair, Check, ChevronRight, LayoutGrid, Maximize2, Save, Upload, ChevronUp, Download, Image as ImageIcon, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { addGlb, getCollection, myCollections, publishCollection, saveCollectionVersion, type Collection } from "@/lib/collections/api";
 import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
@@ -30,7 +30,6 @@ import { ModelSidebar } from "./ModelSidebar";
 import { ModelDetails } from "./ModelDetails";
 import { PlacedItemEditor } from "./PlacedItemEditor";
 import type { PartInfo } from "@/lib/vendor/parts";
-import { PlanEstimate } from "./PlanEstimate";
 import { CarpetPicker, PaintPicker, WindowPicker, brushFor, type Brush } from "./PaintPicker";
 import { FinishDetails, type Finish } from "./FinishDetails";
 import { finishUsage } from "@/lib/plan/pricing";
@@ -80,19 +79,66 @@ function insideSize(geometry: PlanGeometry) {
   return { width: Math.max(1, box.width - wall), depth: Math.max(1, box.depth - wall), height: geometry.height || 2.8, thickness: geometry.wall_thickness || 0.12 };
 }
 
-/** A customer's room copy: fit it into their own room, see what does not fit, save it (one design, new version). */
-function RoomCopyBar({ saving, onFit, onSave }: { saving: boolean; onFit: () => void; onSave: () => void }) {
+/** Design D's project bar for a customer's room copy (navy): back to My designs, the room's name and save state, how to
+ * edit, Fit into my room and Save room (one design, new version). */
+function RoomCopyBar({ name, status, saving, onFit, onSave }: {
+  name: string; status: "saving" | "saved" | "failed" | "dirty" | null; saving: boolean; onFit: () => void; onSave: () => void;
+}) {
   const t = useT();
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
-      <span className="hidden text-xs text-slate-500 md:inline">{t("Click a piece to move it, then Customize to change its fabrics or colours.")}</span>
-      <button type="button" onClick={onFit} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-amber px-3 text-sm font-semibold text-brand-navy shadow-sm hover:brightness-95">
-        <Maximize2 className="size-4" aria-hidden /> {t("Fit into my room")}
-      </button>
-      <button type="button" disabled={saving} onClick={onSave} className="ms-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-navy px-4 text-sm font-semibold text-white hover:bg-brand-navy-hover disabled:opacity-60">
-        {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} {t("Save room")}
-      </button>
+    <div className="immersive mx-2 mt-2 flex min-h-[56px] items-center gap-2 rounded-[22px] bg-white py-2 pe-2 ps-2 sm:mx-6 sm:mt-4 sm:min-h-[68px] sm:gap-4 sm:py-3 sm:pe-3 sm:ps-5">
+      <Link href="/designs" aria-label={t("Back to My designs")} className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-200 text-brand-navy hover:bg-slate-300">
+        <ChevronRight className="size-[18px] rtl:rotate-0 ltr:rotate-180" aria-hidden />
+      </Link>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h1 dir="auto" className="truncate text-base font-semibold text-brand-navy sm:text-lg">{name === "Untitled plan" ? t("Untitled plan") : name}</h1>
+        {status && (
+          <span className={`flex items-center gap-1.5 text-xs ${status === "failed" ? "text-red-700" : status === "saved" ? "text-emerald-700" : "text-amber-700"}`}>
+            {status === "saving" ? <LoaderCircle className="size-3 animate-spin" aria-hidden /> : <span className="size-1.5 rounded-full bg-current" aria-hidden />}
+            {t(status === "saving" ? "Saving…" : status === "saved" ? "Saved" : status === "failed" ? "Not saved" : "Unsaved changes")}
+          </span>
+        )}
+      </div>
+      <span className="hidden h-8 w-px bg-slate-200 md:block" aria-hidden />
+      <p className="hidden min-w-[220px] flex-1 text-sm text-slate-500 md:block">{t("Click a piece to move it, then Customize to change its fabrics or colours.")}</p>
+      <div className="ms-auto flex shrink-0 items-center gap-2">
+        <button type="button" onClick={onFit} className="inline-flex h-11 items-center gap-2 rounded-[14px] bg-brand-amber px-3 sm:px-[18px] text-[15px] font-semibold hover:brightness-95">
+          <Maximize2 className="size-4" aria-hidden /> <span className="max-sm:sr-only">{t("Fit into my room")}</span>
+        </button>
+        <button type="button" disabled={saving} onClick={onSave} className="inline-flex h-11 items-center gap-2 rounded-[14px] bg-brand-navy px-3 sm:px-[18px] text-[15px] font-semibold text-white hover:bg-brand-navy-hover disabled:opacity-60">
+          {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} <span className="max-sm:sr-only">{t("Save room")}</span>
+        </button>
+      </div>
     </div>
+  );
+}
+
+/** "In the room": the room copy's pieces (Design D's sidebar list); a click selects one in the view. */
+function InRoomList({ items, selectedId, onSelect }: { items: PlacedItem[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const t = useT();
+  const pieces = items.filter((i) => i.category !== "door");
+  return (
+    <section className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-4 pt-1">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-brand-navy">{t("In the room")}</h2>
+        <span className="text-xs text-slate-500">{t("{n} pieces", { n: pieces.length })}</span>
+      </div>
+      <ul className="flex flex-col gap-1">
+        {pieces.map((i) => {
+          const on = i.instanceId === selectedId;
+          return (
+            <li key={i.instanceId}>
+              <button type="button" aria-pressed={on} onClick={() => onSelect(i.instanceId)}
+                className={`flex w-full items-center gap-2.5 rounded-xl p-1.5 text-start text-[13px] text-brand-navy transition ${on ? "bg-slate-200 ring-[1.5px] ring-inset ring-brand-amber" : "hover:bg-slate-100"}`}>
+                <span className="size-8 shrink-0 rounded-[9px]" style={{ background: swatch(i.modelId || i.instanceId) }} aria-hidden />
+                <span dir="auto" className="min-w-0 flex-1 truncate">{i.title}</span>
+                {on && <span className="text-xs text-slate-500">{t("Selected")}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -962,11 +1008,12 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   }, [geometry, t]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-slate-100">
+    <div className={`flex h-dvh flex-col overflow-hidden ${geometry ? "bg-[#F4F5F7]" : "bg-slate-100"}`}>
       <Header
         vendor={vendor}
         actions={
           geometry ? (
+            <>
             <PlanActions
               planName={planName}
               onPlanName={setPlanName}
@@ -1013,6 +1060,14 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 rememberPlan(null);
               }}
             />
+            {/* Save to My designs sits with Save, in the app header. */}
+            {!collectionId && !roomCopy && (
+              <SaveToDesigns
+                signedIn={signedIn}
+                ensureSaved={async () => (await store(planName.trim() || t("Untitled plan"), allowInvalid)) || planIdRef.current}
+              />
+            )}
+            </>
           ) : undefined
         }
       />
@@ -1022,6 +1077,8 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       {/* A room collection is saved to the collection (its bar), not to My designs. */}
       {geometry && roomCopy && !collectionId && (
         <RoomCopyBar
+          name={planName}
+          status={saveStatus === "saving" || saveStatus === "failed" ? saveStatus : dirty ? "dirty" : saveStatus}
           saving={roomSaving}
           onFit={() => setFitOpen(true)}
           onSave={() => void saveRoom()}
@@ -1034,14 +1091,6 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
           current={insideSize(geometry)}
           onRoom={fitInto}
         />
-      )}
-      {geometry && !collectionId && !roomCopy && (
-        <div className="flex justify-end border-b border-slate-200 bg-white px-3 py-1">
-          <SaveToDesigns
-            signedIn={signedIn}
-            ensureSaved={async () => (await store(planName.trim() || t("Untitled plan"), allowInvalid)) || planIdRef.current}
-          />
-        </div>
       )}
       {saveOpen && geometry && (
         <SavePlanDialog
@@ -1152,94 +1201,54 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
           )}
         </main>
       ) : (
-        <div className="relative flex min-h-0 flex-1">
-          {/* Phones: the catalogue is a slide-in drawer over the plan (open with the Catalogue button). */}
+        <div className="relative flex min-h-0 flex-1 gap-4 px-4 pb-4 pt-4 sm:px-6 sm:pb-6 max-md:flex-col max-md:gap-2 max-md:p-2">
+          {/* Design D (studio): three columns under the project bar: the navy catalogue, the room in a light card, the
+              navy item panel. Phones: the catalogue is a drawer over the plan (the Catalogue button). */}
           {catalogOpen && <div className="fixed inset-0 z-30 bg-slate-900/30 md:hidden" onClick={() => setCatalogOpen(false)} aria-hidden />}
           <div
-            className={`relative flex ${collectionId ? "w-[340px]" : "w-72"} shrink-0 flex-col border-e border-slate-200 bg-white max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:z-40 max-md:w-[min(20rem,88vw)] max-md:shadow-2xl max-md:transition-transform max-md:duration-200 ${
+            className={`immersive flex ${collectionId ? "w-[340px]" : "w-[300px]"} shrink-0 flex-col overflow-hidden rounded-[22px] bg-white max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:z-40 max-md:w-[min(20rem,88vw)] max-md:rounded-none max-md:transition-transform max-md:duration-200 ${
               catalogOpen ? "" : "max-md:-translate-x-full rtl:max-md:translate-x-full"
             }`}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 md:hidden">
+            <div className="flex items-center justify-between px-3 pt-3 md:hidden">
               <span className="text-sm font-semibold text-brand-navy">{t("Catalogue")}</span>
-              <button
-                type="button"
-                aria-label={t("Close catalogue")}
-                onClick={() => setCatalogOpen(false)}
-                className="flex size-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-brand-navy"
-              >
+              <button type="button" aria-label={t("Close catalogue")} onClick={() => setCatalogOpen(false)}
+                className="flex size-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-brand-navy">
                 <X className="size-5" />
               </button>
             </div>
+            {(() => {
+              const tabs = (collectionId
+                ? ([["models", "Furniture", Armchair], ["paints", "Paint", PaintRoller], ["carpets", "Carpets", RectangleHorizontal]] as const)
+                : ([["models", "Furniture", Armchair], ["paints", "Paint", PaintRoller], ["carpets", "Carpets", RectangleHorizontal], ["windows", "Windows", AppWindow]] as const).filter(([id]) => kindEnabled(id))
+              ) as readonly (readonly ["models" | "paints" | "carpets" | "windows", string, typeof Armchair])[];
+              return (
+                <div role="tablist" aria-label={t("Catalogue")} className="m-3.5 mb-0 grid shrink-0 gap-1 rounded-[14px] bg-slate-50 p-1"
+                  style={{ gridTemplateColumns: `repeat(${Math.min(tabs.length, 2)}, minmax(0, 1fr))` }}>
+                  {tabs.map(([id, label, Icon]) => (
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => chooseTab(id)}
+                      className={`flex h-10 items-center justify-center gap-2 rounded-[11px] text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/60 ${
+                        tab === id ? "bg-brand-amber font-semibold" : "text-slate-600 hover:text-brand-navy"
+                      }`}>
+                      <Icon className="size-[17px]" aria-hidden /> {t(label)}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             {/* Page 1 · Room card in sidebar: the room's size first, always in view. */}
             {(collectionId || roomCopy) && (
-              <div className="shrink-0 px-6 pt-5">
+              <div className="shrink-0 px-3.5 pt-3.5">
                 <RoomSize room={{ ...roomSize(geometry), height: geometry.height || 2.8 }} resizable={resizable}
                   onResize={(w, d, h) => resizeRoom(w, d, h).then(() => undefined)} onFit={fitRoomToFurniture} />
-              </div>
-            )}
-            {collectionId ? (
-              // A room collection's panel has three tabs (its pieces, paint, carpets from photos).
-              <div role="tablist" aria-label={t("Catalogue")} className="mx-6 mt-5 grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-[#F1F2F4] p-1">
-                {([["models", "Furniture"], ["paints", "Paint"], ["carpets", "Carpets"]] as const).map(([id, label]) => (
-                  <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => chooseTab(id)}
-                    className={`h-10 cursor-pointer rounded-[9px] text-sm transition ${tab === id ? "bg-white font-semibold text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,.08)]" : "text-[#4B5563] hover:text-[#111827]"}`}>
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              // Catalogue type: a radio group (2 × 2) so all four always fit; arrow keys move between them.
-              <div
-                role="radiogroup"
-                aria-label={t("Catalogue")}
-                className="m-3 mb-0 grid shrink-0 grid-cols-2 gap-1.5"
-                onKeyDown={(event) => {
-                  const order = (["models", "paints", "carpets", "windows"] as const).filter(kindEnabled);
-                  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-                  if (!step) return;
-                  event.preventDefault();
-                  const next = order[(order.indexOf(tab) + step + order.length) % order.length];
-                  chooseTab(next);
-                  (event.currentTarget.querySelector(`[data-tab="${next}"]`) as HTMLElement | null)?.focus();
-                }}
-              >
-                {(
-                  [
-                    ["models", "Furniture", Armchair],
-                    ["paints", "Paint", PaintRoller],
-                    ["carpets", "Carpets", RectangleHorizontal],
-                    ["windows", "Windows", AppWindow],
-                  ] as const
-                ).filter(([id]) => kindEnabled(id)).map(([id, label, Icon]) => {
-                  const on = tab === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      data-tab={id}
-                      tabIndex={on ? 0 : -1}
-                      onClick={() => chooseTab(id)}
-                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-start text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 ${
-                        on ? "border-brand-amber/60 bg-brand-amber-soft/60 text-brand-navy shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${on ? "border-brand-amber bg-brand-amber" : "border-slate-300 bg-white"}`} aria-hidden>
-                        {on && <span className="size-1.5 rounded-full bg-white" />}
-                      </span>
-                      <Icon className={`size-4 shrink-0 ${on ? "text-brand-amber" : "text-slate-400"}`} aria-hidden />
-                      <span className="truncate">{t(label)}</span>
-                    </button>
-                  );
-                })}
               </div>
             )}
             {tab === "models" && collectionId ? (
               <CollectionUpload onUpload={addLocalGlbs}
                 items={items} selectedId={selectedId} onSelect={(id) => { setEditing(false); setSelectedId(id); }} />
-            ) : tab === "models" && roomCopy ? null : tab === "models" ? (
+            ) : tab === "models" && roomCopy ? (
+              <InRoomList items={items} selectedId={selectedId} onSelect={(id) => { setEditing(false); setPartId(null); setSelectedId(id); }} />
+            ) : tab === "models" ? (
               <>
               <MyCustomisedModels signedIn={signedIn} activeId={placing?.design?.id ?? null} onPlace={startPlacing} />
               <MyPrivateModels signedIn={signedIn} activeId={placing?.id ?? null} onPlace={startPlacing} />
@@ -1291,7 +1300,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
             )}
           </div>
           {/* Workspace: the viewport fills everything; tools and panels float over it. */}
-          <main className="relative min-w-0 flex-1 overflow-hidden">
+          <main className="relative min-w-0 flex-1 overflow-hidden rounded-[22px] bg-[#F6F5F3] ring-1 ring-inset ring-[#E6E3DD]">
             <div className="absolute inset-0">
               <FloorPlanViewer
                 roomSizes={showRoomSizes}
@@ -1421,31 +1430,6 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
             </div>
 
             <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-col items-center gap-2 px-3 max-md:top-16">
-              <ViewportToolbar
-                view={view}
-                showGrid={showGrid}
-                showDebug={showDebug}
-                dimensions={dimensionLines}
-                onToggleDimensions={() => setDimensionLines((v) => !v)}
-                measuring={measurePoints !== null}
-                panning={panning}
-                onTogglePan={togglePan}
-                onToggleMeasure={() => {
-                  setMeasurePoints((m) => (m ? null : []));
-                  setPlacing(null);
-                  setBrush(null);
-                  cancelRug();
-                  cancelWindow();
-                  setSelectedId(null);
-                }}
-                canUndo={history.length > 0}
-                canRedo={future.length > 0}
-                onView={setView}
-                onToggleGrid={() => setShowGrid((v) => !v)}
-                onToggleDebug={geometry.debug_images ? () => setShowDebug((v) => !v) : undefined}
-                onUndo={undo}
-                onRedo={redo}
-              />
               {error && (
                 <p className="pointer-events-auto max-w-xl rounded-lg border border-red-200 bg-red-50/95 px-3 py-2 text-sm text-red-700 shadow-sm backdrop-blur">{error}</p>
               )}
@@ -1585,6 +1569,35 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               )}
             </div>
 
+            {/* Design D's bottom dock: views, tools, history. */}
+            <div className={`pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center px-3 max-md:bottom-2 ${selectedId ? "max-md:hidden" : ""}`}>
+                <ViewportToolbar
+                  view={view}
+                  showGrid={showGrid}
+                  showDebug={showDebug}
+                  dimensions={dimensionLines}
+                  onToggleDimensions={() => setDimensionLines((v) => !v)}
+                  measuring={measurePoints !== null}
+                  panning={panning}
+                  onTogglePan={togglePan}
+                  onToggleMeasure={() => {
+                    setMeasurePoints((m) => (m ? null : []));
+                    setPlacing(null);
+                    setBrush(null);
+                    cancelRug();
+                    cancelWindow();
+                    setSelectedId(null);
+                  }}
+                  canUndo={history.length > 0}
+                  canRedo={future.length > 0}
+                  onView={setView}
+                  onToggleGrid={() => setShowGrid((v) => !v)}
+                  onToggleDebug={geometry.debug_images ? () => setShowDebug((v) => !v) : undefined}
+                  onUndo={undo}
+                  onRedo={redo}
+                />
+            </div>
+
             {(() => {
               // Shown only for what auto-fix could not resolve (e.g. a piece wider than any room).
               const key = JSON.stringify(allWarnings);
@@ -1640,19 +1653,14 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               );
             })()}
 
-            <button
-              type="button"
-              onClick={() => setCatalogOpen(true)}
-              className="absolute start-3 top-3 z-20 inline-flex h-10 items-center gap-2 rounded-full border border-white/70 bg-white/90 px-3.5 text-sm font-semibold text-brand-navy shadow-lg backdrop-blur md:hidden"
-            >
+            <button type="button" onClick={() => setCatalogOpen(true)}
+              className="absolute start-3 top-3 z-20 inline-flex h-10 items-center gap-2 rounded-full bg-white/90 px-3.5 text-sm font-semibold text-brand-navy shadow-lg ring-1 ring-slate-200 backdrop-blur md:hidden">
               <LayoutGrid className="size-4 text-brand-amber" aria-hidden /> {t("Catalogue")}
             </button>
-            {/* Hidden while a key guide or hint owns the bottom of the view (placing, measuring…). */}
-            {!measurePoints && !placing && !rugDraft && !windowDraft && !doorDraft && !brush && (
-              <PlanEstimate geometry={geometry} items={items} onOffer={() => store(planName.trim() || t("Untitled plan"), true)} title={planName} />
-            )}
           </main>
-          {/* Docked beside the canvas (never over it): the plan shrinks instead of being covered. */}
+          {/* Design D: the item / finish panel is the third, navy column (gone when nothing is open: empty:hidden).
+              Phones: the panel goes under the room (the room shrinks above it), never over the selected piece. */}
+          <div className="immersive flex shrink-0 flex-col gap-2 empty:hidden max-md:w-full max-md:[&>aside]:static max-md:[&>aside]:z-auto max-md:[&>aside]:h-[42dvh] max-md:[&>aside]:w-full max-md:[&>aside]:rounded-[22px] max-md:[&>aside]:shadow-none max-md:[&>aside]:overflow-hidden md:[&>aside]:h-auto md:[&>aside]:min-h-0 md:[&>aside]:flex-1 md:[&>aside]:overflow-hidden md:[&>aside]:rounded-[22px] md:[&>aside]:border-0">
           {detail && <ModelDetails key={detail.id} model={detail} onClose={() => setDetail(null)} onShow={() => startPlacing(detail)} />}
           {!detail && !finish && selectedItem?.designId && selectedItem.designVersion && (
             <DesignVersionNotice
@@ -1783,6 +1791,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               }}
             />
           )}
+          </div>
         </div>
       )}
     </div>
@@ -1966,7 +1975,7 @@ function CollectionBar({ id, save, status }: { id: string; save: () => Promise<s
   const shown = state.busy ? "saving" : status;
   const ghost = "inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[10px] border border-[#E6E2DA] bg-white px-3.5 text-sm text-[#1F2A3D] hover:bg-slate-50";
   return (
-    <div className="border-b border-[#E6E2DA] bg-white px-6 py-2.5">
+    <div className="mx-4 mt-2 rounded-2xl bg-white px-6 py-2.5 shadow-[0_10px_30px_rgba(20,27,45,.12)]">
       <div className="flex flex-wrap items-center gap-4">
         <nav aria-label={t("Room collection")} className="flex items-center gap-2 text-sm text-[#5A6476]">
           <Link href="/collections" className="hover:text-[#1F2A3D]">{t("Room collections")}</Link>
@@ -2039,7 +2048,7 @@ function CollectionUpload({ onUpload, items, selectedId, onSelect }: {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); add([...e.dataTransfer.files]); }}
         title={t("Drop GLB files here or choose them from your device")}
-        className={`flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed text-sm text-[#1F2A3D] transition disabled:cursor-not-allowed disabled:opacity-60 ${over ? "border-brand-amber bg-amber-50" : "border-[#CFC8BA] bg-[#FBFAF7] hover:border-brand-amber"}`}>
+        className={`flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed text-sm text-brand-navy transition disabled:cursor-not-allowed disabled:opacity-60 ${over ? "border-brand-amber bg-amber-50" : "border-slate-300 bg-slate-50 hover:border-brand-amber"}`}>
         {busy ? <Loader2 className="size-[18px] animate-spin text-brand-amber" /> : <Upload className="size-[18px]" aria-hidden />}{t("Upload GLB models")}
       </button>
       <input ref={input} type="file" accept=".glb,model/gltf-binary" multiple hidden
@@ -2047,20 +2056,20 @@ function CollectionUpload({ onUpload, items, selectedId, onSelect }: {
       {problems.length > 0 && <ul className="space-y-1 text-xs text-red-700">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold text-[#1F2A3D]">{t("In the room")}</h2>
-          <span className="text-xs text-[#5A6476]">{t("{n} pieces", { n: pieces.length })}</span>
+          <h2 className="text-[15px] font-semibold text-brand-navy">{t("In the room")}</h2>
+          <span className="text-xs text-slate-500">{t("{n} pieces", { n: pieces.length })}</span>
         </div>
-        {pieces.length === 0 && <p className="text-xs text-[#5A6476]">{t("Upload your 3D models: they appear here and in the room.")}</p>}
+        {pieces.length === 0 && <p className="text-xs text-slate-500">{t("Upload your 3D models: they appear here and in the room.")}</p>}
         <ul className="flex flex-col gap-2">
           {pieces.map((i) => {
             const on = i.instanceId === selectedId;
             return (
               <li key={i.instanceId}>
                 <button type="button" onClick={() => onSelect(i.instanceId)} aria-pressed={on}
-                  className={`flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-[10px] border px-2.5 text-start text-[#1F2A3D] transition ${on ? "border-[#E8A54F] bg-[#FFF6EC]" : "border-[#E6E2DA] bg-white hover:border-[#CFC8BA]"}`}>
+                  className={`flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-[10px] border px-2.5 text-start text-brand-navy transition ${on ? "border-brand-amber bg-brand-amber-soft" : "border-slate-200 bg-white hover:border-slate-300"}`}>
                   <span className="h-3.5 w-[18px] shrink-0 rounded" style={{ background: swatch(i.modelId || i.instanceId) }} aria-hidden />
                   <span dir="auto" className="min-w-0 flex-1 truncate text-[13px]" title={i.title}>{i.title}</span>
-                  <span dir="ltr" className="shrink-0 text-[11px] tabular-nums text-[#5A6476]">{i.width_m.toFixed(2)} × {i.depth_m.toFixed(2)}</span>
+                  <span dir="ltr" className="shrink-0 text-[11px] tabular-nums text-slate-500">{i.width_m.toFixed(2)} × {i.depth_m.toFixed(2)}</span>
                 </button>
               </li>
             );
@@ -2076,24 +2085,24 @@ function CollectionCarpet({ onCarpet }: { onCarpet: (file: File, width: number, 
   const t = useT();
   const carpet = useRef<HTMLInputElement>(null);
   const [rug, setRug] = useState({ width: 2, length: 3 });
-  const field = "mt-1 h-10 w-full rounded-lg border border-[#E6E2DA] px-2.5 text-sm text-[#1F2A3D]";
+  const field = "mt-1 h-10 w-full rounded-lg border border-slate-200 px-2.5 text-sm text-brand-navy";
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-5">
-      <h2 className="text-[15px] font-semibold text-[#1F2A3D]">{t("Add a carpet (image)")}</h2>
+      <h2 className="text-[15px] font-semibold text-brand-navy">{t("Add a carpet (image)")}</h2>
       <div className="grid grid-cols-2 gap-2">
         {(["width", "length"] as const).map((k) => (
-          <label key={k} className="text-xs text-[#5A6476]">
+          <label key={k} className="text-xs text-slate-500">
             {t(k === "width" ? "Width" : "Length")} ({t("m")})
             <input type="number" step={0.1} min={0.3} max={12} value={rug[k]} onChange={(e) => setRug((r) => ({ ...r, [k]: Number(e.target.value) }))} className={field} />
           </label>
         ))}
       </div>
       <button type="button" onClick={() => carpet.current?.click()} disabled={!(rug.width > 0 && rug.length > 0)}
-        className="flex cursor-pointer items-center gap-3 rounded-xl border-[1.5px] border-dashed border-[#CFC8BA] bg-[#FBFAF7] p-4 text-start text-[#1F2A3D] hover:border-brand-amber disabled:cursor-not-allowed disabled:opacity-60">
-        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-[#E6E2DA] bg-white"><ImageIcon className="size-5" aria-hidden /></span>
+        className="flex cursor-pointer items-center gap-3 rounded-xl border-[1.5px] border-dashed border-slate-300 bg-slate-50 p-4 text-start text-brand-navy hover:border-brand-amber disabled:cursor-not-allowed disabled:opacity-60">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] border border-slate-200 bg-white"><ImageIcon className="size-5" aria-hidden /></span>
         <span className="flex flex-col gap-0.5">
           <span className="text-sm font-semibold">{t("Choose the carpet's photo")}</span>
-          <span className="text-xs text-[#5A6476]">{t("Then click the floor to lay it (2D or 3D); click it again to move it.")}</span>
+          <span className="text-xs text-slate-500">{t("Then click the floor to lay it (2D or 3D); click it again to move it.")}</span>
         </span>
       </button>
       <input ref={carpet} type="file" accept="image/jpeg,image/png,image/webp" hidden
@@ -2122,20 +2131,20 @@ function RoomSize({ room, resizable, onResize, onFit }: {
     try { await work(); setDraft(null); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <section aria-labelledby="room-size" className="flex flex-col gap-3.5 rounded-[14px] border border-[#E5E7EB] p-4 text-[#111827]">
+    <section aria-labelledby="room-size" className="flex flex-col gap-3.5 rounded-[14px] border border-slate-200 p-4 text-brand-navy">
       <div className="flex items-center justify-between">
         <h2 id="room-size" className="text-base font-bold">{t("Room size")}</h2>
-        <span dir="ltr" className="rounded-full bg-[#F7F7F8] px-2.5 py-0.5 text-[13px] tabular-nums text-[#374151]">{(value.width * value.depth).toFixed(1)} m²</span>
+        <span dir="ltr" className="rounded-full bg-slate-50 px-2.5 py-0.5 text-[13px] tabular-nums text-slate-700">{(value.width * value.depth).toFixed(1)} m²</span>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {(["width", "depth", "height"] as const).map((k) => (
-          <label key={k} className="flex flex-col gap-1 text-xs font-semibold text-[#374151]">
+          <label key={k} className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
             {t(k === "width" ? "Width" : k === "depth" ? "Depth" : "Height")}
-            <span className={`flex h-11 items-center rounded-[10px] border border-[#E5E7EB] bg-[#F7F7F8] px-2.5 focus-within:border-brand-amber ${resizable ? "" : "opacity-70"}`}>
+            <span className={`flex h-11 items-center rounded-[10px] border border-slate-200 bg-slate-50 px-2.5 focus-within:border-brand-amber ${resizable ? "" : "opacity-70"}`}>
               <input type="number" step={0.1} min={k === "height" ? 2 : 1} max={k === "height" ? 6 : 30} dir="ltr" value={value[k]} disabled={!resizable}
                 onChange={(e) => setDraft({ ...value, [k]: Number(e.target.value) })}
                 className="min-w-0 flex-1 border-0 bg-transparent text-center text-base font-semibold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
-              <span className="text-xs font-normal text-[#6B7280]">{t("m")}</span>
+              <span className="text-xs font-normal text-slate-500">{t("m")}</span>
             </span>
           </label>
         ))}
@@ -2144,16 +2153,16 @@ function RoomSize({ room, resizable, onResize, onFit }: {
         <>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" disabled={busy || !draft} onClick={() => void run(() => onResize(value.width, value.depth, value.height))}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] bg-[#1F2A44] text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] bg-brand-navy text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
               {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{t("Apply")}
             </button>
             <button type="button" disabled={busy} onClick={() => void run(onFit)}
-              className="min-h-11 cursor-pointer rounded-[10px] border border-[#E5E7EB] bg-white text-sm font-semibold text-[#1F2A44] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{t("Fit to furniture")}</button>
+              className="min-h-11 cursor-pointer rounded-[10px] border border-slate-200 bg-white text-sm font-semibold text-brand-navy hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{t("Fit to furniture")}</button>
           </div>
-          <p className="text-xs leading-normal text-[#6B7280]">{t("Furniture keeps its size; pieces outside the walls are moved inside.")}</p>
+          <p className="text-xs leading-normal text-slate-500">{t("Furniture keeps its size; pieces outside the walls are moved inside.")}</p>
         </>
       ) : (
-        <p className="text-xs leading-normal text-[#6B7280]">{t("This room comes from a drawing: change its walls in the room editor.")}</p>
+        <p className="text-xs leading-normal text-slate-500">{t("This room comes from a drawing: change its walls in the room editor.")}</p>
       )}
       {error && <p className="text-xs text-red-700">{t(error)}</p>}
     </section>

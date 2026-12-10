@@ -122,7 +122,7 @@ function StatusBadge({ tone, icon, text }: { tone: "slate" | "green" | "amber" |
   );
 }
 
-/** Floating frosted-glass toolbar over the viewport: camera views, display toggles, history. */
+/** Design B's bottom dock over the viewport (navy, .immersive): camera views, display toggles, history. */
 export function ViewportToolbar({
   view,
   showGrid,
@@ -165,7 +165,7 @@ export function ViewportToolbar({
     <div
       role="toolbar"
       aria-label={t("Viewport")}
-      className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/60 bg-white/70 p-1 shadow-lg shadow-slate-900/10 backdrop-blur-md [scrollbar-width:none] [&>*]:shrink-0"
+      className="immersive pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl bg-white p-1.5 shadow-[0_10px_30px_rgba(20,27,45,.22)] [scrollbar-width:none] [&>*]:shrink-0"
     >
       {VIEWS.map((v) => (
         <ToolButton key={v.view} label={v.label} active={view === v.view} onClick={() => onView(v.view)}>
@@ -218,14 +218,14 @@ function ToolButton({ label, active, disabled, onClick, children }: { label: str
           aria-pressed={active}
           disabled={disabled}
           onClick={onClick}
-          className={`flex h-8 min-w-8 items-center justify-center rounded-full px-1.5 transition-colors disabled:pointer-events-none disabled:opacity-35 [&_svg]:size-[18px] ${
-            active ? "bg-brand-navy text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-brand-navy"
+          className={`flex h-11 min-w-11 items-center justify-center rounded-[11px] px-2 transition-colors disabled:pointer-events-none disabled:opacity-35 [&_svg]:size-[19px] ${
+            active ? "bg-brand-amber" : "text-slate-700 hover:bg-slate-100 hover:text-brand-navy"
           }`}
         >
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>
+      <TooltipContent side="top" sideOffset={6}>
         {t(label)}
       </TooltipContent>
     </Tooltip>
@@ -233,5 +233,5 @@ function ToolButton({ label, active, disabled, onClick, children }: { label: str
 }
 
 function Divider() {
-  return <span className="mx-1 h-5 w-px bg-slate-300/70" aria-hidden />;
+  return <span className="mx-1 h-6 w-px bg-slate-200" aria-hidden />;
 }
