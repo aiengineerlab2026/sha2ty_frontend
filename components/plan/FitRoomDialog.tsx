@@ -5,7 +5,7 @@ import { FileImage, LoaderCircle, Ruler } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { useT } from "@/lib/i18n";
-import { createRoomFromDimensions, createRoomFromImage } from "@/lib/plan/api";
+import { PLAN_IMAGE_TYPES, createRoomFromDimensions, createRoomFromImage } from "@/lib/plan/api";
 import { bounds, cleanOutline, extractRoom, linkedSize, offsetPolygon, roomSummary, wallFor, type Opening } from "@/lib/plan/fitRoom";
 import type { PlanGeometry, Vec2 } from "@/lib/plan/types";
 
@@ -68,8 +68,8 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
   };
 
   const analyse = async (file: File) => {
-    if (!/^image\/(png|jpe?g)$/.test(file.type)) {
-      setError(t("Use a PNG or JPG image of the floor plan."));
+    if (!PLAN_IMAGE_TYPES.includes(file.type)) {
+      setError(t("Use a PNG, JPG or WebP image of the floor plan."));
       return;
     }
     setError(null);
@@ -136,7 +136,7 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
               <FileImage className="size-8 text-brand-amber" aria-hidden />
               <span className="font-semibold text-brand-navy">{t("Choose or paste your floor plan")}</span>
               <span className="text-xs">{t("PNG or JPG · paste with ⌘V / Ctrl+V")}</span>
-              <input type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(e) => e.target.files?.[0] && void analyse(e.target.files[0])} />
+              <input type="file" accept={PLAN_IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => e.target.files?.[0] && void analyse(e.target.files[0])} />
             </label>
             <div className="flex justify-start">
               <button type="button" onClick={() => setStep({ kind: "choose" })} className="h-9 rounded-xl px-3 text-sm font-semibold text-brand-navy ring-1 ring-slate-200">{t("Back")}</button>

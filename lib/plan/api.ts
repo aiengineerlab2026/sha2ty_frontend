@@ -74,16 +74,37 @@ export function createRoomFromDimensions(body: { width?: number; depth?: number;
 
 export type PlanProgress = { stage: string; percent: number };
 
+/** A failed plan upload: the backend's own message, the HTTP status and the last stage it reported. */
+export class PlanImageError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public stage: string,
+  ) {
+    super(message);
+  }
+}
+
+export const PLAN_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** FastAPI details are a string, {message}, or a list of validation errors ({msg}). */
+function detailText(detail: unknown): string | null {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((d) => (d && typeof d === "object" && "msg" in d ? String(d.msg) : String(d))).join("; ") || null;
+  if (detail && typeof detail === "object" && "message" in detail) return String(detail.message);
+  return null;
+}
+
 /** Upload → the backend streams {"stage", "progress"} lines (Analyzing → Extracting rooms → Estimating
- * dimensions → Generating 3D), then {"success": true, "plan": …}. Bad uploads come back as plain JSON. */
+ * dimensions → Generating 3D), then {"success": true, "plan": …} or {"error", "status", "stage"}. Bad uploads come
+ * back as plain JSON. Rooms only (/from-image): picking a room needs the geometry JSON, not GLB/DXF downloads. */
 export async function createRoomFromImage(file: File, height: number, onProgress?: (progress: PlanProgress) => void) {
   const data = new FormData();
   data.append("image", file);
   data.append("height", String(height));
-  data.append("debug", "true");
   let response: Response;
   try {
-    response = await apiFetch(`/api/plans/convert-to-3d`, {
+    response = await apiFetch(`/api/plans/from-image`, {
       method: "POST",
       body: data,
     });
@@ -91,23 +112,37 @@ export async function createRoomFromImage(file: File, height: number, onProgress
     throw new Error("Cannot reach the API. Is the backend running on port 8000?");
   }
   if (!response.ok || !response.body) {
-    const json = await response.json().catch(() => ({}));
-    throw new Error(typeof json.detail === "string" ? json.detail : "Could not read the floor plan.");
+    const text = await response.text().catch(() => "");
+    let detail: string | null = null;
+    try {
+      detail = detailText(JSON.parse(text).detail);
+    } catch {
+      detail = text.trim().slice(0, 300) || null; // a proxy's HTML/text error page
+    }
+    throw new PlanImageError(detail ?? `Could not read the floor plan (HTTP ${response.status}).`, response.status, "Uploading");
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let stage = "Uploading";
   for (;;) {
-    const { done, value } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (caught) {
+      throw new PlanImageError(`The connection dropped while ${stage.toLowerCase()} (${caught instanceof Error ? caught.message : String(caught)}).`, response.status, stage);
+    }
+    const { done, value } = chunk;
     buffer += decoder.decode(value, { stream: !done });
     const { events, rest } = splitLines(done ? `${buffer}\n` : buffer);
     buffer = rest;
     for (const event of events) {
-      if (typeof event.error === "string") throw new Error(event.error);
-      if (typeof event.progress === "number") onProgress?.({ stage: String(event.stage ?? ""), percent: event.progress });
+      if (typeof event.stage === "string" && event.stage) stage = event.stage;
+      if (typeof event.error === "string") throw new PlanImageError(event.error, typeof event.status === "number" ? event.status : 500, stage);
+      if (typeof event.progress === "number") onProgress?.({ stage, percent: event.progress });
       if (event.success) return event.plan as PlanGeometry;
     }
-    if (done) throw new Error("Could not read the floor plan.");
+    if (done) throw new PlanImageError(`The server stopped while ${stage.toLowerCase()}, before the plan was finished. Try again.`, response.status, stage);
   }
 }
 
