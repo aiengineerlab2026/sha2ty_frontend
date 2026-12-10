@@ -1,6 +1,6 @@
 "use client";
 
-import { RotateCcw, RotateCw } from "lucide-react";
+import { Paintbrush, RotateCcw, RotateCw, Scan } from "lucide-react";
 import { assetUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -32,10 +32,8 @@ import { doorFit, doorways, type Doorway } from "@/lib/plan/doorFit";
 import { clampTilt, cornerSnap, fitWindowOnWall, liftsOntoTables, localWarnings, slideInsideWalls, normalizeYaw, rugWarnings, surfaceHeight, tilted } from "@/lib/plan/placementValidation";
 import { cameraForView, type CameraView } from "@/lib/plan/coordinateSystem";
 import { FACADE, GALLERY, GALLERY_FINISH, finishFor, galleryFloorTexture, tileSize, wallSides, wallTexture } from "@/lib/plan/roomMaterials";
-import { WalkControls } from "./WalkControls";
 import { wallJoints } from "@/lib/plan/wallJoints";
 import { baseHeight, mountFor, type Mount } from "@/lib/plan/categories";
-import { walkStart } from "@/lib/plan/walkStart";
 import { bindApartmentScene } from "@/lib/plan/sceneExport";
 
 /** World point in metres: x, y (up), z. */
@@ -74,8 +72,6 @@ export function FloorPlanViewer({
   gallery = false,
   selectedRoomId = null,
   onSelectRoom,
-  walkRoomId = null,
-  onPickRoom,
   windowDraft = null,
   onPlaceWindow,
   onPickWindow,
@@ -88,6 +84,8 @@ export function FloorPlanViewer({
   editing = false,
   partId = null,
   onPickPart,
+  onCustomize,
+  alsoParts,
   onParts,
   onMeasured,
   onMovable,
@@ -137,10 +135,6 @@ export function FloorPlanViewer({
   /** Clicked room (zone id): highlighted; a click on a floor calls onSelectRoom, outside a room clears it. */
   selectedRoomId?: string | null;
   onSelectRoom?: (areaId: string | null) => void;
-  /** Zone / room the walk starts in (its entrance door); default: the dining room. */
-  walkRoomId?: string | null;
-  /** Room picking (before walking): rooms highlight on hover and a click calls this with the room id. */
-  onPickRoom?: (areaId: string) => void;
   /** Window being placed: hovering a wall face previews it there, a click places it. */
   windowDraft?: Omit<PlacedWindow, "wall_id" | "side" | "along" | "y"> | null;
   onPlaceWindow?: (placed: PlacedWindow) => void;
@@ -160,7 +154,11 @@ export function FloorPlanViewer({
   /** Edit model: clicks select a mesh and do not pick the furniture up or place a new one. */
   editing?: boolean;
   partId?: string | null;
-  onPickPart?: (id: string) => void;
+  onPickPart?: (id: string, add?: boolean) => void;
+  /** Meshes selected besides `partId` (outlined too). */
+  alsoParts?: string[];
+  /** A room copy: a "Customize" button floats above the selected piece (its own window opens). */
+  onCustomize?: () => void;
   onParts?: (id: string, parts: import("@/lib/vendor/parts").PartInfo[], separated: boolean) => void;
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
   onMovable?: (id: string, change: { config?: import("@/lib/vendor/animation").AnimationConfig; toggle?: string }) => void;
@@ -170,6 +168,9 @@ export function FloorPlanViewer({
   const depth = geometry.extents?.depth ?? span(geometry, 1);
   const height = geometry.height ?? 3;
   const cam = cameraForView(view, width, depth, height);
+  // Zoom out to a few times the room's size, never so far it is lost; Fit view / Reset camera re-frame it.
+  const reach = Math.hypot(width, depth, height) * 3 + 5;
+  const [frame, setFrame] = useState<{ mode: "fit" | "reset"; n: number }>({ mode: "reset", n: 0 });
   const wrap = useRef<HTMLDivElement>(null);
   // Finishes follow the functional zone (open-plan living/dining/kitchen differ), else the room.
   const areas = useMemo(
@@ -186,8 +187,6 @@ export function FloorPlanViewer({
     () => (low ? geometry.walls.filter((w) => !w.elevation).map((w) => ({ ...w, height: Math.min(w.height, LOW_WALL) })) : geometry.walls),
     [low, geometry.walls],
   );
-  // Walk mode starts at the dining room's entrance door, looking into the dining room.
-  const walk = useMemo(() => walkStart(geometry, [width / 2, depth / 2], walkRoomId), [geometry, width, depth, walkRoomId]);
   const camera = useRef<Camera | null>(null);
   const [showDimensions, setShowDimensions] = useState(false);
   // Carry mode: click furniture to pick it up, it follows the cursor on the floor, next click drops it.
@@ -210,7 +209,6 @@ export function FloorPlanViewer({
   }, [panning, carrying, onMove]);
   const justPicked = useRef(false);
   const is2d = view === "2d";
-  const walking = view === "walk";
   const pressAt = useRef<{ x: number; y: number } | null>(null);
   // Window placement: where the window would go on the hovered wall face, or why it can't.
   const [windowHover, setWindowHover] = useState<{ wall: PlanGeometry["walls"][number]; side: "L" | "R"; along: number; y: number; problem: string | null } | null>(null);
@@ -331,7 +329,7 @@ export function FloorPlanViewer({
   }, [rugDraft]);
 
   const pick = (item: PlacedItem) => {
-    if (walking || onPickRoom || panning) return; // walking / choosing a room / panning: nothing is picked up or selected
+    if (panning) return; // panning: nothing is picked up or selected
     if (rugDraft || windowDraft || doorDraft || painting) return; // placing something else: no other selection
     if (measurePoints) return; // measuring: a click is a measure point (MeasureClicks), nothing is picked up
     if (placing) return; // clicks during placement place the new model, they do not pick others up
@@ -341,7 +339,7 @@ export function FloorPlanViewer({
   };
   /** The left button pressed on a piece: it follows the mouse only while the button is held, and drops on release. */
   const press = (item: PlacedItem) => {
-    if (walking || onPickRoom || panning || rugDraft || windowDraft || doorDraft || painting || measurePoints || placing || resizing) return;
+    if (panning || rugDraft || windowDraft || doorDraft || painting || measurePoints || placing || resizing) return;
     if (editing || item.category === "door") return; // editing selects a mesh; a fitted door stays in its doorway
     onSelect(item.instanceId);
     setCarrying({ id: item.instanceId, origin: [item.x, item.z] });
@@ -370,7 +368,7 @@ export function FloorPlanViewer({
   }, [carrying, onMove, onRotate, items]);
 
   // The selected piece turns with the same keys while it is not being moved.
-  const chosen = !carrying && !placing && !walking && !editing ? items.find((i) => i.instanceId === selectedId && i.category !== "door") ?? null : null;
+  const chosen = !carrying && !placing && !editing ? items.find((i) => i.instanceId === selectedId && i.category !== "door") ?? null : null;
   useEffect(() => {
     if (!chosen || !onRotate) return;
     const onKey = (event: KeyboardEvent) => {
@@ -387,7 +385,7 @@ export function FloorPlanViewer({
     <div
       ref={wrap}
       style={gallery ? { background: GALLERY.bg } : undefined}
-      className={`relative h-full min-h-[480px] ${gallery ? "" : "bg-[#e4eaee]"} ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : onPickRoom ? "cursor-pointer" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
+      className={`relative h-full min-h-[480px] ${gallery ? "" : "bg-[#e4eaee]"} ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
       onPointerMove={(event) => {
         const hit = floorAt(event.clientX, event.clientY);
         if (resizing) {
@@ -422,7 +420,7 @@ export function FloorPlanViewer({
           setPreviewProblem(at ? checkPreview(at.x, at.z) : t("Point at the floor."));
           return;
         }
-        if (!carrying || walking) return; // nothing follows the cursor while walking
+        if (!carrying) return;
         const carried = items.find((i) => i.instanceId === carrying.id);
         if (hit && carried && (carried.shape === "l_left" || carried.shape === "l_right")) {
           // Carrying an L unit: it drops into a room corner the same way it does when first placed.
@@ -484,7 +482,7 @@ export function FloorPlanViewer({
         flat
         camera={{ position: [...cam.position], fov: 45 }}
         onPointerMissed={() => {
-          if (!editing && !placing && !painting && !rugDraft && !windowDraft && !onPickRoom) {
+          if (!editing && !placing && !painting && !rugDraft && !windowDraft) {
             onSelect(null);
             onSelectRoom?.(null);
           }
@@ -505,13 +503,11 @@ export function FloorPlanViewer({
           </EffectComposer>
         )}
         <SceneCapture />
-        <CameraRig view={view} width={width} depth={depth} height={height} onCamera={(c) => {
+        <CameraRig view={view} width={width} depth={depth} height={height} frame={frame} onCamera={(c) => {
             camera.current = c;
           }}
         />
-        {walking ? (
-          <WalkControls start={walk.position} yaw={walk.yaw} walls={geometry.walls} floors={(geometry.rooms ?? []).map((r) => r.polygon).filter((p) => p.length >= 3)} />
-        ) : is2d ? (
+        {is2d ? (
           <>
             <PlanCamera width={width} depth={depth} />
             {/* 2D: pan and zoom only, the plan never tilts. */}
@@ -522,13 +518,23 @@ export function FloorPlanViewer({
             key="3d"
             makeDefault
             target={[...cam.target]}
+            // Free navigation: 360° around, from straight down to just above the floor, panning in screen space
+            // (up/down as well as sideways), smooth zoom between a close look and the whole room from afar.
+            // Default buttons: left orbits, right pans, wheel / middle zooms; touch: one finger orbits, two pan and pinch.
             enableDamping
-            // Never from underneath: the camera stays above the floor, and panning cannot drag the point it turns
-            // around below it either.
-            maxPolarAngle={Math.PI / 2 - 0.05}
+            dampingFactor={0.08}
+            screenSpacePanning
+            zoomToCursor
+            minDistance={0.3}
+            maxDistance={reach}
+            minPolarAngle={0}
+            maxPolarAngle={Math.PI / 2 - 0.02}
             onChange={(event) => {
-              const controls = event?.target as { target: { y: number } } | undefined;
-              if (controls && controls.target.y < 0) controls.target.y = 0;
+              // Never under the floor: neither the point it turns around nor the camera itself.
+              const controls = event?.target as { target: { x: number; y: number; z: number }; object: { position: { y: number } } } | undefined;
+              if (!controls) return;
+              controls.target.y = Math.min(Math.max(controls.target.y, 0), height * 2);
+              if (controls.object.position.y < 0.05) controls.object.position.y = 0.05;
             }}
             enabled={!carrying && !resizing && !placing && !rugDraft}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
@@ -546,17 +552,14 @@ export function FloorPlanViewer({
             polygon={area.polygon}
             kind={area.kind}
             paint={geometry.floor_paints?.[area.id]}
-            selectable={Boolean(onPickRoom)}
             selected={selectedRoomId === area.id}
             onPaint={
               // Walls hidden: a view of the layout, no surface is picked for a material.
-              onPickRoom
-                ? () => onPickRoom(area.id)
-                : hideWalls
+              hideWalls
                   ? undefined
                   : paintFloors && onPaintFloor
                   ? () => onPaintFloor(area.id)
-                  : onSelectRoom && !walking && !panning && !placing && !painting && !rugDraft && !windowDraft && !doorDraft && !carrying && !measurePoints
+                  : onSelectRoom && !panning && !placing && !painting && !rugDraft && !windowDraft && !doorDraft && !carrying && !measurePoints
                     ? () => {
                         onSelect(null);
                         onSelectRoom(area.id);
@@ -596,7 +599,7 @@ export function FloorPlanViewer({
             key={rug.id}
             rug={rug}
             onClick={
-              onPickRug && !measurePoints && !walking && !onPickRoom && !panning && !placing && !painting && !rugDraft && !carrying
+              onPickRug && !measurePoints && !panning && !placing && !painting && !rugDraft && !carrying
                 ? () => {
                     justPicked.current = true; // this click picks it up; the next one lays it
                     onPickRug(rug);
@@ -614,7 +617,7 @@ export function FloorPlanViewer({
               win={win}
               wall={wall}
               onClick={
-                onPickWindow && !measurePoints && !walking && !onPickRoom && !panning && !placing && !painting && !rugDraft && !windowDraft && !carrying
+                onPickWindow && !measurePoints && !panning && !placing && !painting && !rugDraft && !windowDraft && !carrying
                   ? () => {
                       justPicked.current = true;
                       onPickWindow(win);
@@ -632,7 +635,7 @@ export function FloorPlanViewer({
               door={door}
               opening={opening}
               onClick={
-                onPickDoor && !measurePoints && !walking && !onPickRoom && !panning && !placing && !painting && !rugDraft && !windowDraft && !doorDraft && !carrying
+                onPickDoor && !measurePoints && !panning && !placing && !painting && !rugDraft && !windowDraft && !doorDraft && !carrying
                   ? () => {
                       justPicked.current = true;
                       onPickDoor(door);
@@ -666,6 +669,19 @@ export function FloorPlanViewer({
         {is2d && <PlanAnnotations2D geometry={geometry} sides={wallSidesById} showDimensions={dimensionLines} />}
         <Fixtures fixtures={geometry.fixtures} />
         {(roomSizes || roomNames) && !is2d && <RoomSizeLabels geometry={geometry} names={roomNames} sizes={roomSizes} />}
+        {onCustomize && !carrying && (() => {
+          const item = items.find((i) => i.instanceId === selectedId);
+          if (!item) return null;
+          const top = (item.y ?? 0) + (item.size?.height ?? item.height_m) + 0.25;
+          return (
+            <Html position={[item.x, top, item.z]} center zIndexRange={[20, 0]}>
+              <button type="button" onClick={(e) => { e.stopPropagation(); onCustomize(); }}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-navy px-4 text-sm font-semibold text-white shadow-lg ring-2 ring-white hover:bg-brand-navy-hover">
+                <Paintbrush className="size-4" aria-hidden /> {t("Customize")}
+              </button>
+            </Html>
+          );
+        })()}
         {items.map((item) => (
           <FurnitureDraggable
             key={item.instanceId}
@@ -674,6 +690,7 @@ export function FloorPlanViewer({
             showDimensions={showDimensions}
             editing={editing && selectedId === item.instanceId}
             partId={partId}
+            alsoParts={selectedId === item.instanceId ? alsoParts : undefined}
             onPickPart={onPickPart}
             onParts={onParts}
             onMeasured={onMeasured}
@@ -681,11 +698,11 @@ export function FloorPlanViewer({
             onPick={() => pick(item)}
             onPress={() => press(item)}
             // While a model, carpet, window or door is being placed, other objects ignore clicks.
-            interactive={!walking && !onPickRoom && !panning && !placing && !rugDraft && !windowDraft && !doorDraft && !painting && (!carrying || carrying.id === item.instanceId)}
+            interactive={!panning && !placing && !rugDraft && !windowDraft && !doorDraft && !painting && (!carrying || carrying.id === item.instanceId)}
             onNormalized={(report) => onItemNormalized(item.instanceId, report)}
           />
         ))}
-        {onResize && !walking && !carrying && !placing && (() => {
+        {onResize && !carrying && !placing && (() => {
           const item = items.find((i) => i.instanceId === selectedId);
           if (!item || item.opening_id || item.mount === "ceiling") return null;
           const a = (item.rotation_y * Math.PI) / 180;
@@ -771,7 +788,16 @@ export function FloorPlanViewer({
           })()}
         />
       )}
-      {walking && !carrying && !placing && <WalkGuide />}
+      {!is2d && (
+        <div className="absolute end-3 top-3 z-10 flex flex-col gap-1.5">
+          {([["fit", Scan, "Fit view"], ["reset", RotateCcw, "Reset camera"]] as const).map(([mode, Icon, label]) => (
+            <button key={mode} type="button" title={t(label)} aria-label={t(label)} onClick={() => setFrame((f) => ({ mode, n: f.n + 1 }))}
+              className="flex size-9 items-center justify-center rounded-lg bg-white/90 text-brand-navy shadow ring-1 ring-slate-200 backdrop-blur hover:bg-white">
+              <Icon className="size-4" aria-hidden />
+            </button>
+          ))}
+        </div>
+      )}
       {chosen && compactGuide && !measurePoints && <SelectionHint />}
       {chosen && onRotate && !compactGuide && !measurePoints && <RotateGuide item={chosen} onTurn={(axis, step) => onRotate(chosen.instanceId, turned(chosen, axis, step))}
         onUpright={() => onRotate(chosen.instanceId, { rotation_y: chosen.rotation_y, rotation_x: 0, rotation_z: 0 })} />}
@@ -800,6 +826,7 @@ function FurnitureDraggable({
   showDimensions,
   interactive,
   editing,
+  alsoParts,
   partId,
   onPickPart,
   onParts,
@@ -807,6 +834,7 @@ function FurnitureDraggable({
   onMovable,
   onPress,
 }: {
+  alsoParts?: string[];
   item: PlacedItem;
   selected: boolean;
   showDimensions: boolean;
@@ -816,7 +844,7 @@ function FurnitureDraggable({
   interactive: boolean;
   editing?: boolean;
   partId?: string | null;
-  onPickPart?: (id: string) => void;
+  onPickPart?: (id: string, add?: boolean) => void;
   onParts?: (id: string, parts: import("@/lib/vendor/parts").PartInfo[], separated: boolean) => void;
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
   onMovable?: (id: string, change: { config?: import("@/lib/vendor/animation").AnimationConfig; toggle?: string }) => void;
@@ -831,6 +859,7 @@ function FurnitureDraggable({
       onNormalized={onNormalized}
       interactive={interactive}
       editing={editing}
+      alsoParts={alsoParts}
       partId={partId}
       onPickPart={onPickPart}
       onParts={onParts}
@@ -944,19 +973,41 @@ function PlanCamera({ width, depth }: { width: number; depth: number }) {
   return <OrthographicCamera ref={ref} makeDefault position={[width / 2, 50, depth / 2]} up={[0, 0, -1]} zoom={zoom} near={0.1} far={200} />;
 }
 
-function CameraRig({ view, width, depth, height, onCamera }: { view: CameraView; width: number; depth: number; height: number; onCamera: (camera: Camera) => void }) {
+/** Frames the scene only when asked: on load, a new view, a new room geometry (its size), or Fit view / Reset
+ * camera (`frame` changes). Editing fabrics, selecting parts, moving furniture or opening a panel never moves it.
+ * "fit" keeps the direction the customer is looking from and only backs off until the room fits; "reset" goes back
+ * to the view's own angle. */
+function CameraRig({ view, width, depth, height, frame, onCamera }: {
+  view: CameraView; width: number; depth: number; height: number; frame: { mode: "fit" | "reset"; n: number }; onCamera: (camera: Camera) => void;
+}) {
   // The camera frames the scene; it never changes object sizes.
-  const { camera } = useThree();
+  const { camera, controls } = useThree();
   useLayoutEffect(() => {
     onCamera(camera);
   }, [camera, onCamera]);
+  const live = useRef({ controls, mode: frame.mode });
   useLayoutEffect(() => {
-    if (view === "2d" || view === "walk") return; // PlanCamera / WalkControls own the camera
-    const next = cameraForView(view, width, depth, height, "fov" in camera ? (camera as { fov: number }).fov : 50);
-    camera.position.set(...next.position);
+    live.current = { controls, mode: frame.mode };
+  });
+  useLayoutEffect(() => {
+    if (view === "2d") return; // PlanCamera owns the camera
+    const fov = "fov" in camera ? (camera as { fov: number }).fov : 50;
+    const next = cameraForView(view, width, depth, height, fov);
+    const orbit = live.current.controls as unknown as { target: { set: (x: number, y: number, z: number) => void }; update: () => void } | null;
+    let position: readonly [number, number, number] = next.position;
+    if (live.current.mode === "fit" && frame.n > 0) {
+      // Same direction as now, at the distance that fits the whole room.
+      const dir = [camera.position.x - next.target[0], camera.position.y - next.target[1], camera.position.z - next.target[2]];
+      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+      const distance = Math.hypot(next.position[0] - next.target[0], next.position[1] - next.target[1], next.position[2] - next.target[2]);
+      position = [next.target[0] + (dir[0] / len) * distance, Math.max(0.05, next.target[1] + (dir[1] / len) * distance), next.target[2] + (dir[2] / len) * distance];
+    }
+    camera.position.set(...position);
     camera.lookAt(...next.target);
     camera.updateProjectionMatrix();
-  }, [camera, view, width, depth, height]);
+    orbit?.target.set(...next.target); // the controls turn around the room's centre again, without a jump later
+    orbit?.update();
+  }, [camera, view, width, depth, height, frame.n]);
   return null;
 }
 
@@ -1434,32 +1485,6 @@ function PlacementGuide({ action, problem }: { action: string; problem?: string 
           </span>
         ))}
       </div>
-    </div>
-  );
-}
-
-/** Walk-mode key guide, bottom centre of the viewport. */
-function WalkGuide() {
-  const t = useT();
-  const rows: [string[], string][] = [
-    [["W", "A", "S", "D"], "Walk (or arrow keys)"],
-    [["R"], "Turn right"],
-    [["E"], "Turn left"],
-    [["⇧"], "Walk faster"],
-    [["Drag"], "Look around (left mouse button)"],
-  ];
-  return (
-    <div className="pointer-events-none absolute bottom-3 left-1/2 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-xl bg-slate-900/75 px-4 py-2.5 text-[11px] text-white shadow-lg backdrop-blur">
-      {rows.map(([keys, text]) => (
-        <span key={text} className="flex items-center gap-1.5">
-          {keys.map((k) => (
-            <kbd key={k} className="min-w-5 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-center font-sans text-[11px] font-semibold">
-              {t(k)}
-            </kbd>
-          ))}
-          <span className="text-slate-200">{t(text)}</span>
-        </span>
-      ))}
     </div>
   );
 }

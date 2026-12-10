@@ -2,14 +2,13 @@
 
 import { useT } from "@/lib/i18n";
 import { useEffect, type ReactNode } from "react";
-import { Bug, Check, CloudAlert, Footprints, Grid3x3, LoaderCircle, Plus, Hand, Redo2, Ruler, RulerDimensionLine, Save, Undo2 } from "lucide-react";
+import { Bug, Check, CloudAlert, Grid3x3, LoaderCircle, Plus, Hand, Redo2, Ruler, RulerDimensionLine, Save, Undo2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CameraView } from "@/lib/plan/coordinateSystem";
 
 const VIEWS: { view: CameraView; label: string; icon: ReactNode }[] = [
   { view: "iso", label: "3D", icon: <span className="text-xs font-semibold">3D</span> },
   { view: "2d", label: "2D", icon: <span className="text-xs font-semibold">2D</span> },
-  { view: "walk", label: "Walk through", icon: <Footprints /> },
 ];
 
 /** Page actions shown inside the app header: plan name, status, New / Save / Export. */
@@ -20,7 +19,10 @@ export function PlanActions({
   saveStatus,
   onNew,
   onSave,
+  saveLabel,
 }: {
+  /** The Save button's text (a room copy: "Save room"). */
+  saveLabel?: string;
   planName: string;
   onPlanName: (name: string) => void;
   busy?: string | null;
@@ -85,7 +87,7 @@ export function PlanActions({
             }`}
           >
             <Save className="size-4" aria-hidden />
-            <span className="hidden lg:inline">{t("Save")}</span>
+            <span className="hidden lg:inline">{t(saveLabel ?? "Save")}</span>
           </button>
         </div>
       </div>
@@ -146,9 +148,9 @@ export function ViewportToolbar({
   onToggleDimensions: () => void;
   measuring?: boolean;
   panning?: boolean;
-  /** Pan tool (undefined while walking). */
+  /** Pan tool. */
   onTogglePan?: () => void;
-  /** Measure the distance between two models (undefined while walking: nothing can be picked). */
+  /** Measure the distance between two models. */
   onToggleMeasure?: () => void;
   canUndo: boolean;
   canRedo: boolean;

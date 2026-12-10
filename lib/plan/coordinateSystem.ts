@@ -2,7 +2,7 @@
 
 export const METERS = 1;
 
-export type CameraView = "perspective" | "iso" | "2d" | "walk";
+export type CameraView = "perspective" | "iso" | "2d";
 
 /** Camera for a view, fitted so the whole apartment (its bounding sphere) is in frame at this field of view. */
 export function cameraForView(view: CameraView, width: number, depth: number, height: number, fovDeg = 50) {

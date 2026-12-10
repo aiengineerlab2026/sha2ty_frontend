@@ -111,8 +111,13 @@ export interface PlanZone {
   kind: string;
   polygon: Vec2[];
   label_point?: Vec2;
-  dimensions?: { width: number; length: number; printed?: [number, number] };
+  /** Sizes from the analysis: printed = W × L read off the plan; printed_area = a floor area printed on it (m²), never a length. */
+  dimensions?: { width: number; length: number; printed?: [number, number]; printed_area?: number; area_text?: string; area_source?: "printed" | "vision" };
+  /** The outline's own area (m²): irregular rooms are never width × length. */
   area_m2?: number;
+  /** calculated = from the outline at the plan's scale; printed/vision = a floor area printed on the plan. */
+  area_source?: "printed" | "vision" | "calculated";
+  printed_area_m2?: number | null;
   /** printed = read off the plan (OCR); measured = drawn size × the estimated scale. */
   dimension_source?: "printed" | "measured";
   confidence?: number | null;
@@ -126,7 +131,8 @@ export interface PlanRoom {
   width: number;
   depth: number;
   height: number;
-  dimensions?: { width: number; length: number };
+  dimensions?: { width: number; length: number; printed?: [number, number]; printed_area?: number; area_text?: string; area_source?: "printed" | "vision" };
+  area_m2?: number;
   confidence?: number;
 }
 

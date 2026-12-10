@@ -60,8 +60,17 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const customise = () => act("customise", async () => {
     const { data } = await authSession();
     if (!data.session) return router.push(`/login?next=/collections/${id}`);
-    const copy = await customiseCollection(id);
-    router.push(`/plan?plan=${copy.plan_id}`);
+    if (c?.my_copy) return router.push(`/plan?plan=${c.my_copy.plan_id}`);
+    // A second click (or another tab) while the copy is being made gets 409: the same copy is fetched once it exists.
+    for (let tries = 0; ; tries++) {
+      try {
+        const copy = await customiseCollection(id);
+        return router.push(`/plan?plan=${copy.plan_id}`);
+      } catch (e) {
+        if (tries >= 4 || !/being prepared/.test((e as Error).message)) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
   });
   const publish = () => act("publish", async () => {
     await publishCollection(id, c?.status === "published" ? "private" : "public");
@@ -185,11 +194,14 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <div className="flex flex-col gap-2">
               <button type="button" onClick={() => void customise()} disabled={busy !== null || !items.length}
                 className="inline-flex h-14 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand-amber text-base font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:cursor-not-allowed disabled:opacity-50">
-                {busy === "customise" ? <Loader2 className="size-5 animate-spin" /> : <Sofa className="size-5" aria-hidden />}{t("Customise room")}
+                {busy === "customise" ? <Loader2 className="size-5 animate-spin" /> : <Sofa className="size-5" aria-hidden />}{t(c.my_copy ? "Continue editing my room" : "Customise room")}
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button type="button" className={secondary}
-                  onClick={() => setNotice(t("Open this collection in the Sha2ty app on an Android phone: Room collections → {name} → View entire room in AR.", { name: c.name }))}>
+                  onClick={() => setNotice(c.my_copy
+                    // The customer's own arrangement (their saved copy), never the original's.
+                    ? t("Open your room in the Sha2ty app on an Android phone: My designs → {name} → View entire room in AR.", { name: c.name })
+                    : t("Open this collection in the Sha2ty app on an Android phone: Room collections → {name} → View entire room in AR.", { name: c.name }))}>
                   <Smartphone className="size-4" aria-hidden />{t("View in AR")}
                 </button>
                 {c.can_edit && c.plan_id && (
@@ -201,7 +213,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 {c.can_edit && (
                   <button type="button" onClick={() => setEditing(true)} className={secondary}><FilePenLine className="size-4" aria-hidden />{t("Edit details")}</button>
                 )}
-                {c.can_edit && c.made_by !== "customer" && (
+                {c.can_edit && (
                   <button type="button" onClick={() => void publish()} disabled={busy !== null} className={secondary}>
                     {busy === "publish" ? <Loader2 className="size-4 animate-spin" /> : <Globe2 className="size-4" aria-hidden />}{t(c.status === "published" ? "Unpublish" : "Publish")}
                   </button>

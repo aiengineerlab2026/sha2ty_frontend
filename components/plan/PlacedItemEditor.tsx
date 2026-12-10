@@ -15,12 +15,12 @@ import { WHOLE } from "@/components/vendor/ModelViewer";
 import { enabledAnimations, openPart } from "@/lib/vendor/animation";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 
-type Tab = "details" | "dimensions" | "parts" | "materials" | "transform";
+type Tab = "details" | "dimensions" | "parts" | "materials";
 type Unit = "m" | "cm";
 type PaintTex = { id: string; name: string; url: string; price: number | null; price_unit: "item" | "m2"; vendor: string };
 
-const TABS: Tab[] = ["details", "dimensions", "parts", "materials", "transform"];
-const TAB_LABEL: Record<Tab, string> = { details: "Details", dimensions: "Dimensions", parts: "Parts", materials: "Materials", transform: "Transform" };
+const TABS: Tab[] = ["details", "dimensions", "parts", "materials"];
+const TAB_LABEL: Record<Tab, string> = { details: "Details", dimensions: "Dimensions", parts: "Parts", materials: "Materials" };
 
 /** Right-hand editor for one placed model. Changes stay on this instance; the catalogue row is not written. */
 export function PlacedItemEditor({
@@ -29,7 +29,6 @@ export function PlacedItemEditor({
   separated,
   partId,
   editing,
-  fitNotes,
   canUndo,
   canRedo,
   userId,
@@ -41,15 +40,26 @@ export function PlacedItemEditor({
   onRedo,
   onPatch,
   onPickPart,
+  alsoParts = [],
+  several = false,
+  onSeveral,
   onDuplicate,
   onExport,
+  roomCopy = false,
+  initialTab,
+  embedded = false,
 }: {
+  /** Inside the Customize window: no mobile drawer of its own (the window places it). */
+  embedded?: boolean;
+  /** The tab to open on (a mesh clicked in a room copy: its materials). */
+  initialTab?: Tab;
+  /** A customer's room copy: the room is saved as a whole (Save room), so no per-piece save or apartment export. */
+  roomCopy?: boolean;
   item: PlacedItem;
   parts: PartInfo[];
   separated: boolean;
   partId: string | null;
   editing: boolean;
-  fitNotes: string[];
   canUndo: boolean;
   canRedo: boolean;
   userId: string | null;
@@ -60,12 +70,17 @@ export function PlacedItemEditor({
   onUndo: () => void;
   onRedo: () => void;
   onPatch: (patch: Partial<PlacedItem>) => void;
-  onPickPart: (id: string) => void;
+  onPickPart: (id: string, add?: boolean) => void;
+  /** More meshes selected besides `partId`: fabric, paint, colour and reset go to all of them. */
+  alsoParts?: string[];
+  /** "Select several" (touch screens): each tap adds or removes a mesh. */
+  several?: boolean;
+  onSeveral?: (on: boolean) => void;
   onDuplicate: () => void;
   onExport: () => void;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<Tab>("details");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "details");
   const [unit, setUnit] = useState<Unit>("m");
   const [paints, setPaints] = useState<PaintTex[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -105,18 +120,53 @@ export function PlacedItemEditor({
       });
   }, []);
 
+  // Every selected mesh: the primary one and any added with shift / ctrl / ⌘ or "Select several".
+  const targets = partId ? [partId, ...alsoParts.filter((id) => id !== partId)] : [];
+
   const patchEdit = (patch: MaterialEdit) => {
-    if (!partId) return;
-    onPatch({ materialEdits: { ...item.materialEdits, [partId]: { ...item.materialEdits?.[partId], ...patch } } });
+    if (!targets.length) return;
+    const edits = { ...item.materialEdits };
+    for (const id of targets) edits[id] = { ...edits[id], ...patch };
+    onPatch({ materialEdits: edits });
+  };
+
+  /** A paint (a product colour or any custom colour) on every selected part: it replaces the part's look whole, so
+   * no fabric or wood pattern shows through it (as in the model editor). Its price line follows the paint chosen. */
+  const paintParts = (picked: MaterialEdit) => {
+    if (!targets.length) return;
+    const edits = { ...item.materialEdits };
+    for (const id of targets) edits[id] = { ...picked };
+    onPatch({ materialEdits: edits, surfaceMaterials: (item.surfaceMaterials ?? []).filter((entry) => !targets.includes(entry.partId)) });
+  };
+  /** Paint taken off: the wood under it shows again on every selected part. */
+  const unpaintParts = (look: MaterialEdit) => {
+    if (!targets.length) return;
+    const edits = { ...item.materialEdits };
+    const bare: MaterialEdit = { ...look, color: "#ffffff", fit: undefined, seamless: undefined, placement: undefined };
+    for (const id of targets) edits[id] = bare;
+    onPatch({ materialEdits: edits });
+  };
+
+  /** A fabric's own settings (size, fit, placement, turn): every part of this piece wearing the same fabric (image)
+   * changes with the selected ones, so one fabric always looks the same across the piece. */
+  const patchFabric = (patch: MaterialEdit) => {
+    const url = edit?.mapUrl;
+    if (!targets.length) return;
+    const edits = { ...item.materialEdits };
+    const sharing = url ? Object.keys(edits).filter((id) => edits[id]?.mapUrl === url) : [];
+    for (const id of new Set([...targets, ...sharing])) edits[id] = { ...edits[id], ...patch };
+    onPatch({ materialEdits: edits });
   };
 
   const rememberPaint = (paint: PaintTex) => {
-    if (!partId) return;
+    if (!targets.length) return;
     const area = material?.area_m2 || boxArea(shown);
-    const rest = (item.surfaceMaterials ?? []).filter((entry) => entry.partId !== partId);
+    const rest = (item.surfaceMaterials ?? []).filter((entry) => !targets.includes(entry.partId));
+    const edits = { ...item.materialEdits };
+    for (const id of targets) edits[id] = { ...edits[id], mapUrl: paint.url, color: "#ffffff" };
     onPatch({
-      materialEdits: { ...item.materialEdits, [partId]: { ...item.materialEdits?.[partId], mapUrl: paint.url, color: "#ffffff" } },
-      surfaceMaterials: [...rest, { partId, refId: paint.id, name: paint.name, price: paint.price, price_unit: paint.price_unit, area_m2: area }],
+      materialEdits: edits,
+      surfaceMaterials: [...rest, ...targets.map((id) => ({ partId: id, refId: paint.id, name: paint.name, price: paint.price, price_unit: paint.price_unit, area_m2: id === partId ? area : boxArea(shown) }))],
     });
   };
 
@@ -139,15 +189,17 @@ export function PlacedItemEditor({
   };
 
   const resetMesh = () => {
-    if (!partId) return;
+    if (!targets.length) return;
     const edits = { ...item.materialEdits };
-    delete edits[partId];
     const poses = { ...item.partPoses };
-    delete poses[partId];
+    for (const id of targets) {
+      delete edits[id];
+      delete poses[id];
+    }
     onPatch({
       materialEdits: edits,
       partPoses: poses,
-      surfaceMaterials: (item.surfaceMaterials ?? []).filter((entry) => entry.partId !== partId),
+      surfaceMaterials: (item.surfaceMaterials ?? []).filter((entry) => !targets.includes(entry.partId)),
     });
   };
 
@@ -221,12 +273,15 @@ export function PlacedItemEditor({
   );
 
   return (
-    <aside aria-label={t("Item details")} className="flex h-full w-80 shrink-0 flex-col border-s border-slate-200 bg-white max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:h-[72dvh] max-md:w-full max-md:rounded-t-2xl max-md:border-t max-md:shadow-2xl">
+    <aside aria-label={t("Item details")} className={`flex h-full w-80 shrink-0 flex-col border-s border-slate-200 bg-white ${embedded ? "max-md:h-[45dvh] max-md:w-full max-md:border-s-0 max-md:border-t" : "max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:h-[72dvh] max-md:w-full max-md:rounded-t-2xl max-md:border-t max-md:shadow-2xl"}`}>
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-100 px-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">{t("Item details")}</h2>
-        <button type="button" aria-label={t("Close details")} onClick={onClose} className="flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
-          <PanelRightClose className="size-4" />
-        </button>
+        {/* In the Customize window its own ✕ closes it: no second close button on top of it. */}
+        {!embedded && (
+          <button type="button" aria-label={t("Close details")} onClick={onClose} className="flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
+            <PanelRightClose className="size-4" />
+          </button>
+        )}
       </div>
       {editing && (
         <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-100 px-2 py-1.5">
@@ -279,10 +334,6 @@ export function PlacedItemEditor({
               <option value="m">m</option>
               <option value="cm">cm</option>
             </select>
-            <p className="text-xs text-slate-500">{t("The model stays on the floor and keeps its proportions. A size that does not match is flagged instead of stretching the mesh.")}</p>
-            {fitNotes.map((note) => (
-              <p key={note} className="text-xs text-amber-800">{t(note)}</p>
-            ))}
             {separated && part && (
               <div className="space-y-1 border-t border-slate-100 pt-2">
                 <p className="text-xs font-semibold text-brand-navy">{t("Selected part")}</p>
@@ -315,13 +366,18 @@ export function PlacedItemEditor({
         )}
         {editing && tab === "parts" && (
           parts.length ? (
-            <PartList parts={named} selected={partId} limits={separated ? null : WHOLE} onSelect={onPickPart} onRename={(id, name) => onPatch({ partNames: { ...item.partNames, [id]: name } })} />
+            <PartList parts={named} selected={partId} also={new Set(alsoParts)} several={several} onSeveral={onSeveral} limits={separated ? null : WHOLE} onSelect={onPickPart} onRename={(id, name) => onPatch({ partNames: { ...item.partNames, [id]: name } })} />
           ) : (
             <p className="text-xs text-slate-500">{t("Loading the model’s parts…")}</p>
           )
         )}
         {editing && tab === "materials" && (
           <div className="space-y-2">
+            {targets.length > 1 ? (
+              <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-900">{t("Changes apply to {n} selected parts.", { n: targets.length })}</p>
+            ) : (
+              <p className="text-[11px] text-slate-500">{t("Shift, Ctrl or ⌘ + click to select more parts.")}</p>
+            )}
             {!separated && <p className="text-xs text-slate-500">{t(WHOLE)}</p>}
             <PartControls
               name={part?.name ?? null}
@@ -338,10 +394,13 @@ export function PlacedItemEditor({
                 if (paint) rememberPaint(paint);
                 else patchEdit({ ...picked, mapUrl: url, color: "#ffffff", tile: picked?.tile ?? tile, fit: picked?.fit });
               }}
-              onRepeat={(repeat) => patchEdit({ repeat })}
-              onTile={(tile) => patchEdit({ tile })}
-              onRotation={(rotation) => patchEdit({ rotation })}
-              onOffset={(offset) => patchEdit({ offset })}
+              onRepeat={(repeat) => patchFabric({ repeat })}
+              onTile={(tile) => patchFabric({ tile })}
+              onRotation={(rotation) => patchFabric({ rotation })}
+              onOffset={(offset) => patchFabric({ offset })}
+              onPattern={patchFabric}
+              onPaint={paintParts}
+              onUnpaint={unpaintParts}
               onRoughness={(roughness) => patchEdit({ roughness })}
               onMetalness={(metalness) => patchEdit({ metalness })}
               onReset={resetMesh}
@@ -374,26 +433,6 @@ export function PlacedItemEditor({
             )}
           </div>
         )}
-        {editing && tab === "transform" && (
-          <div className="space-y-2 text-xs text-slate-600">
-            <div className="grid grid-cols-2 gap-2">
-              <Num label={t("X")} value={item.x} onChange={(x) => onPatch({ x })} />
-              <Num label={t("Z")} value={item.z} onChange={(z) => onPatch({ z })} />
-              <Num label={t("Rotation")} value={item.rotation_y} onChange={(rotation_y) => onPatch({ rotation_y })} />
-              <Num label={t("Tilt")} value={item.rotation_x ?? 0} onChange={(rotation_x) => onPatch({ rotation_x })} />
-            </div>
-            {separated && partId ? (
-              <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-2">
-                <Num label={t("Part X")} value={pose?.position?.[0] ?? 0} step={0.01} onChange={(v) => setPose({ position: [v, pose?.position?.[1] ?? 0, pose?.position?.[2] ?? 0] })} />
-                <Num label={t("Part Y")} value={pose?.position?.[1] ?? 0} step={0.01} onChange={(v) => setPose({ position: [pose?.position?.[0] ?? 0, v, pose?.position?.[2] ?? 0] })} />
-                <Num label={t("Part Z")} value={pose?.position?.[2] ?? 0} step={0.01} onChange={(v) => setPose({ position: [pose?.position?.[0] ?? 0, pose?.position?.[1] ?? 0, v] })} />
-                <Num label={t("Part turn")} value={pose?.rotation?.[1] ?? 0} onChange={(v) => setPose({ rotation: [pose?.rotation?.[0] ?? 0, v, pose?.rotation?.[2] ?? 0] })} />
-              </div>
-            ) : (
-              <p>{t(WHOLE)}</p>
-            )}
-          </div>
-        )}
         {notice && <p className="text-xs text-slate-600">{notice}</p>}
       </div>
       <div className="shrink-0 space-y-2 border-t border-slate-100 p-3">
@@ -405,25 +444,17 @@ export function PlacedItemEditor({
             <button type="button" disabled={!canRedo} onClick={onRedo} className="h-9 rounded-xl border border-slate-200 text-sm disabled:opacity-40">{t("Redo")}</button>
           </div>
         ) : (
-          <button type="button" onClick={onEdit} className="h-10 w-full rounded-xl bg-brand-amber text-sm font-semibold text-brand-navy">{t("Edit model")}</button>
+          <button type="button" onClick={onEdit} className="h-10 w-full rounded-xl bg-brand-amber text-sm font-semibold text-brand-navy">{t("Customize model")}</button>
         )}
         <button type="button" onClick={resetItem} className="h-8 w-full text-xs text-slate-500 underline">{t("Reset furniture")}</button>
-        <button type="button" onClick={onDuplicate} className="h-8 w-full rounded-xl border border-slate-200 text-sm font-semibold text-brand-navy">{t("Duplicate")}</button>
-        <button type="button" disabled={busy} onClick={() => void saveDesign()} className="h-8 w-full rounded-xl border border-slate-200 text-sm font-semibold text-brand-navy disabled:opacity-50">{t("Save to My designs")}</button>
-        <button type="button" onClick={onExport} className="h-8 w-full text-xs text-slate-500 underline">{t("Export apartment GLB")}</button>
+        {!roomCopy && <button type="button" onClick={onDuplicate} className="h-8 w-full rounded-xl border border-slate-200 text-sm font-semibold text-brand-navy">{t("Duplicate")}</button>}
+        {!roomCopy && <button type="button" disabled={busy} onClick={() => void saveDesign()} className="h-8 w-full rounded-xl border border-slate-200 text-sm font-semibold text-brand-navy disabled:opacity-50">{t("Save to My designs")}</button>}
+        {!roomCopy && <button type="button" onClick={onExport} className="h-8 w-full text-xs text-slate-500 underline">{t("Export apartment GLB")}</button>}
       </div>
     </aside>
   );
 }
 
-function Num({ label, value, step = 0.05, onChange }: { label: string; value: number; step?: number; onChange: (n: number) => void }) {
-  return (
-    <label>
-      {label}
-      <input type="number" step={step} value={round(value, 3)} onChange={(e) => onChange(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-900" />
-    </label>
-  );
-}
 
 function round(n: number, digits: number) {
   const p = 10 ** digits;

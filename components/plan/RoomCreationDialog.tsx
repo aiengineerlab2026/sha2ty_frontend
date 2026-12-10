@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowRight, Box, ClipboardPaste, Footprints, FileImage, Sofa, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Box, ClipboardPaste, Rotate3d, FileImage, Sofa, ImagePlus, LoaderCircle, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { closes, parseWalls, polygonFromSides, wallsProblem } from "@/lib/plan/roomSize";
 import type { Vec2 } from "@/lib/plan/types";
@@ -223,7 +223,7 @@ export function RoomCreationDialog({
           {[
             [<Box key="b" className="size-4" aria-hidden />, t("Build it in 3D")],
             [<Sofa key="s" className="size-4" aria-hidden />, t("Furnish with real products")],
-            [<Footprints key="f" className="size-4" aria-hidden />, t("Walk through and save")],
+            [<Rotate3d key="f" className="size-4" aria-hidden />, t("Explore in 3D and save")],
           ].map(([icon, text], i) => (
             <li key={i} className="flex items-center gap-2.5">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-brand-navy">{icon}</span>

@@ -22,6 +22,7 @@ export function FurnitureObject({
   onParts,
   onMeasured,
   editing = false,
+  alsoParts,
   partId = null,
   onPickPart,
   interactive = true,
@@ -39,9 +40,12 @@ export function FurnitureObject({
   /** Size after per-mesh edits, plus each part's surface area. Collision uses this size. */
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
   editing?: boolean;
+  /** Meshes selected besides `partId`, outlined as well. */
+  alsoParts?: string[];
   partId?: string | null;
-  onPickPart?: (id: string) => void;
-  /** false in walk mode: clicks pass through, the model can't be selected or picked up. */
+  /** `add`: shift / ctrl / ⌘ held (add the mesh to the selection, or take it out). */
+  onPickPart?: (id: string, add?: boolean) => void;
+  /** false while another tool owns the pointer (panning, placing, drawing): clicks pass through. */
   interactive?: boolean;
   /** Movable parts: the configuration checked on this model's meshes, or one opened / closed by a click on it. */
   onMovable?: (change: { config?: AnimationConfig; toggle?: string }) => void;
@@ -124,6 +128,8 @@ export function FurnitureObject({
 
   // eslint-disable-next-line react-hooks/refs -- slots is filled once the GLB loads; slotRev re-renders when it changes
   const picked = editing ? slots.current.find((slot) => slot.id === partId)?.mesh ?? null : null;
+  // eslint-disable-next-line react-hooks/refs -- as `picked`: the slots exist once the GLB is prepared
+  const others = editing && alsoParts?.length ? slots.current.filter((slot) => alsoParts.includes(slot.id)).map((slot) => slot.mesh) : [];
   void slotRev;
 
   useLayoutEffect(() => {
@@ -151,7 +157,7 @@ export function FurnitureObject({
       // y = 0: the normalised model already stands on its own floor plane.
       position={[item.x, item.y ?? 0, item.z]}
       rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}
-      // Not interactive (walk mode): the model ignores clicks entirely, so nothing can be picked up.
+      // Not interactive (another tool owns the pointer): the model ignores clicks entirely.
       // Edit mode: the mesh click below selects a part and does not pick the item up.
       onClick={
         interactive && !editing
@@ -181,20 +187,21 @@ export function FurnitureObject({
           object={object}
           onClick={
             editing
-              ? (event: { stopPropagation: () => void; object: Object3D; delta: number; face?: { materialIndex?: number } | null }) => {
+              ? (event: { stopPropagation: () => void; object: Object3D; delta: number; face?: { materialIndex?: number } | null; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
                   if (event.delta > DRAG) return; // turning the view is not a click
                   event.stopPropagation();
                   const mesh = event.object as Mesh;
                   if (!mesh.isMesh) return;
                   const materialIndex = Array.isArray(mesh.material) ? event.face?.materialIndex ?? 0 : 0;
                   const hit = slotHit(slots.current, mesh, materialIndex);
-                  if (hit) onPickPart?.(hit.id);
+                  if (hit) onPickPart?.(hit.id, Boolean(event.shiftKey || event.ctrlKey || event.metaKey));
                 }
               : undefined
           }
         />
         {animated && <Animator slots={animSlots} root={object} config={movable} target={item.animationOpen ?? movable?.state ?? {}} poses={item.partPoses} />}
-        {editing && <SelectionOutline mesh={picked} />}
+        {/* One outline pass for every selected part (several passes would each paint over the last). */}
+        {editing && <SelectionOutline meshes={[...(picked ? [picked] : []), ...others.filter((m) => m !== picked)]} />}
         {selected && (!picked || item.warnings.length > 0) ? (
           <SelectionFrame size={item.size ?? size} problem={item.warnings.length > 0} />
         ) : (

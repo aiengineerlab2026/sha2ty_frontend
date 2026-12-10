@@ -110,7 +110,7 @@ export function footprintCorners(item: Footprinted): Pt[] {
   });
 }
 
-function insidePolygon(pt: Pt, polygon: [number, number][]) {
+export function insidePolygon(pt: Pt, polygon: [number, number][]) {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const xi = polygon[i][0], zi = polygon[i][1];
@@ -171,6 +171,7 @@ export function localWarnings(item: PlacedItem, geometry: PlanGeometry | null, o
   if (!warnings.length && footprintCorners(padded).some((c) => !insidePolygon(c, room.polygon))) {
     warnings.push(`${item.title} intersects a wall. Move it into the room.`);
   }
+  if ((item.mount ?? "floor") === "floor" && blocksDoor(item, geometry)) warnings.push(`${item.title} blocks a door.`);
   if (size.height > geometry.height + 0.01) {
     warnings.push(`${item.title} exceeds room height by ${(size.height - geometry.height).toFixed(2)} m.`);
   }
@@ -183,6 +184,23 @@ export function localWarnings(item: PlacedItem, geometry: PlanGeometry | null, o
     if (footprintsOverlap(item, other)) warnings.push(`${item.title} intersects ${other.title}.`);
   }
   return warnings;
+}
+
+/** Clear floor kept in front of and behind each doorway (its swing and the way through), in metres. */
+export const DOOR_CLEARANCE = 0.9;
+
+/** The piece's footprint reaches into a doorway's clear zone (either side of the opening). */
+export function blocksDoor(item: PlacedItem, geometry: PlanGeometry): boolean {
+  for (const door of (geometry.doors ?? []) as { start?: [number, number]; end?: [number, number] }[]) {
+    if (!door?.start || !door?.end) continue;
+    const [ax, az] = door.start, [bx, bz] = door.end;
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.2) continue;
+    const nx = (-(bz - az) / len) * DOOR_CLEARANCE, nz = ((bx - ax) / len) * DOOR_CLEARANCE;
+    const zone: Pt[] = [{ x: ax - nx, z: az - nz }, { x: bx - nx, z: bz - nz }, { x: bx + nx, z: bz + nz }, { x: ax + nx, z: az + nz }];
+    if (footprintRects(item).some((rect) => rectsOverlap(rect, zone))) return true;
+  }
+  return false;
 }
 
 /** Separating-axis test on the rotated rectangles; an L counts as its two arms (its empty corner is free). */
