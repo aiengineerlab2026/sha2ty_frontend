@@ -11,13 +11,14 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Box, Camera, FilePenLine, Globe2, Images, Loader2, Pencil, Smartphone, Sofa, X } from "lucide-react";
 import { Header } from "@/components/shatably/Header";
 import { ImageCarousel } from "@/components/shatably/ImageCarousel";
-import { Layout, OVER_TAB, ShareButton } from "@/components/home/CatalogDetail";
+import { Layout, OVER_TAB } from "@/components/home/CatalogDetail";
 import { useT } from "@/lib/i18n";
 import { authSession } from "@/lib/auth/client";
 import {
   ROOM_TYPES, ROOM_TYPE_LABEL, collectionJobs, customiseCollection, getCollection, publishCollection, updateCollection, type CollectionDetail, type RoomType,
 } from "@/lib/collections/api";
 import type { SceneItem } from "@/lib/collections/scene";
+import type { PlacedRug } from "@/lib/plan/types";
 import { CollectionRoom } from "./CollectionRoom";
 import { AddFurniture } from "./AddFurniture";
 import { RoomPhotos } from "./RoomPhotos";
@@ -46,6 +47,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
     }, (e: Error) => setError(e.message));
   }, [id]);
   const items = useMemo(() => ((c?.version?.scene.items ?? []) as unknown as SceneItem[]), [c]);
+  const rugs = useMemo(() => (((c?.version?.scene.geometry ?? {}) as { rugs?: PlacedRug[] }).rugs ?? []), [c]);
   const photos = useMemo(() => [...new Set([c?.thumbnail_url, ...(c?.reference_images ?? [])].filter((u): u is string => Boolean(u)))], [c]);
   const view = shown ?? (photos.length ? 0 : "3d");
   const picked = items.find((i) => i.instanceId === selected) ?? null;
@@ -76,8 +78,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
     <div className="flex h-full flex-col gap-3">
       <div className="relative h-[60vh] min-h-[22rem] lg:h-auto lg:min-h-[540px] lg:flex-1">
         {view === "3d" ? (
-          items.length ? (
-            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
+          items.length || rugs.length ? (
+            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} />
           ) : (
             <div className="flex h-full items-center justify-center rounded-3xl bg-[#eceef2] p-6 text-center text-sm text-slate-500">
               {c.can_edit ? t("No furniture yet: add furniture, then save the room to the collection.") : t("No furniture yet.")}
@@ -98,7 +100,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
               </button>
             </div>
           ) : <span />}
-          <ShareButton title={c.name} />
+
         </div>
       </div>
       {/* The owner's photos of the room: add, pick the cover, remove. */}
@@ -131,8 +133,24 @@ export function CollectionDetailPage({ id }: { id: string }) {
             </button>
           </li>
         ))}
-        {!c.inventory.length && <li className="text-sm text-slate-400">{t("No furniture yet.")}</li>}
+        {!c.inventory.length && !rugs.length && <li className="text-sm text-slate-400">{t("No furniture yet.")}</li>}
       </ul>
+      {rugs.length > 0 && (
+        <>
+          <h3 className="mt-2 text-base font-bold text-[#111827]">{t("Carpets")}</h3>
+          <ul className="space-y-1">
+            {rugs.map((rug) => (
+              <li key={rug.id} className="flex items-center gap-3 rounded-xl px-2 py-2">
+                {rug.image_url && <img src={rug.image_url} alt="" className="size-10 shrink-0 rounded-lg object-cover ring-1 ring-slate-200" />}
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px] font-semibold text-brand-navy">{rug.name}</span>
+                  <span className="block text-sm text-slate-500">{cm(rug.width)} × {cm(rug.length)} {t("cm")}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 

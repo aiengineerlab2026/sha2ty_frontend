@@ -2,27 +2,30 @@
 
 /** A collection's furnished room, read-only: its floor and walls (cut away so the furniture shows) and every piece at
  * its saved place, real size (the planner's normalizeModel: bottom-centre on the floor, one scale factor). The camera
- * frames the whole arrangement; Top view looks straight down. A click selects a piece. */
+ * frames the whole arrangement; Top view looks straight down. Pieces are not picked here: the furniture list highlights
+ * one, and customising (or, for the owner, the planner) is where they are moved and changed. */
 
 import { Suspense, useMemo, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Bounds, OrbitControls, useGLTF } from "@react-three/drei";
+import { Bounds, ContactShadows, OrbitControls, useGLTF } from "@react-three/drei";
 import { Shape } from "three";
+import { GALLERY, galleryFloorTexture } from "@/lib/plan/roomMaterials";
 import { assetUrl } from "@/lib/api";
+import { Rug } from "@/components/plan/FloorPlanViewer";
+import type { PlacedRug } from "@/lib/plan/types";
 import { normalizeModel } from "@/lib/plan/modelNormalization";
 import type { SceneItem } from "@/lib/collections/scene";
 import { useT } from "@/lib/i18n";
 
-type Geometry = { rooms?: { polygon?: [number, number][] }[]; walls?: { start: [number, number]; end: [number, number]; thickness?: number; height?: number }[]; height?: number };
+type Geometry = { rooms?: { polygon?: [number, number][] }[]; walls?: { start: [number, number]; end: [number, number]; thickness?: number; height?: number; elevation?: number }[]; height?: number; rugs?: PlacedRug[] };
 
-function Piece({ item, selected, onSelect }: { item: SceneItem; selected: boolean; onSelect: (id: string) => void }) {
+function Piece({ item, selected }: { item: SceneItem; selected: boolean }) {
   const { scene } = useGLTF(assetUrl(item.glbUrl));
   // ponytail: the scene's material edits are not replayed here (the planner and item editor show them).
   const object = useMemo(() => normalizeModel(scene, { width: item.width_m, height: item.height_m, depth: item.depth_m }, item.modelId, Boolean(item.stretch)).object,
     [scene, item.width_m, item.height_m, item.depth_m, item.modelId, item.stretch]);
   return (
-    <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}
-      onClick={(e) => { e.stopPropagation(); onSelect(item.instanceId); }}>
+    <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}>
       <primitive object={object} />
       {selected && (
         <mesh position={[0, item.height_m / 2, 0]}>
@@ -31,6 +34,22 @@ function Piece({ item, selected, onSelect }: { item: SceneItem; selected: boolea
         </mesh>
       )}
     </group>
+  );
+}
+
+/** Walls as a short kerb, as in the room editor: the whole room and its furniture always in view, from any side. */
+const LOW_WALL = 0.3;
+
+type Wall = NonNullable<Geometry["walls"]>[number];
+
+function GalleryWall({ wall }: { wall: Wall }) {
+  const dx = wall.end[0] - wall.start[0], dz = wall.end[1] - wall.start[1];
+  const height = Math.min(wall.height ?? LOW_WALL, LOW_WALL);
+  return (
+    <mesh position={[(wall.start[0] + wall.end[0]) / 2, height / 2, (wall.start[1] + wall.end[1]) / 2]} rotation={[0, -Math.atan2(dz, dx), 0]} castShadow receiveShadow>
+      <boxGeometry args={[Math.hypot(dx, dz), height, wall.thickness ?? 0.12]} />
+      <meshStandardMaterial color={GALLERY.wall} roughness={0.95} />
+    </mesh>
   );
 }
 
@@ -45,37 +64,40 @@ function Placeholder({ item }: { item: SceneItem }) {
   );
 }
 
-export function CollectionRoom({ geometry, items, selected, onSelect }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect: (id: string | null) => void }) {
+export function CollectionRoom({ geometry, items, selected }: { geometry: Geometry; items: SceneItem[]; selected: string | null }) {
   const t = useT();
   const [top, setTop] = useState(false);
   const floors = useMemo(() => (geometry.rooms ?? []).filter((r) => (r.polygon?.length ?? 0) >= 3).map((r) => new Shape(r.polygon!.map(([x, z]) => ({ x, y: z }) as never))), [geometry]);
+  // The plan's centre and size: which side each wall faces, and where the furniture's shadows fall.
+  const { center, size } = useMemo(() => {
+    const pts = (geometry.rooms ?? []).flatMap((r) => r.polygon ?? []);
+    if (!pts.length) return { center: [0, 0] as [number, number], size: 8 };
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    return { center: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2] as [number, number], size: Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) };
+  }, [geometry]);
   const span = Math.max(4, ...items.map((i) => Math.hypot(i.x, i.z) + i.width_m));
   return (
-    <div className="relative h-full min-h-[22rem] w-full overflow-hidden rounded-2xl bg-[radial-gradient(ellipse_at_50%_40%,#ffffff_0%,#f1f5f9_100%)]">
-      <Canvas key={top ? "top" : "orbit"} shadows dpr={[1, 2]} camera={{ fov: 40, position: top ? [0, span * 2, 0.001] : [span, span * 0.9, span] }} onPointerMissed={() => onSelect(null)}>
-        <ambientLight intensity={0.6 * Math.PI} />
-        <directionalLight position={[6, 10, 4]} intensity={0.7 * Math.PI} castShadow />
+    <div className="relative h-full min-h-[22rem] w-full overflow-hidden rounded-2xl" style={{ background: GALLERY.bg }}>
+      <Canvas key={top ? "top" : "orbit"} shadows dpr={[1, 2]} camera={{ fov: 40, position: top ? [0, span * 2, 0.001] : [span, span * 0.9, span] }}>
+        <hemisphereLight args={["#ffffff", GALLERY.floor, 0.55 * Math.PI]} />
+        <directionalLight position={[center[0] + 6, 10, center[1] + 4]} intensity={0.75 * Math.PI} castShadow />
         <Bounds fit clip observe margin={1.15}>
           <group>
             {floors.map((shape, i) => (
               <mesh key={i} rotation={[Math.PI / 2, 0, 0]} receiveShadow>
                 <shapeGeometry args={[shape]} />
-                <meshStandardMaterial color="#e7d8c3" side={2} />
+                <meshStandardMaterial map={galleryFloorTexture() ?? undefined} roughness={0.8} side={2} />
               </mesh>
             ))}
-            {(geometry.walls ?? []).map((w, i) => {
-              const dx = w.end[0] - w.start[0], dz = w.end[1] - w.start[1];
-              const h = Math.min(w.height ?? geometry.height ?? 2.8, 0.9); // cut away: the furniture stays in view
-              return (
-                <mesh key={i} position={[(w.start[0] + w.end[0]) / 2, h / 2, (w.start[1] + w.end[1]) / 2]} rotation={[0, -Math.atan2(dz, dx), 0]}>
-                  <boxGeometry args={[Math.hypot(dx, dz), h, w.thickness ?? 0.12]} />
-                  <meshStandardMaterial color="#f4f1ec" />
-                </mesh>
-              );
-            })}
+            {(geometry.walls ?? []).filter((w) => !w.elevation).map((w, i) => (
+              <GalleryWall key={i} wall={w} />
+            ))}
+            <ContactShadows position={[center[0], 0.004, center[1]]} scale={size + 1} blur={2.4} far={2} opacity={0.4} color="#2D2014" resolution={1024} />
+            {/* Carpets laid in the planner (the plan's geometry), drawn as there. */}
+            {(geometry.rugs ?? []).map((rug) => <Rug key={rug.id} rug={rug} />)}
             {items.map((item) => item.glbUrl ? (
               <Suspense key={item.instanceId} fallback={<Placeholder item={item} />}>
-                <Piece item={item} selected={selected === item.instanceId} onSelect={onSelect} />
+                <Piece item={item} selected={selected === item.instanceId} />
               </Suspense>
             ) : <Placeholder key={item.instanceId} item={item} />)}
           </group>

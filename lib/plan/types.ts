@@ -192,6 +192,8 @@ export interface PlacedWindow {
 }
 
 export interface PlanGeometry {
+  /** Set on a customer's copy of a room set: low walls, no catalogue panel. */
+  room_set?: boolean;
   rooms: PlanRoom[];
   walls: PlanWall[];
   openings: unknown[];

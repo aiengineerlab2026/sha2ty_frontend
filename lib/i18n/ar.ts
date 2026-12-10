@@ -1802,6 +1802,8 @@ export const AR: Record<string, string> = {
   "Top view": "منظر علوي",
   "Unpublish": "إلغاء النشر",
   "Publish": "نشر",
+  "Publish changes": "نشر التعديلات",
+  "Public": "منشور",
   "Change text": "تغيير النص",
   "Neon text": "نص نيون",
   "Text on this part": "النص على هذه القطعة",

@@ -31,7 +31,7 @@ import { catalogDimensions, normalizeModel, type Dimensions, type NormalizationR
 import { doorFit, doorways, type Doorway } from "@/lib/plan/doorFit";
 import { clampTilt, cornerSnap, fitWindowOnWall, liftsOntoTables, localWarnings, slideInsideWalls, normalizeYaw, rugWarnings, surfaceHeight, tilted } from "@/lib/plan/placementValidation";
 import { cameraForView, type CameraView } from "@/lib/plan/coordinateSystem";
-import { FACADE, finishFor, tileSize, wallSides, wallTexture } from "@/lib/plan/roomMaterials";
+import { FACADE, GALLERY, GALLERY_FINISH, finishFor, galleryFloorTexture, tileSize, wallSides, wallTexture } from "@/lib/plan/roomMaterials";
 import { WalkControls } from "./WalkControls";
 import { wallJoints } from "@/lib/plan/wallJoints";
 import { baseHeight, mountFor, type Mount } from "@/lib/plan/categories";
@@ -70,6 +70,8 @@ export function FloorPlanViewer({
   roomSizes = false,
   roomNames = false,
   hideWalls = false,
+  lowWalls = false,
+  gallery = false,
   selectedRoomId = null,
   onSelectRoom,
   walkRoomId = null,
@@ -127,6 +129,11 @@ export function FloorPlanViewer({
   roomNames?: boolean;
   /** Hide every wall (floors, doors' thresholds and furniture stay): the layout seen from any angle. */
   hideWalls?: boolean;
+  /** 3D: every wall cut down to a short kerb (a room collection's editor), so the furniture is always in view. Lintels,
+   * sills, windows and doors, which would float above it, are left out. */
+  lowWalls?: boolean;
+  /** The "Gallery White" shell (room collections): pale oak floors, warm white walls, wherever nothing is painted. */
+  gallery?: boolean;
   /** Clicked room (zone id): highlighted; a click on a floor calls onSelectRoom, outside a room clears it. */
   selectedRoomId?: string | null;
   onSelectRoom?: (areaId: string | null) => void;
@@ -172,6 +179,12 @@ export function FloorPlanViewer({
   const wallSidesById = useMemo(
     () => new Map(geometry.walls.map((w) => [w.id, wallSides(w.start, w.end, w.thickness, areas)] as const)),
     [geometry.walls, areas],
+  );
+  // Short walls (3D only: 2D draws the plan's full walls). ponytail: 0.3 m, a prop if rooms need another height.
+  const low = lowWalls && view !== "2d";
+  const shownWalls = useMemo(
+    () => (low ? geometry.walls.filter((w) => !w.elevation).map((w) => ({ ...w, height: Math.min(w.height, LOW_WALL) })) : geometry.walls),
+    [low, geometry.walls],
   );
   // Walk mode starts at the dining room's entrance door, looking into the dining room.
   const walk = useMemo(() => walkStart(geometry, [width / 2, depth / 2], walkRoomId), [geometry, width, depth, walkRoomId]);
@@ -373,7 +386,8 @@ export function FloorPlanViewer({
   return (
     <div
       ref={wrap}
-      className={`relative h-full min-h-[480px] bg-[#e4eaee] ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : onPickRoom ? "cursor-pointer" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
+      style={gallery ? { background: GALLERY.bg } : undefined}
+      className={`relative h-full min-h-[480px] ${gallery ? "" : "bg-[#e4eaee]"} ${carrying ? "cursor-grabbing" : panning ? "cursor-grab active:cursor-grabbing" : onPickRoom ? "cursor-pointer" : placing || painting || rugDraft || windowDraft ? "cursor-crosshair" : ""}`}
       onPointerMove={(event) => {
         const hit = floorAt(event.clientX, event.clientY);
         if (resizing) {
@@ -477,7 +491,7 @@ export function FloorPlanViewer({
         }}
       >
         {/* Soft misty blue-grey: calm next to the beige floors, easier on the eyes than near-black. */}
-        <color attach="background" args={["#e4eaee"]} />
+        <color attach="background" args={[gallery ? GALLERY.bg : "#e4eaee"]} />
         {/* Indoor light: a key from +X and a fill from −Z give each wall direction its own shade
             (~0.75–0.93 of its true colour), so two same-colour walls still read as a corner, while
             the floor stays at ~1.0. three's physical lights divide by π (Lambert), hence the π. */}
@@ -509,16 +523,26 @@ export function FloorPlanViewer({
             makeDefault
             target={[...cam.target]}
             enableDamping
+            // Never from underneath: the camera stays above the floor, and panning cannot drag the point it turns
+            // around below it either.
+            maxPolarAngle={Math.PI / 2 - 0.05}
+            onChange={(event) => {
+              const controls = event?.target as { target: { y: number } } | undefined;
+              if (controls && controls.target.y < 0) controls.target.y = 0;
+            }}
             enabled={!carrying && !resizing && !placing && !rugDraft}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
             mouseButtons={panning ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : undefined}
             touches={panning ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : undefined}
           />
         )}
-        {showGrid && <Grid args={[Math.max(Math.ceil(width), 4), Math.max(Math.ceil(depth), 4)]} cellSize={1} sectionSize={5} sectionColor="#94a3b8" cellColor="#c3ccd5" infiniteGrid={false} position={[width / 2, 0.001, depth / 2]} />}
+        {/* Gallery rooms in 3D: the planks are the grid (a grid 1 mm over the floor flickers against it at a distance,
+            and its whole-metre cells run out past the walls). */}
+        {showGrid && !(gallery && !is2d) && <Grid args={[Math.max(Math.ceil(width), 4), Math.max(Math.ceil(depth), 4)]} cellSize={1} sectionSize={5} sectionColor="#94a3b8" cellColor="#c3ccd5" infiniteGrid={false} position={[width / 2, 0.001, depth / 2]} />}
         {areas.map((area) => (
           <Floor
             key={area.id}
+            gallery={gallery}
             polygon={area.polygon}
             kind={area.kind}
             paint={geometry.floor_paints?.[area.id]}
@@ -542,14 +566,15 @@ export function FloorPlanViewer({
           />
         ))}
         {(geometry.floors ?? []).map((strip, index) => (
-          <Floor key={`door-floor-${index}`} polygon={strip} kind="hall" />
+          <Floor key={`door-floor-${index}`} polygon={strip} kind="hall" gallery={gallery} />
         ))}
         {/* 2D is a plan cut at ~1.2 m: lintels and sills would cover door and window openings. */}
-        {geometry.walls.filter((wall) => !hideWalls && (!is2d || ((wall.elevation ?? 0) === 0 && wall.height >= 1.5))).map((wall) => (
+        {shownWalls.filter((wall) => !hideWalls && (!is2d || ((wall.elevation ?? 0) === 0 && wall.height >= 1.5))).map((wall) => (
           <WallMesh
             key={wall.id}
             wall={wall}
             sides={wallSidesById.get(wall.id) ?? [null, null]}
+            gallery={gallery && !is2d}
             paints={[geometry.wall_paints?.[`${wall.id}:L`], geometry.wall_paints?.[`${wall.id}:R`]]}
             onPaint={paintWalls && onPaintWall ? (side) => onPaintWall(`${wall.id}:${side}`) : undefined}
             skirting={!is2d}
@@ -565,7 +590,7 @@ export function FloorPlanViewer({
             }
           />
         ))}
-        {!hideWalls && <WallJoints walls={geometry.walls} />}
+        {!hideWalls && <WallJoints walls={shownWalls} gallery={gallery && !is2d} />}
         {(geometry.rugs ?? []).map((rug) => (
           <Rug
             key={rug.id}
@@ -581,7 +606,7 @@ export function FloorPlanViewer({
           />
         ))}
         {rugDraft && <Rug rug={{ ...rugDraft, x: 0, z: 0 }} follow={preview} invalid={Boolean(previewProblem)} />}
-        {(geometry.placed_windows ?? []).map((win) => {
+        {(low ? [] : geometry.placed_windows ?? []).map((win) => {
           const wall = geometry.walls.find((w) => w.id === win.wall_id);
           return wall ? (
             <WindowDecal
@@ -599,7 +624,7 @@ export function FloorPlanViewer({
             />
           ) : null;
         })}
-        {(geometry.placed_doors ?? []).map((door) => {
+        {(low ? [] : geometry.placed_doors ?? []).map((door) => {
           const opening = doorOpenings.find((o) => o.id === door.opening_id);
           return opening ? (
             <DoorLeaf
@@ -948,9 +973,11 @@ function Floor({
   onPaint,
   selectable = false,
   selected = false,
+  gallery = false,
 }: {
   polygon: [number, number][];
   kind: string;
+  gallery?: boolean;
   paint?: WallPaint;
   onPaint?: () => void;
   /** Room picking: glow amber under the cursor. */
@@ -972,6 +999,8 @@ function Floor({
     return next;
   }, [texture, paint]);
   useEffect(() => () => map?.dispose(), [map]);
+  // Unpainted gallery floors: the shared oak planks (never disposed here).
+  const floorMap = map ?? (gallery && !paint ? galleryFloorTexture() : null);
   const shape = useMemo(() => {
     const next = new Shape();
     polygon.forEach(([x, z], index) => {
@@ -981,7 +1010,7 @@ function Floor({
     next.closePath();
     return next;
   }, [polygon]);
-  const finish = finishFor(kind);
+  const finish = gallery ? GALLERY_FINISH : finishFor(kind);
   return (
     // Shape (x, z) → world (x, 0, z). A −π/2 turn would map z to −z and mirror floors away from walls.
     <mesh
@@ -1003,9 +1032,9 @@ function Floor({
       {/* Keyed on the texture: a material compiled without a map ignores one assigned later
           (three.js only adds map support on recompile), which drew textured floors flat grey. */}
       <meshStandardMaterial
-        key={map?.uuid ?? "flat"}
-        color={map ? "#ffffff" : paint?.color ?? finish.floor}
-        map={map ?? undefined}
+        key={floorMap?.uuid ?? "flat"}
+        color={floorMap ? "#ffffff" : paint?.color ?? finish.floor}
+        map={floorMap ?? undefined}
         emissive="#f2a33a"
         emissiveIntensity={glow ? 0.45 : 0}
         roughness={0.8}
@@ -1016,7 +1045,9 @@ function Floor({
 }
 
 /** Carpet: its image stretched over width × length, lying just above the floor. */
-function Rug({
+const LOW_WALL = 0.3;
+
+export function Rug({
   rug,
   follow,
   invalid = false,
@@ -1046,6 +1077,7 @@ function Rug({
         onClick={
           onClick &&
           ((event) => {
+            if (event.delta > 5) return; // the end of a drag (panning or orbiting the view), not a click
             event.stopPropagation();
             onClick();
           })
@@ -1114,6 +1146,7 @@ function DoorLeaf({ door, opening, onClick }: { door: PlacedDoor; opening: Doorw
       onClick={
         onClick &&
         ((event) => {
+          if (event.delta > 5) return; // the end of a drag (panning or orbiting the view), not a click
           event.stopPropagation();
           onClick();
         })
@@ -1158,6 +1191,7 @@ function WindowDecal({
       onClick={
         onClick &&
         ((event) => {
+          if (event.delta > 5) return; // the end of a drag (panning or orbiting the view), not a click
           event.stopPropagation();
           onClick();
         })
@@ -1209,7 +1243,8 @@ function usePaintTexture(url: string | null | undefined) {
 }
 
 /** Corner posts: fill the joint where walls meet, so rooms close at any angle (lib/plan/wallJoints.ts). */
-function WallJoints({ walls }: { walls: PlanGeometry["walls"] }) {
+/** `gallery`: the corners take the gallery walls' white (sides and top), so they read as one wall with them. */
+function WallJoints({ walls, gallery = false }: { walls: PlanGeometry["walls"]; gallery?: boolean }) {
   const joints = useMemo(() => wallJoints(walls).map((j) => {
     const shape = new Shape();
     j.outline.forEach(([x, z], i) => (i ? shape.lineTo(x, -z) : shape.moveTo(x, -z)));
@@ -1221,8 +1256,8 @@ function WallJoints({ walls }: { walls: PlanGeometry["walls"] }) {
         <mesh key={i} rotation-x={-Math.PI / 2} castShadow raycast={() => undefined}>
           <extrudeGeometry args={[j.shape, { depth: j.height, bevelEnabled: false }]} />
           {/* ExtrudeGeometry groups: 0 the caps (slate top, like the walls' cut core in 2D), 1 the sides. */}
-          <meshStandardMaterial attach="material-0" color="#475569" roughness={0.85} />
-          <meshStandardMaterial attach="material-1" color={FACADE.wall} roughness={0.85} />
+          <meshStandardMaterial attach="material-0" color={gallery ? GALLERY.cap : "#475569"} roughness={0.85} />
+          <meshStandardMaterial attach="material-1" color={gallery ? GALLERY.wall : FACADE.wall} roughness={0.85} />
         </mesh>
       ))}
     </>
@@ -1236,7 +1271,10 @@ function WallMesh({
   onPaint,
   skirting = false,
   onFacePoint,
+  gallery = false,
 }: {
+  /** "Gallery White": warm white faces and a white top (3D only). */
+  gallery?: boolean;
   wall: PlanGeometry["walls"][number];
   sides: [string | null, string | null];
   /** Vendor paint on the left / right face, overriding the room finish. */
@@ -1255,7 +1293,7 @@ function WallMesh({
   // brick outside). Textures are cloned per face so tiles/bricks repeat at their real size.
   const materials = useMemo(() => {
     const face = (kind: string | null, w: number, h: number) => {
-      const finish = kind ? finishFor(kind) : FACADE;
+      const finish = gallery ? GALLERY_FINISH : kind ? finishFor(kind) : FACADE;
       const tex = wallTexture(finish);
       if (!tex) return { color: finish.wall, map: null };
       const map = tex.texture.clone();
@@ -1278,10 +1316,10 @@ function WallMesh({
     const right = rightPaint ? painted(rightPaint, rightTex, length, wall.height) : face(sides[1], length, wall.height);
     // Door jambs (wall ends) continue the finish of the room on the +Z side.
     const end = face(sides[0] ?? sides[1], wall.thickness, wall.height);
-    const top = { color: "#475569", map: null }; // slate cut-wall core: reads like a drawn plan in 2D
+    const top = { color: gallery ? GALLERY.cap : "#475569", map: null }; // slate cut-wall core: reads like a drawn plan in 2D
     // BoxGeometry material order: +X, −X, +Y, −Y, +Z, −Z.
     return [end, end, top, top, left, right];
-  }, [sides, length, wall.height, wall.thickness, wall.elevation, leftPaint, rightPaint, leftTex, rightTex]);
+  }, [sides, length, wall.height, wall.thickness, wall.elevation, leftPaint, rightPaint, leftTex, rightTex, gallery]);
   useEffect(() => () => materials.forEach((m) => m.map?.dispose()), [materials]);
   return (
     <mesh

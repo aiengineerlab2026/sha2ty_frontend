@@ -320,7 +320,7 @@ function Progress({ job, collection, onJob, onCollection }: { job: RoomJob; coll
       {(error || job.error) && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{t(error ?? job.error!)}</p>}
       <div className="grid gap-5 lg:grid-cols-[1fr_22rem]">
         <div className="h-[56vh] min-h-[22rem]">
-          <CollectionRoom geometry={{ rooms: [{ polygon: [[0, 0], [job.scene.width_m, 0], [job.scene.width_m, job.scene.depth_m], [0, job.scene.depth_m]] }] }} items={items} selected={null} onSelect={() => undefined} />
+          <CollectionRoom geometry={{ rooms: [{ polygon: [[0, 0], [job.scene.width_m, 0], [job.scene.width_m, job.scene.depth_m], [0, job.scene.depth_m]] }] }} items={items} selected={null} />
         </div>
         <ul className="space-y-2">
           {job.items.map((item) => {
