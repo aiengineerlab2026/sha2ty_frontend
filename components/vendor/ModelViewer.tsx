@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, CheckSquare, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
+import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
@@ -97,9 +97,6 @@ function showCore(edit: MaterialEdit): boolean {
   if (finish) return true;
   return type === "particleboard" || type === "blockboard" || type === "plywood";
 }
-
-/** Z held down (no Ctrl / ⌘: that is undo): a click on the model adds the part to the selection, as shift does. */
-const addKey = { held: false };
 
 export function paint(mat: Material, edit: MaterialEdit) {
   const std = standard(mat);
@@ -1369,7 +1366,7 @@ function LoadedModel({
         const hit = partAt(event);
         const at = event as unknown as { point?: Vector3; face?: { normal?: Vector3 } | null };
         if (hit && onSurface && at.point && !isTextNode(event.object) && onSurface({ id: hit.id, object: event.object, point: at.point, normal: at.face?.normal ?? null })) return;
-        if (hit) onPick(hit.id, Boolean(event.shiftKey || event.ctrlKey || event.metaKey || addKey.held)); // shift / ctrl / ⌘ / Z held: add or remove
+        if (hit) onPick(hit.id, Boolean(event.ctrlKey || event.metaKey)); // Ctrl / ⌘ held: add or remove
       }}
       onContextMenu={edit && onMenu ? (event: Hit) => {
         event.stopPropagation();
@@ -1657,17 +1654,16 @@ export function ModelViewer({
   // What was detected, checked against the real meshes (refine): the starting point and what Reset goes back to.
   const [detected, setDetected] = useState<AnimationConfig | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  // More parts selected with it (shift / ctrl / ⌘ click, or "Select several" on touch screens): edits go to all of them.
+  // More parts selected with it (Ctrl / ⌘ + click, or "Select all"): edits go to all of them.
   const [also, setAlso] = useState<Set<string>>(() => new Set());
-  const [several, setSeveral] = useState(false);
-  /** Select a part: on its own, or (`add`, or "Select several" on) added to / taken out of the selection. */
+  /** Select a part: on its own, or with Ctrl / ⌘ held (`add`) added to / taken out of the selection. */
   const pick = (id: string | null, add = false) => {
     if (!id) {
       setSelected(null);
       setAlso(new Set());
       return;
     }
-    if (!add && !several) {
+    if (!add) {
       setSelected(id);
       setAlso(new Set());
       return;
@@ -2528,13 +2524,7 @@ export function ModelViewer({
   });
   useEffect(() => {
     if (!edit) return;
-    const onUp = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === "z") addKey.held = false;
-    };
-    const onBlur = () => (addKey.held = false);
     const onKey = (event: KeyboardEvent) => {
-      const typing = (event.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true]");
-      if (!typing && event.key.toLowerCase() === "z" && !event.ctrlKey && !event.metaKey && !event.altKey) addKey.held = true;
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
@@ -2545,13 +2535,7 @@ export function ModelViewer({
       event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("keyup", onUp);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keyup", onUp);
-      window.removeEventListener("blur", onBlur);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [edit]);
   // The "add another part" hint: until the person has selected several parts once (remembered in this browser).
   const [addHintDone, setAddHintDone] = useState(() => {
@@ -2775,8 +2759,8 @@ export function ModelViewer({
         resize={{ debounce: 0 }} // follow the panel's grow animation frame by frame (react-use-measure debounces resizes 50 ms by default)
         onPointerMissed={(event: MouseEvent) => {
           if (!edit) return;
-          // Adding to the selection (Z, shift, ctrl / ⌘ held) and missing a part keeps what is selected.
-          if (addKey.held || event.shiftKey || event.ctrlKey || event.metaKey) return;
+          // Adding to the selection (Ctrl / ⌘ held) and missing a part keeps what is selected.
+          if (event.ctrlKey || event.metaKey) return;
           pick(null);
           setMenu(null);
           if (dock) setSheet("peek"); // an empty-canvas click deselects; the panel stays, lowered on phones, with its tap-a-part hint
@@ -2792,7 +2776,7 @@ export function ModelViewer({
             <group ref={sizer} name={SIZER} scale={factor}>
               <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} stretch={exactSize} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
                 // Clicking the selected part again deselects it (phones: the sheet lowers with it).
-                if (id && id === selected && !add && !several && also.size === 0) {
+                if (id && id === selected && !add && also.size === 0) {
                   pick(null);
                   setMenu(null);
                   if (dock) setSheet("peek");
@@ -3146,13 +3130,20 @@ export function ModelViewer({
     }
   };
 
+  /** "Select all" (every listed part) or "Deselect all". */
+  const selectAllParts = (all: boolean) => {
+    if (!all) return pick(null);
+    const [first, ...rest] = list.map((p) => p.id);
+    setSelected(first ?? null);
+    setAlso(new Set(rest));
+  };
   const list: PartInfo[] = slots.filter((item) => !removed.has(item.id)).map((item) => ({ id: item.id, name: item.name, nameAr: item.nameAr, editable: true, naming: item.naming }));
   // The parts list takes the room left; download and the page's footer (e.g. "Have it made") stay under it.
   const partsPanel = (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
     {/* At least a few parts in view: on a short window the column scrolls instead of squeezing the list away. */}
     <div className="flex min-h-48 flex-1 flex-col [&>aside]:flex-1">
-    <PartList parts={list} selected={selected} also={also} several={slots.length > 1 ? several : undefined} onSeveral={setSeveral} limits={slots.length > 1 ? null : WHOLE} onSelect={(id, add) => { pick(id, add); openTab("properties"); }} onRename={shopper ? undefined : rename} hidden={hidden} onToggle={slots.length > 1 ? toggle : undefined} flat={(shopper && fill) || details !== undefined}
+    <PartList parts={list} selected={selected} also={also} onSelectAll={slots.length > 1 ? selectAllParts : undefined} limits={slots.length > 1 ? null : WHOLE} onSelect={(id, add) => { pick(id, add); openTab("properties"); }} onRename={shopper ? undefined : rename} hidden={hidden} onToggle={slots.length > 1 ? toggle : undefined} flat={(shopper && fill) || details !== undefined}
       {...(removedParts !== undefined && slots.length > 1 ? { onRemove: removePart, canRemove: removable, removedCount: removed.size, onRestore: restoreParts, removal } : {})} />
     </div>
     {!shopper && <button type="button" onClick={() => void download()} disabled={downloading} className="flex w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-brand-navy shadow-sm hover:bg-slate-50 disabled:opacity-60">
@@ -3471,8 +3462,6 @@ export function ModelViewer({
       <>
         <CamButton icon={Undo2} label="Undo" hint="Ctrl+Z / ⌘Z" onClick={undo} off={past === 0} mirror />
         <CamButton icon={Redo2} label="Redo" hint={future ? "Ctrl+Shift+Z / ⌘⇧Z" : "Nothing to redo"} onClick={redo} off={future === 0} mirror />
-        {/* Several parts at once: each tap adds or removes a part (shift / ctrl / ⌘-click does the same). */}
-        {slots.length > 1 && <CamButton icon={CheckSquare} label={several ? "Done selecting" : "Select several"} hint="Or shift-click parts on the model" onClick={() => setSeveral(!several)} on={several} />}
       </>
     );
     // The panel's title; the part itself is named on the "now editing" card below it.
@@ -3663,7 +3652,7 @@ export function ModelViewer({
                       <span className="lg:hidden"><PanelIcon icon={X} label="Close" onClick={close} /></span>
                     </div>
                     <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 [scrollbar-width:thin] motion-safe:animate-in fade-in slide-in-from-end-4 duration-200 ${sheet === "peek" ? "max-lg:hidden" : ""}`}>
-                      <PartList parts={list} selected={selected} also={also} several={slots.length > 1 ? several : undefined} onSeveral={setSeveral} limits={slots.length > 1 ? null : WHOLE} onSelect={(id, add) => { pick(id, add); if (!add && !several) open("properties"); }} hidden={hidden} onToggle={slots.length > 1 ? toggle : undefined} flat
+                      <PartList parts={list} selected={selected} also={also} onSelectAll={slots.length > 1 ? selectAllParts : undefined} limits={slots.length > 1 ? null : WHOLE} onSelect={(id, add) => { pick(id, add); if (!add) open("properties"); }} hidden={hidden} onToggle={slots.length > 1 ? toggle : undefined} flat
                         {...(removedParts !== undefined && slots.length > 1 ? { onRemove: removePart, canRemove: removable, removedCount: removed.size, onRestore: restoreParts, removal } : {})} />
                       {partsFooter && <div className="mt-4">{partsFooter}</div>}
                     </div>
@@ -3753,10 +3742,9 @@ export function ModelViewer({
                 </div>
               )}
               {/* After picking one part: how to add another. */}
-              {slot && also.size === 0 && !several && !addHintDone && slots.length > 1 && (
+              {slot && also.size === 0 && !addHintDone && slots.length > 1 && (
                 <p role="note" className="absolute inset-x-0 bottom-3 z-20 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full bg-brand-navy/90 py-1.5 pe-1.5 ps-4 text-xs font-medium text-white shadow-lg backdrop-blur motion-safe:animate-in fade-in slide-in-from-bottom-2">
-                  <span className="max-[1023px]:hidden">{t("Hold")} <kbd className="mx-0.5 rounded-md bg-white/20 px-1.5 py-0.5 font-mono text-[11px] font-bold">Z</kbd> {t("(or Shift) and click to add another part")}</span>
-                  <span className="lg:hidden">{t("Tap “Select several” in the toolbar to add another part")}</span>
+                  <span>{t("Hold Ctrl (⌘ on Mac) and click to select more than one part.")}</span>
                   <button type="button" onClick={endAddHint} aria-label={t("Close")} className="rounded-full p-1 hover:bg-white/15"><X className="size-3.5" aria-hidden /></button>
                 </p>
               )}

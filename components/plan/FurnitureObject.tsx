@@ -194,7 +194,7 @@ export function FurnitureObject({
                   if (!mesh.isMesh) return;
                   const materialIndex = Array.isArray(mesh.material) ? event.face?.materialIndex ?? 0 : 0;
                   const hit = slotHit(slots.current, mesh, materialIndex);
-                  if (hit) onPickPart?.(hit.id, Boolean(event.shiftKey || event.ctrlKey || event.metaKey));
+                  if (hit) onPickPart?.(hit.id, Boolean(event.ctrlKey || event.metaKey)); // only Ctrl / ⌘ adds a part
                 }
               : undefined
           }

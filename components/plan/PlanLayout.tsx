@@ -160,22 +160,25 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const [userId, setUserId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [partId, setPrimaryPart] = useState<string | null>(null);
-  // More meshes selected with it (shift / ctrl / ⌘ click, or "Select several" on touch): fabric and paint go to all.
+  // More meshes selected with it (Ctrl / ⌘ + click, or "Select all"): fabric and paint go to all.
   const [alsoParts, setAlsoParts] = useState<string[]>([]);
-  const [several, setSeveral] = useState(false);
   /** One mesh on its own (every older call site): the extra selection goes. */
   const setPartId = (id: string | null) => {
     setPrimaryPart(id);
     setAlsoParts([]);
   };
-  /** A mesh clicked (in the view or the list): on its own, or (`add`, or "Select several" on) added / taken out. */
+  /** A mesh clicked (in the view or the list): on its own, or with Ctrl / ⌘ held (`add`) added / taken out. */
   const pickPart = (id: string, add = false) => {
-    // In a room copy's Customize window a plain click toggles: parts are added and taken out one click at a time.
-    if (!(add || several || (roomCopy && editing)) || !partId) return setPartId(id);
+    if (!add || !partId) return setPartId(id);
     if (id === partId) {
       setPrimaryPart(alsoParts[0] ?? null);
       setAlsoParts(alsoParts.slice(1));
     } else setAlsoParts(alsoParts.includes(id) ? alsoParts.filter((p) => p !== id) : [...alsoParts, id]);
+  };
+  /** "Select all" (every id) or "Deselect all" (none). */
+  const selectParts = (ids: string[]) => {
+    setPrimaryPart(ids[0] ?? null);
+    setAlsoParts(ids.slice(1));
   };
   // Each placed item's parts, by instance (in a room copy every piece is ready for a mesh click at once).
   const [partLists, setPartLists] = useState<Record<string, { parts: PartInfo[]; separated: boolean }>>({});
@@ -1728,8 +1731,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               onRedo={redo}
               onPickPart={(part, add) => pickPart(part, add)}
               alsoParts={alsoParts}
-              several={several}
-              onSeveral={setSeveral}
+              onSelectParts={selectParts}
               onPatch={(patch) => {
                 if (!geometry || !selectedId) return;
                 setItems((list) => applyWarnings(list.map((item) => (item.instanceId === selectedId ? { ...item, ...patch } : item)), geometry));

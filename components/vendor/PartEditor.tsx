@@ -3,7 +3,7 @@
 import { useT, type T } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MaterialPicker } from "./MaterialPicker";
-import { Archive, Box, Check, CheckSquare, ChevronDown, ClipboardPaste, RotateCw, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
+import { Archive, Box, CheckSquare, ChevronDown, ClipboardPaste, RotateCw, DoorClosed, Eye, EyeOff, Layers, ImageUp, MousePointerClick, Pencil, Redo2, RotateCcw, Search, Trash2, Undo2 } from "lucide-react";
 import { TextureStudio } from "./TextureStudio";
 import type { MaterialEdit, PartInfo } from "@/lib/vendor/parts";
 import { meshNameAr } from "@/lib/vendor/meshNames";
@@ -36,8 +36,7 @@ export function PartList({
   parts,
   selected,
   also,
-  several,
-  onSeveral,
+  onSelectAll,
   limits,
   onSelect,
   onRename,
@@ -56,11 +55,10 @@ export function PartList({
   selected: string | null;
   /** More selected parts besides `selected`. */
   also?: Set<string>;
-  /** With `onSeveral`: the "Select several" switch (each tap adds or removes a part; for touch screens). */
-  several?: boolean;
-  onSeveral?: (on: boolean) => void;
+  /** The "Select all" / "Deselect all" button: true selects every part, false clears the selection. */
+  onSelectAll?: (all: boolean) => void;
   limits?: string | null;
-  /** `add`: shift / ctrl / ⌘ held (add to the selection, or take out). */
+  /** `add`: Ctrl / ⌘ held (add to the selection, or take out). Without it a click selects that part alone. */
   onSelect: (id: string, add?: boolean) => void;
   /** Without it (customers), part names cannot be changed. */
   onRename?: (id: string, name: string) => void;
@@ -78,6 +76,7 @@ export function PartList({
   const t = useT();
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null); // the part being renamed in place
+  const allSelected = parts.length > 0 && parts.every((p) => p.id === selected || Boolean(also?.has(p.id)));
   const shown = parts.filter((p) => partLabel(t, p.name, p.nameAr).toLowerCase().includes(query.trim().toLowerCase()));
   return (
     // Grows to the space it is given: in a full-height panel only the list scrolls (its header and notes stay put).
@@ -88,20 +87,18 @@ export function PartList({
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-500">{parts.length}</span>
         </div>
       )}
-      {several !== undefined && onSeveral && (
-        // A toggle button (not a bare checkbox): while on, every tap adds or removes a part, and each row shows a tick box.
-        <div className={`mb-3 flex items-center gap-2 ${flat ? "" : "mx-4"}`}>
+      {onSelectAll && parts.length > 1 && (
+        // Several parts only on purpose: Ctrl / ⌘ + click adds one, this button takes them all (or none).
+        <div className={`mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${flat ? "" : "mx-4"}`}>
           <button
             type="button"
-            aria-pressed={several}
-            onClick={() => onSeveral(!several)}
-            className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold transition ${several ? "border-brand-amber bg-brand-amber-soft text-brand-navy" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-brand-navy"}`}
+            onClick={() => onSelectAll(!allSelected)}
+            className="inline-flex h-9 items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:text-brand-navy"
           >
-            <CheckSquare className={`size-4 ${several ? "text-brand-amber" : ""}`} aria-hidden />
-            {t("Select several")}
-            {several && also && <span className="rounded-full bg-brand-amber px-1.5 text-[11px] tabular-nums text-brand-navy">{(selected ? 1 : 0) + also.size}</span>}
+            <CheckSquare className={`size-4 ${allSelected ? "text-brand-amber" : ""}`} aria-hidden />
+            {t(allSelected ? "Deselect all" : "Select all")}
           </button>
-          <span className="ms-auto text-[11px] text-slate-400 max-lg:hidden">{t("or shift-click")}</span>
+          <span className="text-[11px] text-slate-500">{t("Hold Ctrl (⌘ on Mac) and click to select more than one part.")}</span>
         </div>
       )}
       {(!flat || parts.length > 6) && (
@@ -142,17 +139,12 @@ export function PartList({
               ) : (
                 <button
                   type="button"
-                  onClick={(e) => onSelect(part.id, e.shiftKey || e.ctrlKey || e.metaKey)}
+                  onClick={(e) => onSelect(part.id, e.ctrlKey || e.metaKey)}
                   onDoubleClick={() => onRename && setEditing(part.id)}
                   aria-current={active}
                   title={off ? t("Hidden: not shown and not requested") : t("Select to customise")}
                   className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 ps-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40"
                 >
-                  {several && (
-                    <span className={`flex size-5 shrink-0 items-center justify-center rounded-md border-2 transition ${active ? "border-brand-amber bg-brand-amber text-brand-navy" : "border-slate-300 bg-white"}`} aria-hidden>
-                      {active && <Check className="size-3.5" strokeWidth={3} />}
-                    </span>
-                  )}
                   {/* The part's type: body, door or drawer. */}
                   <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors ${active ? "bg-brand-amber text-brand-navy" : off ? "bg-slate-100 text-slate-300" : "bg-slate-100 text-slate-500 group-hover:bg-white"}`} title={t(KIND_LABEL[kind])} aria-hidden>
                     <KindIcon className="size-[18px]" />
@@ -162,7 +154,7 @@ export function PartList({
                     <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
                       {t(KIND_LABEL[kind])}
                       {off && <span className="rounded-full bg-slate-200 px-1.5 font-semibold text-slate-600">{t("Hidden")}</span>}
-                      {active && !several && <span className="rounded-full bg-brand-amber px-1.5 font-semibold text-brand-navy">{t("Editing")}</span>}
+                      {active && <span className="rounded-full bg-brand-amber px-1.5 font-semibold text-brand-navy">{t("Editing")}</span>}
                     </span>
                   </span>
                 </button>
