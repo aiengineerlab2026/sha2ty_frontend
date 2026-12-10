@@ -325,6 +325,37 @@ export function SizeSlider({ cm, onInput, onCommit, hint }: { cm: number; onInpu
   );
 }
 
+/** Textures this browser uploaded (newest first): the whole look, so one click puts the same fabric on another part. */
+const TEXTURE_HISTORY = "sha2ty.textureHistory";
+const HISTORY_SIZE = 12;
+
+export function textureHistory(): MaterialEdit[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(TEXTURE_HISTORY) ?? "[]") as MaterialEdit[];
+    return Array.isArray(list) ? list.filter((e) => typeof e?.mapUrl === "string" && /^https?:/.test(e.mapUrl)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Kept once (by its image), newest first; only stored files (never a blob: preview). */
+export function rememberTexture(look: MaterialEdit, list = textureHistory()): MaterialEdit[] {
+  if (!look.mapUrl || !/^https?:/.test(look.mapUrl)) return list;
+  const next = [look, ...list.filter((e) => e.mapUrl !== look.mapUrl)].slice(0, HISTORY_SIZE);
+  try {
+    localStorage.setItem(TEXTURE_HISTORY, JSON.stringify(next));
+  } catch {
+    // ponytail: storage full or blocked: the history just is not kept
+  }
+  return next;
+}
+
+function forgetTexture(url: string): MaterialEdit[] {
+  const next = textureHistory().filter((e) => e.mapUrl !== url);
+  localStorage.setItem(TEXTURE_HISTORY, JSON.stringify(next));
+  return next;
+}
+
 export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
   edit: MaterialEdit | null;
   onApply: (patch: MaterialEdit) => void;
@@ -336,6 +367,13 @@ export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }
   const [photo, setPhoto] = useState<File | null>(null);
   const [round, setRound] = useState(0); // a fresh studio for each photo
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<MaterialEdit[]>([]);
+  useEffect(() => setHistory(textureHistory()), []); // eslint-disable-line react-hooks/set-state-in-effect -- read once from this browser
+  // Every texture made in the studio joins the history, then goes on the part(s).
+  const apply = (look: MaterialEdit) => {
+    setHistory(rememberTexture(look));
+    onApply(look);
+  };
   const custom = Boolean(edit?.fit && edit.mapUrl);
   // A photo is never put on the part as it is: it opens the texture studio, which reads the material out of it.
   const choose = useCallback((file: File | null) => {
@@ -405,7 +443,28 @@ export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }
         />
       )}
       {error && <p className="text-xs text-amber-800">{error}</p>}
-      <TextureStudio key={round} file={photo} mode={custom && edit?.fit === "stretch" ? "single" : "tile"} onClose={() => setPhoto(null)} onApply={onApply} onPreview={onPreview} onEndPreview={onEndPreview} />
+      {history.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{t("Your textures")}</p>
+          <div className="grid grid-cols-6 gap-1.5">
+            {history.map((look) => {
+              const on = edit?.mapUrl === look.mapUrl;
+              return (
+                <div key={look.mapUrl} className="group relative">
+                  <button type="button" onClick={() => apply(look)} title={t("Use this texture")} aria-pressed={on}
+                    className={`block aspect-square w-full overflow-hidden rounded-lg ring-2 transition ${on ? "ring-brand-amber" : "ring-transparent hover:ring-slate-300"}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={look.mapUrl!} alt="" className="size-full object-cover" />
+                  </button>
+                  <button type="button" onClick={() => setHistory(forgetTexture(look.mapUrl!))} aria-label={t("Remove from your textures")}
+                    className="absolute -end-1 -top-1 hidden size-4 items-center justify-center rounded-full bg-slate-700 text-[10px] leading-none text-white group-hover:flex">×</button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <TextureStudio key={round} file={photo} mode={custom && edit?.fit === "stretch" ? "single" : "tile"} onClose={() => setPhoto(null)} onApply={apply} onPreview={onPreview} onEndPreview={onEndPreview} />
     </div>
   );
 }

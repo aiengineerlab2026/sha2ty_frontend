@@ -6,7 +6,7 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, Check, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { AppWindow, Armchair, Check, Maximize2, Save, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { addGlb, getCollection, myCollections, publishCollection, saveCollectionVersion, type Collection } from "@/lib/collections/api";
 import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
@@ -41,7 +41,10 @@ import { RoomCreationDialog } from "./RoomCreationDialog";
 import { PlanCorrection } from "./PlanCorrection";
 import { SaveToDesigns } from "@/components/designs/SaveToDesigns";
 import { asCatalogModel, DesignVersionNotice, MyCustomisedModels, MyPrivateModels } from "@/components/designs/MyCustomisedModels";
-import { getDesign } from "@/lib/designs/api";
+import { designForPlan, designFromPlan, getDesign, savePlanVersion } from "@/lib/designs/api";
+import { FitRoomDialog } from "@/components/plan/FitRoomDialog";
+import { CustomizeModelDialog } from "@/components/plan/CustomizeModelDialog";
+import { bounds, fitArrangement, offsetPolygon } from "@/lib/plan/fitRoom";
 import { DebugImages } from "./DebugImages";
 import { catalogDimensions, type Dimensions } from "@/lib/plan/modelNormalization";
 
@@ -68,6 +71,31 @@ function samePaint(a: WallPaint, b: WallPaint) {
 }
 
 /** What a save stores. Detection debug images are diagnostics only: they are not persisted. */
+/** The room's inside size and height (the fit dialog starts from it). Typed-in rooms are outlined on the walls'
+ * centre lines: their floor is a wall thickness smaller. */
+function insideSize(geometry: PlanGeometry) {
+  const outline = geometry.rooms.flatMap((r) => r.polygon);
+  const box = outline.length ? bounds(outline) : { width: 4, depth: 4 };
+  const wall = geometry.source === "dimensions" ? geometry.wall_thickness ?? 0 : 0;
+  return { width: Math.max(1, box.width - wall), depth: Math.max(1, box.depth - wall), height: geometry.height || 2.8, thickness: geometry.wall_thickness || 0.12 };
+}
+
+/** A customer's room copy: fit it into their own room, see what does not fit, save it (one design, new version). */
+function RoomCopyBar({ saving, onFit, onSave }: { saving: boolean; onFit: () => void; onSave: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+      <span className="hidden text-xs text-slate-500 md:inline">{t("Click a piece to move it, then Customize to change its fabrics or colours.")}</span>
+      <button type="button" onClick={onFit} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-amber px-3 text-sm font-semibold text-brand-navy shadow-sm hover:brightness-95">
+        <Maximize2 className="size-4" aria-hidden /> {t("Fit into my room")}
+      </button>
+      <button type="button" disabled={saving} onClick={onSave} className="ms-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-navy px-4 text-sm font-semibold text-white hover:bg-brand-navy-hover disabled:opacity-60">
+        {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} {t("Save room")}
+      </button>
+    </div>
+  );
+}
+
 function planGeometry(geometry: PlanGeometry): PlanGeometry {
   const { debug_images: _debug, ...rest } = geometry;
   return rest;
@@ -131,9 +159,26 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const [signedIn, setSignedIn] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [partId, setPartId] = useState<string | null>(null);
-  const [partList, setPartList] = useState<{ id: string; parts: PartInfo[]; separated: boolean } | null>(null);
-  const [fitNotes, setFitNotes] = useState<Record<string, string[]>>({});
+  const [partId, setPrimaryPart] = useState<string | null>(null);
+  // More meshes selected with it (shift / ctrl / ⌘ click, or "Select several" on touch): fabric and paint go to all.
+  const [alsoParts, setAlsoParts] = useState<string[]>([]);
+  const [several, setSeveral] = useState(false);
+  /** One mesh on its own (every older call site): the extra selection goes. */
+  const setPartId = (id: string | null) => {
+    setPrimaryPart(id);
+    setAlsoParts([]);
+  };
+  /** A mesh clicked (in the view or the list): on its own, or (`add`, or "Select several" on) added / taken out. */
+  const pickPart = (id: string, add = false) => {
+    // In a room copy's Customize window a plain click toggles: parts are added and taken out one click at a time.
+    if (!(add || several || (roomCopy && editing)) || !partId) return setPartId(id);
+    if (id === partId) {
+      setPrimaryPart(alsoParts[0] ?? null);
+      setAlsoParts(alsoParts.slice(1));
+    } else setAlsoParts(alsoParts.includes(id) ? alsoParts.filter((p) => p !== id) : [...alsoParts, id]);
+  };
+  // Each placed item's parts, by instance (in a room copy every piece is ready for a mesh click at once).
+  const [partLists, setPartLists] = useState<Record<string, { parts: PartInfo[]; separated: boolean }>>({});
   const editSnap = useRef<PlacedItem | null>(null);
   // Set while a guest is sent to log in with their design stashed: no "leave page?" prompt then.
   const leavingToSave = useRef(false);
@@ -149,6 +194,11 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const [panning, setPanning] = useState(false);
   const planIdRef = useRef<string | null>(null);
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  // A customer's copy of a room set (geometry.room_set): fixed when the plan opens, so no later geometry (a new room
+  // fitted, a rebuilt plan) can turn it back into a plain plan; every save writes the flag again.
+  const [roomSet, setRoomSet] = useState(false);
+  const [fitOpen, setFitOpen] = useState(false);
+  const [roomSaving, setRoomSaving] = useState(false);
 
   const openPlan = useCallback(async (id: string) => {
     setOpening(true);
@@ -159,6 +209,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       planIdRef.current = plan.id;
       setPlanId(plan.id);
       setPlanName(plan.name);
+      setRoomSet(Boolean(plan.geometry?.room_set));
       // eslint-disable-next-line react-hooks/immutability -- a ref flag read by the history effect, never rendered
       quiet.current = true; // opening a plan is a fresh start, not an undo step
       setGeometry(plan.geometry);
@@ -302,6 +353,27 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
     return list.map((item) => ({ ...item, warnings: geom ? localWarnings(item, geom, list) : item.warnings }));
   }, []);
 
+  /** Customize a piece (its meshes and materials): Apply keeps the edits, Cancel puts the piece back as it was. */
+  const startCustomize = (item: PlacedItem | undefined) => {
+    if (!item) return;
+    editSnap.current = structuredClone(item);
+    setPlacing(null);
+    setBrush(null);
+    setEditing(true);
+  };
+  const applyCustomize = () => {
+    editSnap.current = null;
+    setEditing(false);
+    setPartId(null);
+  };
+  const cancelCustomize = () => {
+    const snap = editSnap.current;
+    editSnap.current = null;
+    setEditing(false);
+    setPartId(null);
+    if (snap && geometry) setItems((list) => applyWarnings(list.map((item) => (item.instanceId === snap.instanceId ? snap : item)), geometry));
+  };
+
   /** Fix placements instead of reporting them: each listed item that doesn't fit moves to the nearest spot that does. */
   const settle = useCallback(
     (list: PlacedItem[], geom: PlanGeometry | null, ids: string[]) => {
@@ -430,8 +502,14 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
    * the new walls if it would be outside. Returns the new room. */
   const resizeRoom = async (width: number, depth: number, height: number, list: PlacedItem[] = items): Promise<PlanGeometry | null> => {
     if (!geometry) return null;
-    const room = await createRoomFromDimensions({ width, depth, height, wall_thickness: geometry.wall_thickness || 0.12, name: planName });
-    const next = { ...room, rugs: geometry.rugs, wall_paints: geometry.wall_paints, floor_paints: geometry.floor_paints };
+    // A shaped room (an L from the customer's plan) keeps its shape: its outline scaled to the new size.
+    const outline = geometry.rooms?.length === 1 ? geometry.rooms[0].polygon : [];
+    const box = outline.length ? bounds(outline) : null;
+    const polygon = box && outline.length !== 4 ? outline.map(([x, z]): [number, number] => [((x - box.minX) * width) / box.width, ((z - box.minZ) * depth) / box.depth]) : null;
+    const room = await createRoomFromDimensions(polygon
+      ? { polygon, height, wall_thickness: geometry.wall_thickness || 0.12, name: planName }
+      : { width, depth, height, wall_thickness: geometry.wall_thickness || 0.12, name: planName });
+    const next = { ...room, rugs: geometry.rugs, wall_paints: geometry.wall_paints, floor_paints: geometry.floor_paints, ...(geometry.room_set ? { room_set: true } : {}) };
     setGeometry(next);
     const inside = list.map((i) => ({ ...i, x: Math.min(Math.max(i.x, i.width_m / 2), Math.max(i.width_m / 2, width - i.width_m / 2)), z: Math.min(Math.max(i.z, i.depth_m / 2), Math.max(i.depth_m / 2, depth - i.depth_m / 2)) }));
     setItems(applyWarnings(inside, next));
@@ -443,7 +521,8 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
     return { width: Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0])), depth: Math.max(...pts.map((p) => p[1])) - Math.min(...pts.map((p) => p[1])) };
   };
   // Only a room made from dimensions (one rectangle) is rebuilt at another size; a plan from a drawing keeps its walls.
-  const resizable = Boolean(geometry && geometry.source === "dimensions" && (geometry.rooms ?? []).length <= 1);
+  // A customer's room copy is always one room they may resize, whatever it was made from.
+  const resizable = Boolean(geometry && (geometry.source === "dimensions" || geometry.room_set || roomSet) && (geometry.rooms ?? []).length <= 1);
   /** Fit to furniture: the room just around everything in it (a walkway all round), furniture moved with it. */
   const fitRoomToFurniture = async () => {
     if (!geometry || !items.length) return;
@@ -763,7 +842,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
     return () => { live = false; };
   }, [planId, signedIn]);
   const collectionId = collectionParam ?? (collectionOf?.plan === planId ? collectionOf.id : null);
-  const roomCopy = Boolean(geometry?.room_set);
+  const roomCopy = roomSet || Boolean(geometry?.room_set);
   const snapshot = geometry ? JSON.stringify([planName, planGeometry(geometry), items]) : null;
   const dirty = Boolean(snapshot && snapshot !== savedSnapshot);
 
@@ -773,7 +852,8 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
     const run = saveChain.current.then(async () => {
       // 3D files added from this computer are uploaded now (once each, checked by the server), then saved with the room.
       const saving = await uploadLocal(items, geometry);
-      const body = { name, source: saving.geometry.source, geometry: planGeometry(saving.geometry), items: saving.items, warnings: allWarnings, allow_invalid: allow };
+      const kept = roomCopy ? { ...saving.geometry, room_set: true } : saving.geometry;
+      const body = { name, source: kept.source, geometry: planGeometry(kept), items: saving.items, warnings: allWarnings, allow_invalid: allow };
       const stored = JSON.stringify([body.name, body.geometry, body.items]);
       const saved = await savePlan(body, planIdRef.current ?? undefined);
       planIdRef.current = saved.id;
@@ -801,6 +881,52 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       setSaveStatus("failed");
       return caught instanceof Error ? caught.message : String(caught);
     }
+  };
+
+  /** A room copy's one Save: the plan, then the same room design gets a version (My designs, previews and AR read it).
+   * Never a second design: the copy's design is found by its plan (made with the copy). Saving anyway is allowed:
+   * pieces that do not fit stay flagged for the customer, never dropped. */
+  const designToken = useRef<string | null>(null);
+  const saveRoom = async () => {
+    if (!geometry || roomSaving) return;
+    setRoomSaving(true);
+    setSaveStatus("saving");
+    setError(null);
+    try {
+      const id = await store(planName.trim() || t("Untitled plan"), true);
+      const design = await designForPlan(id);
+      designToken.current ??= crypto.randomUUID();
+      if (design) await savePlanVersion(design.id, "", designToken.current);
+      else await designFromPlan(id);
+      designToken.current = null;
+      clearPendingPlan();
+      setSaveStatus("saved");
+    } catch (caught) {
+      setSaveStatus("failed");
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setRoomSaving(false);
+    }
+  };
+
+  /** "Fit into my room": the new room replaces this one; the furniture and carpets move into it as one arrangement
+   * (never resized, never dropped) and whatever does not fit is flagged in red. The floor paint follows the room. */
+  const fitInto = (room: PlanGeometry) => {
+    if (!geometry) return;
+    const next: PlanGeometry = { ...room, room_set: true };
+    const target = next.rooms[0]?.polygon ?? [];
+    const inset = (next.wall_thickness ?? 0) / 2;
+    const floor = target.length ? offsetPolygon(target, -inset) : target;
+    // Every piece at its real catalogue size: nothing stretched to the old room, so the fit is honest.
+    const real = items.map((i) => (i.catalogSize ? { ...i, width_m: i.catalogSize.width, height_m: i.catalogSize.height, depth_m: i.catalogSize.depth, sizedByUser: false } : i));
+    const fitted = fitArrangement(real, geometry.rugs ?? [], floor, (list) => applyWarnings(list, next).filter((i) => i.warnings.length).length);
+    const paint = Object.values(geometry.floor_paints ?? {})[0];
+    next.rugs = fitted.rugs;
+    if (paint && next.rooms[0]) next.floor_paints = { [next.rooms[0].id]: paint };
+    setGeometry(next);
+    setItems(applyWarnings(fitted.items, next));
+    setSelectedId(null);
+    setView("iso");
   };
 
   // Leaving with unsaved work: let the browser ask first.
@@ -847,7 +973,12 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               onPlanName={setPlanName}
               busy={busy}
               saveStatus={saveStatus === "saving" || saveStatus === "failed" ? saveStatus : dirty ? "dirty" : saveStatus}
+              saveLabel={roomCopy ? "Save room" : undefined}
               onSave={() => {
+                if (roomCopy && signedIn) {
+                  void saveRoom();
+                  return;
+                }
                 if (signedIn) {
                   // The name is asked once, on the first save; later saves just save (rename in the title).
                   if (!planId) {
@@ -890,7 +1021,22 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       {collectionId && geometry && <CollectionBar id={collectionId} save={() => save(planName.trim() || t("Untitled plan"), allowInvalid)}
         status={saveStatus === "saving" || saveStatus === "failed" ? saveStatus : dirty ? "dirty" : saveStatus} />}
       {/* A room collection is saved to the collection (its bar), not to My designs. */}
-      {geometry && !collectionId && (
+      {geometry && roomCopy && !collectionId && (
+        <RoomCopyBar
+          saving={roomSaving}
+          onFit={() => setFitOpen(true)}
+          onSave={() => void saveRoom()}
+        />
+      )}
+      {geometry && roomCopy && (
+        <FitRoomDialog
+          open={fitOpen}
+          onOpenChange={setFitOpen}
+          current={insideSize(geometry)}
+          onRoom={fitInto}
+        />
+      )}
+      {geometry && !collectionId && !roomCopy && (
         <div className="flex justify-end border-b border-slate-200 bg-white px-3 py-1">
           <SaveToDesigns
             signedIn={signedIn}
@@ -1038,7 +1184,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               </button>
             </div>
             {/* Page 1 · Room card in sidebar: the room's size first, always in view. */}
-            {collectionId && (
+            {(collectionId || roomCopy) && (
               <div className="shrink-0 px-6 pt-5">
                 <RoomSize room={{ ...roomSize(geometry), height: geometry.height || 2.8 }} resizable={resizable}
                   onResize={(w, d, h) => resizeRoom(w, d, h).then(() => undefined)} onFit={fitRoomToFurniture} />
@@ -1173,10 +1319,12 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 selectedId={selectedId}
                 view={view}
                 showGrid={showGrid}
-                editing={editing}
+                editing={editing && !roomCopy}
                 partId={partId}
-                onPickPart={setPartId}
-                onParts={(id, parts, separated) => setPartList({ id, parts, separated })}
+                alsoParts={alsoParts}
+                onPickPart={(part, add) => pickPart(part, add)}
+                onParts={(id, parts, separated) => setPartLists((all) => ({ ...all, [id]: { parts, separated } }))}
+                onCustomize={roomCopy && !editing ? () => startCustomize(items.find((i) => i.instanceId === selectedId)) : undefined}
                 onMovable={(id, change) => {
                   // The checked configuration is kept with the item (quietly: not an undo step); a click opens / closes.
                   // eslint-disable-next-line react-hooks/immutability -- a ref flag read by the history effect, never rendered
@@ -1278,7 +1426,6 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                   // re-fit the item if its real size no longer fits where it stands.
                   // A size the customer chose stays put and turns red when it does not fit.
                   if (report.warnings.length && process.env.NODE_ENV !== "production") console.debug("[catalogue size]", id, report.warnings);
-                  setFitNotes((notes) => ({ ...notes, [id]: report.warnings }));
                   // eslint-disable-next-line react-hooks/immutability -- a ref flag read by the history effect, never rendered
                   quiet.current = true; // a loaded model reporting its real size is not an undo step
                   setItems((list) => {
@@ -1485,7 +1632,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               // Shown only for what auto-fix could not resolve (e.g. a piece wider than any room).
               const key = JSON.stringify(allWarnings);
               const total = allWarnings.length;
-              if (!total || dismissed === key || view === "walk") return null; // walk guide owns the bottom
+              if (!total || dismissed === key || view === "walk" || roomCopy) return null; // walk guide owns the bottom; a room copy shows misfits in red only
               const label = t(total === 1 ? "{n} item doesn't fit" : "{n} items don't fit", { n: total });
               // Collapsed: a small pill in the corner. Expanded: a drawer that grows upward from it.
               return (
@@ -1596,23 +1743,32 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 setSelectedId(null);
               }}
               onMore={() => setFullFor(selectedItem.instanceId)}
-              onEdit={() => {
-                editSnap.current = structuredClone(selectedItem);
-                setPlacing(null);
-                setBrush(null);
-                setEditing(true);
-              }}
+              onEdit={() => startCustomize(selectedItem)}
             />
           )}
           {!detail && !finish && selectedItem && !(collectionId && !editing && fullFor !== selectedItem.instanceId) && (
-            <PlacedItemEditor
-              key={selectedItem.instanceId}
+            // A room copy customises a piece in its own window (only that model, its meshes clickable); the room
+            // behind shows the edits as they are made. Elsewhere the editor stays docked beside the plan.
+            <CustomizeModelDialog
+              open={roomCopy && editing}
               item={selectedItem}
-              parts={partList?.id === selectedItem.instanceId ? partList.parts : []}
-              separated={partList?.id === selectedItem.instanceId ? partList.separated : false}
+              partId={partId}
+              alsoParts={alsoParts}
+              onPickPart={pickPart}
+              onParts={(id, parts, separated) => setPartLists((all) => ({ ...all, [id]: { parts, separated } }))}
+              onClose={cancelCustomize}
+            >
+            <PlacedItemEditor
+              // A new key when the Customize window opens: it starts on Materials (the docked panel was on Details).
+              key={`${selectedItem.instanceId}${roomCopy && editing ? ":customize" : ""}`}
+              item={selectedItem}
+              parts={partLists[selectedItem.instanceId]?.parts ?? []}
+              separated={partLists[selectedItem.instanceId]?.separated ?? false}
+              initialTab={roomCopy && editing ? "materials" : undefined}
+              embedded={roomCopy && editing}
               partId={partId}
               editing={editing}
-              fitNotes={fitNotes[selectedItem.instanceId] ?? []}
+              roomCopy={roomCopy}
               canUndo={history.length > 0}
               canRedo={future.length > 0}
               userId={userId}
@@ -1620,27 +1776,15 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 setSelectedId(null);
                 setEditing(false);
               }}
-              onEdit={() => {
-                editSnap.current = structuredClone(selectedItem);
-                setPlacing(null);
-                setBrush(null);
-                setEditing(true);
-              }}
-              onApply={() => {
-                editSnap.current = null;
-                setEditing(false);
-                setPartId(null);
-              }}
-              onCancel={() => {
-                const snap = editSnap.current;
-                editSnap.current = null;
-                setEditing(false);
-                setPartId(null);
-                if (snap && geometry) setItems((list) => applyWarnings(list.map((item) => (item.instanceId === snap.instanceId ? snap : item)), geometry));
-              }}
+              onEdit={() => startCustomize(selectedItem)}
+              onApply={applyCustomize}
+              onCancel={cancelCustomize}
               onUndo={undo}
               onRedo={redo}
-              onPickPart={setPartId}
+              onPickPart={(part, add) => pickPart(part, add)}
+              alsoParts={alsoParts}
+              several={several}
+              onSeveral={setSeveral}
               onPatch={(patch) => {
                 if (!geometry || !selectedId) return;
                 setItems((list) => applyWarnings(list.map((item) => (item.instanceId === selectedId ? { ...item, ...patch } : item)), geometry));
@@ -1659,6 +1803,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 });
               }}
             />
+            </CustomizeModelDialog>
           )}
           {!detail && finish && (
             <FinishDetails

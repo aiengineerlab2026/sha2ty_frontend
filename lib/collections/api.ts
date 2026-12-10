@@ -47,7 +47,10 @@ export interface InventoryRow {
 export interface CollectionDetail extends Collection {
   version: { id: string; number: number; scene: PlanSnapshot; note: string; created_at: string } | null;
   inventory: InventoryRow[];
+  /** An admin is reading: the original may be edited, saved and published. */
   can_edit: boolean;
+  /** The signed-in customer's own copy of this room (one per user), when made. */
+  my_copy?: { plan_id: string; design_id: string } | null;
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -77,7 +80,8 @@ export const updateCollection = (id: string, body: Partial<Pick<Collection, "nam
 export const saveCollectionVersion = (id: string, expected: number, note = "") => post<CollectionDetail>(`/${id}/versions`, { expected_version: expected, note });
 export const publishCollection = (id: string, visibility: "public" | "private" = "public") => post<Collection>(`/${id}/publish`, { visibility });
 /** The customer's own copy: a floor plan and a room design with this arrangement. */
-export const customiseCollection = (id: string, title = "") => post<{ plan_id: string; design_id: string }>(`/${id}/customise`, { title });
+/** The customer's one private copy: made on the first call, the same copy returned after (idempotent). */
+export const customiseCollection = (id: string, title = "") => post<{ plan_id: string; design_id: string; existing: boolean }>(`/${id}/customise`, { title });
 export const deleteCollection = (id: string) => call<void>(`/${id}`, { method: "DELETE" });
 
 // ---- furniture from photos and files (backend app/api/room_jobs.py) ----

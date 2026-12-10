@@ -5,7 +5,7 @@
  * frames the whole arrangement; Top view looks straight down. Pieces are not picked here: the furniture list highlights
  * one, and customising (or, for the owner, the planner) is where they are moved and changed. */
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useGLTF } from "@react-three/drei";
 import { Shape } from "three";
@@ -14,6 +14,8 @@ import { assetUrl } from "@/lib/api";
 import { Rug } from "@/components/plan/FloorPlanViewer";
 import type { PlacedRug } from "@/lib/plan/types";
 import { normalizeModel } from "@/lib/plan/modelNormalization";
+import { applyPoses, assembliesOf, prepare, replayEdits } from "@/components/vendor/ModelViewer";
+import type { PlacedItem } from "@/lib/plan/types";
 import type { SceneItem } from "@/lib/collections/scene";
 import { useT } from "@/lib/i18n";
 
@@ -21,9 +23,20 @@ type Geometry = { rooms?: { polygon?: [number, number][] }[]; walls?: { start: [
 
 function Piece({ item, selected }: { item: SceneItem; selected: boolean }) {
   const { scene } = useGLTF(assetUrl(item.glbUrl));
-  // ponytail: the scene's material edits are not replayed here (the planner and item editor show them).
   const object = useMemo(() => normalizeModel(scene, { width: item.width_m, height: item.height_m, depth: item.depth_m }, item.modelId, Boolean(item.stretch)).object,
     [scene, item.width_m, item.height_m, item.depth_m, item.modelId, item.stretch]);
+  // The saved fabrics, colours and part edits, as in the planner: each piece's meshes get their own materials
+  // (prepare), so two copies of one model show their own fabrics.
+  const edits = item as SceneItem & Pick<PlacedItem, "materialEdits" | "partPoses" | "partDocument" | "removedParts">;
+  useEffect(() => {
+    const custom = Object.keys(edits.materialEdits ?? {}).length || Object.keys(edits.partPoses ?? {}).length || edits.removedParts?.length;
+    if (!custom) return;
+    const { slots } = prepare(object, edits.partDocument ?? null);
+    void replayEdits(slots, edits.materialEdits).then(() => {
+      applyPoses(slots, edits.partPoses, assembliesOf(edits.partDocument?.animation));
+      for (const slot of slots) if (edits.removedParts?.includes(slot.id)) slot.mesh.visible = false;
+    });
+  }, [object, edits.materialEdits, edits.partPoses, edits.partDocument, edits.removedParts]);
   return (
     <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}>
       <primitive object={object} />

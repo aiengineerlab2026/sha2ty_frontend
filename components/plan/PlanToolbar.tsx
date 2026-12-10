@@ -20,7 +20,10 @@ export function PlanActions({
   saveStatus,
   onNew,
   onSave,
+  saveLabel,
 }: {
+  /** The Save button's text (a room copy: "Save room"). */
+  saveLabel?: string;
   planName: string;
   onPlanName: (name: string) => void;
   busy?: string | null;
@@ -85,7 +88,7 @@ export function PlanActions({
             }`}
           >
             <Save className="size-4" aria-hidden />
-            <span className="hidden lg:inline">{t("Save")}</span>
+            <span className="hidden lg:inline">{t(saveLabel ?? "Save")}</span>
           </button>
         </div>
       </div>

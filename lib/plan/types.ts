@@ -126,7 +126,7 @@ export interface PlanRoom {
   width: number;
   depth: number;
   height: number;
-  dimensions?: { width: number; length: number };
+  dimensions?: { width: number; length: number; printed?: [number, number] };
   confidence?: number;
 }
 

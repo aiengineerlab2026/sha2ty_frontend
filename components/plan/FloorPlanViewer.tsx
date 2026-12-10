@@ -1,6 +1,6 @@
 "use client";
 
-import { RotateCcw, RotateCw } from "lucide-react";
+import { Paintbrush, RotateCcw, RotateCw } from "lucide-react";
 import { assetUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -88,6 +88,8 @@ export function FloorPlanViewer({
   editing = false,
   partId = null,
   onPickPart,
+  onCustomize,
+  alsoParts,
   onParts,
   onMeasured,
   onMovable,
@@ -160,7 +162,11 @@ export function FloorPlanViewer({
   /** Edit model: clicks select a mesh and do not pick the furniture up or place a new one. */
   editing?: boolean;
   partId?: string | null;
-  onPickPart?: (id: string) => void;
+  onPickPart?: (id: string, add?: boolean) => void;
+  /** Meshes selected besides `partId` (outlined too). */
+  alsoParts?: string[];
+  /** A room copy: a "Customize" button floats above the selected piece (its own window opens). */
+  onCustomize?: () => void;
   onParts?: (id: string, parts: import("@/lib/vendor/parts").PartInfo[], separated: boolean) => void;
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
   onMovable?: (id: string, change: { config?: import("@/lib/vendor/animation").AnimationConfig; toggle?: string }) => void;
@@ -666,6 +672,19 @@ export function FloorPlanViewer({
         {is2d && <PlanAnnotations2D geometry={geometry} sides={wallSidesById} showDimensions={dimensionLines} />}
         <Fixtures fixtures={geometry.fixtures} />
         {(roomSizes || roomNames) && !is2d && <RoomSizeLabels geometry={geometry} names={roomNames} sizes={roomSizes} />}
+        {onCustomize && !carrying && !walking && (() => {
+          const item = items.find((i) => i.instanceId === selectedId);
+          if (!item) return null;
+          const top = (item.y ?? 0) + (item.size?.height ?? item.height_m) + 0.25;
+          return (
+            <Html position={[item.x, top, item.z]} center zIndexRange={[20, 0]}>
+              <button type="button" onClick={(e) => { e.stopPropagation(); onCustomize(); }}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-navy px-4 text-sm font-semibold text-white shadow-lg ring-2 ring-white hover:bg-brand-navy-hover">
+                <Paintbrush className="size-4" aria-hidden /> {t("Customize")}
+              </button>
+            </Html>
+          );
+        })()}
         {items.map((item) => (
           <FurnitureDraggable
             key={item.instanceId}
@@ -674,6 +693,7 @@ export function FloorPlanViewer({
             showDimensions={showDimensions}
             editing={editing && selectedId === item.instanceId}
             partId={partId}
+            alsoParts={selectedId === item.instanceId ? alsoParts : undefined}
             onPickPart={onPickPart}
             onParts={onParts}
             onMeasured={onMeasured}
@@ -800,6 +820,7 @@ function FurnitureDraggable({
   showDimensions,
   interactive,
   editing,
+  alsoParts,
   partId,
   onPickPart,
   onParts,
@@ -807,6 +828,7 @@ function FurnitureDraggable({
   onMovable,
   onPress,
 }: {
+  alsoParts?: string[];
   item: PlacedItem;
   selected: boolean;
   showDimensions: boolean;
@@ -816,7 +838,7 @@ function FurnitureDraggable({
   interactive: boolean;
   editing?: boolean;
   partId?: string | null;
-  onPickPart?: (id: string) => void;
+  onPickPart?: (id: string, add?: boolean) => void;
   onParts?: (id: string, parts: import("@/lib/vendor/parts").PartInfo[], separated: boolean) => void;
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
   onMovable?: (id: string, change: { config?: import("@/lib/vendor/animation").AnimationConfig; toggle?: string }) => void;
@@ -831,6 +853,7 @@ function FurnitureDraggable({
       onNormalized={onNormalized}
       interactive={interactive}
       editing={editing}
+      alsoParts={alsoParts}
       partId={partId}
       onPickPart={onPickPart}
       onParts={onParts}
