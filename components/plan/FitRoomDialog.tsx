@@ -14,7 +14,7 @@ type Step =
   | { kind: "size" }
   | { kind: "upload" }
   | { kind: "analysing"; stage: string; percent: number }
-  | { kind: "pick"; plan: PlanGeometry; image: string; roomId: string | null; width: string; depth: string; area: string; keep: boolean; confirmed: boolean }
+  | { kind: "pick"; plan: PlanGeometry; image: string; roomId: string | null; width: string; depth: string; area: string; keep: boolean }
   | { kind: "building" };
 
 /** "Fit into my room": the customer's own room, typed in or picked out of their floor plan (read by the planner's
@@ -189,12 +189,12 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
   const edit = (field: "width" | "depth" | "area", text: string) => {
     const value = num(text);
     const next = summary && value > 0 ? linkedSize({ width: w || summary.width, depth: d || summary.depth }, summary.fill, field, value, step.keep) : null;
-    onChange({ ...step, confirmed: true, ...(next ? { width: String(next.width), depth: String(next.depth), area: String(next.area) } : {}), [field]: text });
+    onChange({ ...step, ...(next ? { width: String(next.width), depth: String(next.depth), area: String(next.area) } : {}), [field]: text });
   };
-  // Printed on the plan (sizes or an area) = reliable; otherwise only a confident plan scale is, and the customer
-  // confirms a measurement before building.
+  // Printed on the plan (sizes or an area) = reliable; otherwise only a confident plan scale is. Unreliable sizes
+  // show a warning; building is never blocked on them.
   const reliable = summary ? summary.source !== "measured" || !uncertain : false;
-  const ready = w >= 1 && d >= 1 && w <= 50 && d <= 50 && (reliable || step.confirmed);
+  const ready = w >= 1 && d >= 1 && w <= 50 && d <= 50;
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-600">{t("Click the room for this furniture.")}</p>
@@ -252,7 +252,7 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
             </ul>
           </div>
           {!reliable && (
-            <p className="text-xs text-amber-800">{t("This plan has no printed measurements for this room. Check at least one of its sizes, or confirm them, before building.")}</p>
+            <p className="text-xs text-amber-800">{t("This plan has no printed measurements for this room. Check its sizes before building.")}</p>
           )}
           <div className="grid grid-cols-3 gap-3">
             <Field label={t("Width (m)")} value={step.width} onChange={(text) => edit("width", text)} />
@@ -263,11 +263,6 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
             <label className="inline-flex items-center gap-1.5">
               <input type="checkbox" checked={step.keep} onChange={(e) => onChange({ ...step, keep: e.target.checked })} /> {t("Keep the room's proportions")}
             </label>
-            {!reliable && (
-              <label className="inline-flex items-center gap-1.5 font-semibold text-brand-navy">
-                <input type="checkbox" checked={step.confirmed} onChange={(e) => onChange({ ...step, confirmed: e.target.checked })} /> {t("These measurements are right")}
-              </label>
-            )}
           </div>
           <Actions onBack={onBack} submit={t("Build this room")} disabled={!ready} />
         </form>
@@ -316,7 +311,7 @@ const num = (value: string) => Number(value.replace(",", "."));
 /** The size fields for a picked room (empty without one): what the plan printed, or the drawing at its scale. */
 function sizeFields(room: PlanGeometry["rooms"][number] | null) {
   const s = room ? roomSummary(room) : null;
-  return { roomId: room?.id ?? null, width: s ? String(s.width) : "", depth: s ? String(s.depth) : "", area: s ? String(s.area) : "", confirmed: false };
+  return { roomId: room?.id ?? null, width: s ? String(s.width) : "", depth: s ? String(s.depth) : "", area: s ? String(s.area) : "" };
 }
 const round = (n: number) => Math.round(n * 10000) / 10000;
 const message = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
