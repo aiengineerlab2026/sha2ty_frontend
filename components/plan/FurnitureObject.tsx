@@ -45,7 +45,7 @@ export function FurnitureObject({
   partId?: string | null;
   /** `add`: shift / ctrl / ⌘ held (add the mesh to the selection, or take it out). */
   onPickPart?: (id: string, add?: boolean) => void;
-  /** false in walk mode: clicks pass through, the model can't be selected or picked up. */
+  /** false while another tool owns the pointer (panning, placing, drawing): clicks pass through. */
   interactive?: boolean;
   /** Movable parts: the configuration checked on this model's meshes, or one opened / closed by a click on it. */
   onMovable?: (change: { config?: AnimationConfig; toggle?: string }) => void;
@@ -157,7 +157,7 @@ export function FurnitureObject({
       // y = 0: the normalised model already stands on its own floor plane.
       position={[item.x, item.y ?? 0, item.z]}
       rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}
-      // Not interactive (walk mode): the model ignores clicks entirely, so nothing can be picked up.
+      // Not interactive (another tool owns the pointer): the model ignores clicks entirely.
       // Edit mode: the mesh click below selects a part and does not pick the item up.
       onClick={
         interactive && !editing

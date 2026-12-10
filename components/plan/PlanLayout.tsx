@@ -6,7 +6,7 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, Check, Maximize2, Save, Upload, ChevronUp, Download, Footprints, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { AppWindow, Armchair, Check, Maximize2, Save, Upload, ChevronUp, Download, Image as ImageIcon, LayoutGrid, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { addGlb, getCollection, myCollections, publishCollection, saveCollectionVersion, type Collection } from "@/lib/collections/api";
 import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
@@ -182,10 +182,6 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const editSnap = useRef<PlacedItem | null>(null);
   // Set while a guest is sent to log in with their design stashed: no "leave page?" prompt then.
   const leavingToSave = useRef(false);
-  // Walk: pick the room to start in first, then the camera flies into it.
-  // Room picking before a walk: the view we came from, to return to on cancel (null = not picking).
-  const [walkPicker, setWalkPicker] = useState<CameraView | null>(null);
-  const [walkRoomId, setWalkRoomId] = useState<string | null>(null);
   // Phones: the catalogue drawer; picking anything closes it so the plan is visible again.
   const [catalogOpen, setCatalogOpen] = useState(false);
   // Ruler: null = off, else the 0–2 models picked; a third pick starts a new measurement.
@@ -817,12 +813,12 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
     if (placing || brush || rugDraft || windowDraft || doorDraft || measurePoints) setPanning(false);
   }, [placing, brush, rugDraft, windowDraft, doorDraft, measurePoints]);
 
-  // H toggles the pan tool (not while typing; not while walking).
+  // H toggles the pan tool (not while typing).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "h" || event.metaKey || event.ctrlKey || event.altKey) return;
       if ((event.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true]")) return;
-      if (view === "walk" || !geometry) return;
+      if (!geometry) return;
       togglePan();
     };
     window.addEventListener("keydown", onKey);
@@ -1161,17 +1157,6 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               catalogOpen ? "" : "max-md:-translate-x-full rtl:max-md:translate-x-full"
             }`}
           >
-            {view === "walk" && (
-              // Walking is look-only: nothing can be picked from the catalogue or the plan until you leave it.
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/85 p-6 text-center backdrop-blur-[2px]">
-                <Footprints className="size-6 text-brand-amber" aria-hidden />
-                <p className="text-sm font-semibold text-brand-navy">{t("You're walking through the plan")}</p>
-                <p className="text-xs text-slate-500">{t("Models can't be selected while walking. Switch to another view to add or move items.")}</p>
-                <button type="button" onClick={() => setView("iso")} className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-navy-hover">
-                  {t("Leave walk mode")}
-                </button>
-              </div>
-            )}
             <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 md:hidden">
               <span className="text-sm font-semibold text-brand-navy">{t("Catalogue")}</span>
               <button
@@ -1402,19 +1387,9 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                   setRugDraft({ rug: rest, restore: rug });
                 }}
                 dimensionLines={dimensionLines}
-                walkRoomId={walkRoomId}
-                measurePoints={view === "walk" ? null : measurePoints}
-                panning={panning && view !== "walk"}
+                measurePoints={measurePoints}
+                panning={panning}
                 onMeasurePoint={(p) => setMeasurePoints((m) => (!m ? m : m.length >= 2 ? [p] : [...m, p]))}
-                onPickRoom={
-                  walkPicker
-                    ? (id) => {
-                        setWalkRoomId(id);
-                        setWalkPicker(null);
-                        setView("walk");
-                      }
-                    : undefined
-                }
                 onRotate={rotateItem}
                 compactGuide={Boolean(collectionId)}
                 onMove={(id, x, z) => {
@@ -1451,39 +1426,18 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 onToggleDimensions={() => setDimensionLines((v) => !v)}
                 measuring={measurePoints !== null}
                 panning={panning}
-                onTogglePan={view === "walk" ? undefined : togglePan}
-                onToggleMeasure={
-                  view === "walk"
-                    ? undefined
-                    : () => {
-                        setMeasurePoints((m) => (m ? null : []));
-                        setPlacing(null);
-                        setBrush(null);
-                        cancelRug();
-                        cancelWindow();
-                        setSelectedId(null);
-                      }
-                }
+                onTogglePan={togglePan}
+                onToggleMeasure={() => {
+                  setMeasurePoints((m) => (m ? null : []));
+                  setPlacing(null);
+                  setBrush(null);
+                  cancelRug();
+                  cancelWindow();
+                  setSelectedId(null);
+                }}
                 canUndo={history.length > 0}
                 canRedo={future.length > 0}
-                onView={(next) => {
-                  if (next === "walk") {
-                    setMeasurePoints(null);
-                    setPanning(false);
-                    setDetail(null); // nothing can be selected or placed while walking
-                    setFinish(null);
-                    // Choose the start room by clicking it on the 2D plan; the walk starts on that click.
-                    setSelectedId(null); // walking never keeps a model selected
-                    setPlacing(null);
-                    setBrush(null);
-                    cancelRug();
-                    setWalkPicker(view === "walk" ? "2d" : view);
-                    setView("2d");
-                    return;
-                  }
-                  setWalkPicker(null);
-                  setView(next);
-                }}
+                onView={setView}
                 onToggleGrid={() => setShowGrid((v) => !v)}
                 onToggleDebug={geometry.debug_images ? () => setShowDebug((v) => !v) : undefined}
                 onUndo={undo}
@@ -1632,7 +1586,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
               // Shown only for what auto-fix could not resolve (e.g. a piece wider than any room).
               const key = JSON.stringify(allWarnings);
               const total = allWarnings.length;
-              if (!total || dismissed === key || view === "walk" || roomCopy) return null; // walk guide owns the bottom; a room copy shows misfits in red only
+              if (!total || dismissed === key || roomCopy) return null; // a room copy shows misfits in red only
               const label = t(total === 1 ? "{n} item doesn't fit" : "{n} items don't fit", { n: total });
               // Collapsed: a small pill in the corner. Expanded: a drawer that grows upward from it.
               return (
@@ -1690,18 +1644,9 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
             >
               <LayoutGrid className="size-4 text-brand-amber" aria-hidden /> {t("Catalogue")}
             </button>
-            {/* Hidden while walking: the walk key guide uses the bottom of the view. */}
-            {/* Hidden while a key guide or hint owns the bottom of the view (walking, placing, measuring…). */}
-            {view !== "walk" && !measurePoints && !placing && !rugDraft && !windowDraft && !doorDraft && !brush && (
+            {/* Hidden while a key guide or hint owns the bottom of the view (placing, measuring…). */}
+            {!measurePoints && !placing && !rugDraft && !windowDraft && !doorDraft && !brush && (
               <PlanEstimate geometry={geometry} items={items} onOffer={() => store(planName.trim() || t("Untitled plan"), true)} title={planName} />
-            )}
-            {walkPicker && (
-              <WalkRoomBanner
-                onCancel={() => {
-                  setView(walkPicker);
-                  setWalkPicker(null);
-                }}
-              />
             )}
           </main>
           {/* Docked beside the canvas (never over it): the plan shrinks instead of being covered. */}
@@ -1966,29 +1911,6 @@ function SavePlanDialog({
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** Shown while picking the walk's start room on the plan (rooms glow on hover; click one). */
-function WalkRoomBanner({ onCancel }: { onCancel: () => void }) {
-  const t = useT();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onCancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-  return (
-    <div className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center px-3">
-      <div role="status" className="pointer-events-auto flex animate-in slide-in-from-top-2 fade-in items-center gap-3 rounded-full bg-brand-navy py-1.5 ps-2 pe-1.5 text-sm text-white shadow-xl duration-200">
-        <span className="flex size-7 items-center justify-center rounded-full bg-brand-amber text-brand-navy">
-          <Footprints className="size-4" aria-hidden />
-        </span>
-        <span className="font-medium">{t("Click a room to start walking")}</span>
-        <button type="button" onClick={onCancel} className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium transition-colors hover:bg-white/20">
-          {t("Cancel · Esc")}
-        </button>
-      </div>
-    </div>
   );
 }
 

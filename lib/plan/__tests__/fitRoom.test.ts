@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractRoom, fitArrangement, interiorCentre, offsetPolygon, outsideCount, roomSummary } from "../fitRoom";
+import { extractRoom, fitArrangement, interiorCentre, linkedSize, offsetPolygon, outsideCount, roomSummary } from "../fitRoom";
 import { blocksDoor, localWarnings } from "../placementValidation";
 import type { PlacedItem, PlacedRug, PlanGeometry, Vec2 } from "../types";
 
@@ -29,9 +29,9 @@ test("a room of a converted plan comes out alone, at the origin, with only its o
   assert.deepEqual(room.doors.map((d) => d.id), ["d1"]);
   assert.deepEqual(room.doors[0].start, [1, 4.05]);
   assert.deepEqual(room.windows.map((w) => w.id), ["w1"]);
-  assert.deepEqual(roomSummary(plan().rooms[0]), { name: "Salon", width: 5, depth: 4, area: 20 });
+  assert.deepEqual(pick(roomSummary(plan().rooms[0])), { width: 5, depth: 4, area: 20, source: "measured" });
   // The plan's printed sizes win over the measured outline.
-  assert.deepEqual(roomSummary({ ...plan().rooms[0], dimensions: { width: 5, length: 4, printed: [5.5, 4.2] } }), { name: "Salon", width: 5.5, depth: 4.2, area: 23.1 });
+  assert.deepEqual(pick(roomSummary({ ...plan().rooms[0], dimensions: { width: 5, length: 4, printed: [5.5, 4.2] } })), { width: 5.5, depth: 4.2, area: 23.1, source: "printed dimensions" });
 });
 
 test("a corrected size rescales the room and its openings, never the furniture", () => {
@@ -105,4 +105,24 @@ test("a traced outline loses its jitter and the wall never blocks building the r
   const notch: Vec2[] = [[0, 0], [4, 0], [4, 3], [2.1, 3], [2.1, 2.9], [2, 2.9], [2, 3], [0, 3]];
   const wall = wallFor(notch, 0.12);
   assert.ok(wall * 2 < 0.1 && wall >= 0.01);
+});
+
+const pick = (s: ReturnType<typeof roomSummary>) => ({ width: s.width, depth: s.depth, area: s.area, source: s.source });
+
+test("a printed area sizes the room by its shape, never as a length", () => {
+  // An L-shaped room drawn at 18 m² (6 × 4 minus a 3 × 2 corner), printed as 25.12 m².
+  const L: [number, number][] = [[0, 0], [6, 0], [6, 2], [3, 2], [3, 4], [0, 4]];
+  const s = roomSummary({ name: "Living", polygon: L, dimensions: { width: 6, length: 4, printed_area: 25.12 } });
+  assert.equal(s.source, "printed area");
+  assert.equal(s.area, 25.12);
+  assert.ok(Math.abs(s.width / s.depth - 1.5) < 0.01); // proportions kept
+  assert.ok(Math.abs(s.width * s.depth * s.fill - 25.12) < 0.05); // area from the outline, not width × length
+});
+
+test("correcting width, length or area keeps the others in step", () => {
+  const room = { width: 4, depth: 2 };
+  assert.deepEqual(linkedSize(room, 1, "width", 6), { width: 6, depth: 3, area: 18 });
+  assert.deepEqual(linkedSize(room, 1, "width", 6, false), { width: 6, depth: 2, area: 12 });
+  assert.deepEqual(linkedSize(room, 0.75, "area", 24), { width: 8, depth: 4, area: 24 });
+  assert.deepEqual(linkedSize(room, 1, "depth", 3), { width: 6, depth: 3, area: 18 });
 });

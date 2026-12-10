@@ -25,13 +25,47 @@ export function bounds(points: Vec2[]) {
 }
 
 /** What the customer reads when picking a room: its name, outer size and floor area (m, m²). */
-/** The room's real size: the dimensions printed on the plan when it had them, else the outline's measured size. */
+export type SizeSource = "printed dimensions" | "printed area" | "measured";
+
+/** The room's real size and where it comes from: W × L printed on the plan; else a printed floor area, the outline
+ * scaled to it (shape kept, sides calculated); else the outline as drawn at the plan's scale. `fill` = outline area ÷
+ * its bounding box, so area = width × length × fill for any shape. */
 export function roomSummary(room: Pick<PlanRoom, "name" | "polygon" | "dimensions">) {
   const box = bounds(room.polygon);
+  const own = polygonArea(room.polygon);
+  const fill = own / Math.max(1e-9, box.width * box.depth);
   const printed = room.dimensions?.printed;
-  const [width, depth] = printed && printed[0] > 0 && printed[1] > 0 ? printed : [box.width, box.depth];
-  const area = polygonArea(room.polygon) * ((width * depth) / Math.max(1e-9, box.width * box.depth));
-  return { name: room.name, width: round(width), depth: round(depth), area: round(area) };
+  const printedArea = room.dimensions?.printed_area;
+  let width = box.width, depth = box.depth, source: SizeSource = "measured";
+  if (printed && printed[0] > 0 && printed[1] > 0) {
+    [width, depth] = printed;
+    source = "printed dimensions";
+  } else if (printedArea && printedArea > 0 && own > 0) {
+    const k = Math.sqrt(printedArea / own);
+    width = box.width * k;
+    depth = box.depth * k;
+    source = "printed area";
+  }
+  const area = source === "printed area" ? printedArea! : width * depth * fill;
+  return { name: room.name, width: round(width), depth: round(depth), area: round(area), fill, source, printedArea: printedArea && printedArea > 0 ? printedArea : null };
+}
+
+/** One of width, length or area corrected: the others follow. `keep` keeps the room's proportions for a side;
+ * an area always scales both sides alike (the shape never changes). */
+export function linkedSize(current: { width: number; depth: number }, fill: number, field: "width" | "depth" | "area", value: number, keep = true) {
+  let { width, depth } = current;
+  if (field === "width") {
+    depth = keep && width > 0 ? (depth * value) / width : depth;
+    width = value;
+  } else if (field === "depth") {
+    width = keep && depth > 0 ? (width * value) / depth : width;
+    depth = value;
+  } else {
+    const k = Math.sqrt(value / Math.max(1e-9, width * depth * fill));
+    width *= k;
+    depth *= k;
+  }
+  return { width: round(width), depth: round(depth), area: round(field === "area" ? value : width * depth * fill) };
 }
 
 /** The outline grown (or shrunk, d < 0) by `d` on every side, corners mitred: walls built on the grown outline's

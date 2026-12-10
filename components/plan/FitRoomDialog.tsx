@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Progress } from "@/components/ui/progress";
 import { useT } from "@/lib/i18n";
 import { createRoomFromDimensions, createRoomFromImage } from "@/lib/plan/api";
-import { bounds, cleanOutline, extractRoom, offsetPolygon, roomSummary, wallFor, type Opening } from "@/lib/plan/fitRoom";
+import { bounds, cleanOutline, extractRoom, linkedSize, offsetPolygon, roomSummary, wallFor, type Opening } from "@/lib/plan/fitRoom";
 import type { PlanGeometry, Vec2 } from "@/lib/plan/types";
 
 type Step =
@@ -14,7 +14,7 @@ type Step =
   | { kind: "size" }
   | { kind: "upload" }
   | { kind: "analysing"; stage: string; percent: number }
-  | { kind: "pick"; plan: PlanGeometry; image: string; roomId: string | null; width: string; depth: string }
+  | { kind: "pick"; plan: PlanGeometry; image: string; roomId: string | null; width: string; depth: string; area: string; keep: boolean; confirmed: boolean }
   | { kind: "building" };
 
 /** "Fit into my room": the customer's own room, typed in or picked out of their floor plan (read by the planner's
@@ -42,7 +42,7 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
   };
 
   /** Walls on the centre line of the outline grown by half a wall, so the floor keeps the size given. */
-  const build = async (floor: Vec2[], name: string, openings?: { doors: Opening[]; windows: Opening[]; openings: Opening[] }) => {
+  const build = async (floor: Vec2[], name: string, openings?: { doors: Opening[]; windows: Opening[]; openings: Opening[] }, measured?: Measured) => {
     const height = num(size.height) || current.height;
     // The walls never decide whether the room can be built: a traced outline is cleaned and, where it has a short
     // side, the wall made thinner (it only shows as a low kerb).
@@ -56,7 +56,9 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
     setError(null);
     try {
       const room = await createRoomFromDimensions({ polygon: grown.map(shift), height, wall_thickness: thickness, name });
-      onRoom({ ...room, doors: move(openings?.doors), windows: move(openings?.windows), openings: move(openings?.openings) });
+      // The plan's measurements stay with the room built from it (printed area, sizes, where they came from).
+      const rooms = measured ? room.rooms.map((r, i) => (i === 0 ? { ...r, dimensions: measured } : r)) : room.rooms;
+      onRoom({ ...room, rooms, doors: move(openings?.doors), windows: move(openings?.windows), openings: move(openings?.openings) });
       onOpenChange(false);
       setStep({ kind: "choose" });
     } catch (caught) {
@@ -76,8 +78,7 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
       const plan = await createRoomFromImage(file, num(size.height) || current.height, ({ stage, percent }) => setStep({ kind: "analysing", stage, percent }));
       if (!plan.rooms?.length) throw new Error(t("No rooms were found in this plan. Try a clearer image."));
       const first = plan.rooms.length === 1 ? plan.rooms[0] : null;
-      const sum = first ? roomSummary(first) : null;
-      setStep({ kind: "pick", plan, image: URL.createObjectURL(file), roomId: first?.id ?? null, width: sum ? String(sum.width) : "", depth: sum ? String(sum.depth) : "" });
+      setStep({ kind: "pick", plan, image: URL.createObjectURL(file), keep: true, ...sizeFields(first) });
     } catch (caught) {
       setError(message(caught));
       setStep({ kind: "upload" });
@@ -151,7 +152,7 @@ export function FitRoomDialog({ open, onOpenChange, current, onRoom }: {
           </div>
         )}
 
-        {step.kind === "pick" && <PickRoom step={step} onChange={setStep} onBack={() => setStep({ kind: "upload" })} onBuild={(floor, name, openings) => void build(floor, name, openings)} />}
+        {step.kind === "pick" && <PickRoom step={step} onChange={setStep} onBack={() => setStep({ kind: "upload" })} onBuild={(floor, name, openings, measured) => void build(floor, name, openings, measured)} />}
 
         {step.kind === "building" && (
           <p className="flex items-center gap-2 py-6 text-sm font-semibold text-brand-navy" role="status"><LoaderCircle className="size-4 animate-spin" aria-hidden />{t("Building your room in 3D…")}</p>
@@ -168,7 +169,7 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
   step: Extract<Step, { kind: "pick" }>;
   onChange: (step: Step) => void;
   onBack: () => void;
-  onBuild: (floor: Vec2[], name: string, openings: { doors: Opening[]; windows: Opening[]; openings: Opening[] }) => void;
+  onBuild: (floor: Vec2[], name: string, openings: { doors: Opening[]; windows: Opening[]; openings: Opening[] }, measured: Measured) => void;
 }) {
   const t = useT();
   const { plan, image, roomId } = step;
@@ -182,12 +183,18 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
     const all = bounds(plan.rooms.flatMap((r) => r.polygon));
     return { box: `${all.minX - 0.2} ${all.minZ - 0.2} ${all.width + 0.4} ${all.depth + 0.4}`, rooms: plan.rooms.map((r) => ({ id: r.id, polygon: r.polygon })), image: false };
   }, [plan]);
-  const select = (id: string) => {
-    const r = plan.rooms.find((entry) => entry.id === id);
-    const s = r ? roomSummary(r) : null;
-    onChange({ ...step, roomId: id, width: s ? String(s.width) : "", depth: s ? String(s.depth) : "" });
-  };
+  const select = (id: string) => onChange({ ...step, ...sizeFields(plan.rooms.find((entry) => entry.id === id) ?? null) });
   const w = num(step.width), d = num(step.depth);
+  // One field corrected: the other two follow (proportions kept by default); the typed text stays as typed.
+  const edit = (field: "width" | "depth" | "area", text: string) => {
+    const value = num(text);
+    const next = summary && value > 0 ? linkedSize({ width: w || summary.width, depth: d || summary.depth }, summary.fill, field, value, step.keep) : null;
+    onChange({ ...step, confirmed: true, ...(next ? { width: String(next.width), depth: String(next.depth), area: String(next.area) } : {}), [field]: text });
+  };
+  // Printed on the plan (sizes or an area) = reliable; otherwise only a confident plan scale is, and the customer
+  // confirms a measurement before building.
+  const reliable = summary ? summary.source !== "measured" || !uncertain : false;
+  const ready = w >= 1 && d >= 1 && w <= 50 && d <= 50 && (reliable || step.confirmed);
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-600">{t("Click the room for this furniture.")}</p>
@@ -215,7 +222,7 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
           return (
             <button key={r.id} type="button" aria-pressed={r.id === roomId} onClick={() => select(r.id)}
               className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${r.id === roomId ? "bg-brand-amber text-brand-navy ring-brand-amber" : "text-slate-600 ring-slate-200 hover:bg-slate-50"}`}>
-              {r.name || t("Room")} · {s.area} m²
+              {r.name || t("Room")} · <span dir="ltr">{s.printedArea ?? s.area} m²</span>
             </button>
           );
         })}
@@ -225,18 +232,44 @@ function PickRoom({ step, onChange, onBack, onBuild }: {
           className="space-y-3 rounded-xl border border-slate-200 p-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!(w >= 1 && d >= 1 && w <= 50 && d <= 50)) return;
+            if (!ready) return;
             const out = extractRoom(plan, room.id, { width: w, depth: d });
-            onBuild(out.polygon, out.name || t("My room"), { doors: out.doors, windows: out.windows, openings: out.openings });
+            onBuild(out.polygon, out.name || t("My room"), { doors: out.doors, windows: out.windows, openings: out.openings }, {
+              width: w, length: d, ...(summary.printedArea ? { printed_area: summary.printedArea, area_text: room.dimensions?.area_text, area_source: room.dimensions?.area_source } : {}),
+              ...(room.dimensions?.printed ? { printed: room.dimensions.printed } : {}),
+            });
           }}
         >
-          <p className="text-sm font-semibold text-brand-navy">{summary.name || t("Room")} · {summary.width} × {summary.depth} m · {summary.area} m²</p>
-          {uncertain && <p className="text-xs text-amber-800">{t("The plan's scale is uncertain: check the room's size and correct it if needed.")}</p>}
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Width (m)")} value={step.width} onChange={(width) => onChange({ ...step, width })} />
-            <Field label={t("Length (m)")} value={step.depth} onChange={(depth) => onChange({ ...step, depth })} />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-brand-navy">
+              {summary.name || t("Room")} — <span dir="ltr">{summary.printedArea ?? summary.area} m²</span>
+            </p>
+            <ul className="text-xs text-slate-600">
+              <li>{t("Width")}: <span dir="ltr">{summary.source === "printed dimensions" ? "" : "≈ "}{summary.width} m</span></li>
+              <li>{t("Length")}: <span dir="ltr">{summary.source === "printed dimensions" ? "" : "≈ "}{summary.depth} m</span></li>
+              <li>{t("Measurement source")}: {t(summary.source === "printed dimensions" ? "Printed room dimensions" : summary.source === "printed area" ? "Printed room area" : "Measured on the drawing")}</li>
+              {summary.source === "printed area" && <li>{t("Dimensions calculated from the room shape")}</li>}
+            </ul>
           </div>
-          <Actions onBack={onBack} submit={t("Build this room")} disabled={!(w >= 1 && d >= 1 && w <= 50 && d <= 50)} />
+          {!reliable && (
+            <p className="text-xs text-amber-800">{t("This plan has no printed measurements for this room. Check at least one of its sizes, or confirm them, before building.")}</p>
+          )}
+          <div className="grid grid-cols-3 gap-3">
+            <Field label={t("Width (m)")} value={step.width} onChange={(text) => edit("width", text)} />
+            <Field label={t("Length (m)")} value={step.depth} onChange={(text) => edit("depth", text)} />
+            <Field label={t("Area (m²)")} value={step.area} max={2500} onChange={(text) => edit("area", text)} />
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={step.keep} onChange={(e) => onChange({ ...step, keep: e.target.checked })} /> {t("Keep the room's proportions")}
+            </label>
+            {!reliable && (
+              <label className="inline-flex items-center gap-1.5 font-semibold text-brand-navy">
+                <input type="checkbox" checked={step.confirmed} onChange={(e) => onChange({ ...step, confirmed: e.target.checked })} /> {t("These measurements are right")}
+              </label>
+            )}
+          </div>
+          <Actions onBack={onBack} submit={t("Build this room")} disabled={!ready} />
         </form>
       )}
       {!room && (
@@ -258,11 +291,11 @@ function Choice({ icon, title, text, onClick }: { icon: React.ReactNode; title: 
   );
 }
 
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+function Field({ label, value, onChange, max = 50 }: { label: string; value: string; onChange: (value: string) => void; max?: number }) {
   return (
     <label className="text-xs font-medium text-slate-600">
       {label}
-      <input type="number" inputMode="decimal" min={0.5} max={50} step={0.01} value={value} onChange={(e) => onChange(e.target.value)}
+      <input type="number" inputMode="decimal" min={0.5} max={max} step={0.01} value={value} onChange={(e) => onChange(e.target.value)}
         className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-brand-navy focus:border-brand-amber focus:outline-none focus:ring-[3px] focus:ring-brand-amber/20" />
     </label>
   );
@@ -278,6 +311,12 @@ function Actions({ onBack, submit, disabled }: { onBack: () => void; submit: str
   );
 }
 
+type Measured = NonNullable<PlanGeometry["rooms"][number]["dimensions"]>;
 const num = (value: string) => Number(value.replace(",", "."));
+/** The size fields for a picked room (empty without one): what the plan printed, or the drawing at its scale. */
+function sizeFields(room: PlanGeometry["rooms"][number] | null) {
+  const s = room ? roomSummary(room) : null;
+  return { roomId: room?.id ?? null, width: s ? String(s.width) : "", depth: s ? String(s.depth) : "", area: s ? String(s.area) : "", confirmed: false };
+}
 const round = (n: number) => Math.round(n * 10000) / 10000;
 const message = (caught: unknown) => (caught instanceof Error ? caught.message : String(caught));
