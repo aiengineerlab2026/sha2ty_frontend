@@ -37,12 +37,12 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
       <DialogContent className="flex h-[90dvh] w-[min(72rem,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:flex-row">
         <DialogTitle className="sr-only">{item.title}</DialogTitle>
         <div className="relative min-h-[45dvh] flex-1" style={{ background: GALLERY.bg }}>
-          {/* How to pick parts: one click, or several (shift / ctrl / ⌘, or the switch on touch screens). */}
+          {/* How to pick parts: one click, or several with Ctrl / ⌘ held (or "Select all" in the parts list). */}
           <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-center gap-2">
             <p className="rounded-full bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm ring-1 ring-slate-200">
               {count > 1
                 ? t("{n} parts selected: fabric and colour go to all of them.", { n: count })
-                : t("Click parts to select them, click again to deselect. Fabric and colour go to every selected part.")}
+                : t("Click a part to select it. Hold Ctrl (⌘ on Mac) and click to select more than one part.")}
             </p>
           </div>
           <Suspense fallback={<LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-slate-400" aria-hidden />}>

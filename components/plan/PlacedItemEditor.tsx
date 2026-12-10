@@ -41,8 +41,7 @@ export function PlacedItemEditor({
   onPatch,
   onPickPart,
   alsoParts = [],
-  several = false,
-  onSeveral,
+  onSelectParts,
   onDuplicate,
   onExport,
   roomCopy = false,
@@ -73,9 +72,8 @@ export function PlacedItemEditor({
   onPickPart: (id: string, add?: boolean) => void;
   /** More meshes selected besides `partId`: fabric, paint, colour and reset go to all of them. */
   alsoParts?: string[];
-  /** "Select several" (touch screens): each tap adds or removes a mesh. */
-  several?: boolean;
-  onSeveral?: (on: boolean) => void;
+  /** Select all (every part's id) or none (an empty list). */
+  onSelectParts?: (ids: string[]) => void;
   onDuplicate: () => void;
   onExport: () => void;
 }) {
@@ -120,7 +118,7 @@ export function PlacedItemEditor({
       });
   }, []);
 
-  // Every selected mesh: the primary one and any added with shift / ctrl / ⌘ or "Select several".
+  // Every selected mesh: the primary one and any added with Ctrl / ⌘ or "Select all".
   const targets = partId ? [partId, ...alsoParts.filter((id) => id !== partId)] : [];
 
   const patchEdit = (patch: MaterialEdit) => {
@@ -366,7 +364,7 @@ export function PlacedItemEditor({
         )}
         {editing && tab === "parts" && (
           parts.length ? (
-            <PartList parts={named} selected={partId} also={new Set(alsoParts)} several={several} onSeveral={onSeveral} limits={separated ? null : WHOLE} onSelect={onPickPart} onRename={(id, name) => onPatch({ partNames: { ...item.partNames, [id]: name } })} />
+            <PartList parts={named} selected={partId} also={new Set(alsoParts)} onSelectAll={onSelectParts && ((all) => onSelectParts(all ? named.map((p) => p.id) : []))} limits={separated ? null : WHOLE} onSelect={onPickPart} onRename={(id, name) => onPatch({ partNames: { ...item.partNames, [id]: name } })} />
           ) : (
             <p className="text-xs text-slate-500">{t("Loading the model’s parts…")}</p>
           )
@@ -376,7 +374,7 @@ export function PlacedItemEditor({
             {targets.length > 1 ? (
               <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-900">{t("Changes apply to {n} selected parts.", { n: targets.length })}</p>
             ) : (
-              <p className="text-[11px] text-slate-500">{t("Shift, Ctrl or ⌘ + click to select more parts.")}</p>
+              <p className="text-[11px] text-slate-500">{t("Hold Ctrl (⌘ on Mac) and click to select more than one part.")}</p>
             )}
             {!separated && <p className="text-xs text-slate-500">{t(WHOLE)}</p>}
             <PartControls
