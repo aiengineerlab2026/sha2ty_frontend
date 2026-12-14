@@ -6,7 +6,8 @@ import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AppWindow, Armchair, Check, ChevronRight, LayoutGrid, Maximize2, Save, Upload, ChevronUp, Download, Image as ImageIcon, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
+import { RoomRequestDialog } from "@/components/tasks/request/RoomRequestDialog";
+import { AppWindow, Armchair, Check, ChevronRight, LayoutGrid, Maximize2, Save, Send, Upload, ChevronUp, Download, Image as ImageIcon, FolderOpen, Globe2, Loader2, LoaderCircle, PaintRoller, Plus, RectangleHorizontal, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { addGlb, getCollection, myCollections, publishCollection, saveCollectionVersion, type Collection } from "@/lib/collections/api";
 import { arrangement, isLocal, readLocalGlb, roomFor, sharesOrigin, type LocalGlb } from "@/lib/collections/localGlb";
@@ -81,8 +82,8 @@ function insideSize(geometry: PlanGeometry) {
 
 /** Design D's project bar for a customer's room copy (navy): back to My designs, the room's name and save state, how to
  * edit, Fit into my room and Save room (one design, new version). */
-function RoomCopyBar({ name, status, saving, onFit, onSave }: {
-  name: string; status: "saving" | "saved" | "failed" | "dirty" | null; saving: boolean; onFit: () => void; onSave: () => void;
+function RoomCopyBar({ name, status, saving, onFit, onSave, onRequest }: {
+  name: string; status: "saving" | "saved" | "failed" | "dirty" | null; saving: boolean; onFit: () => void; onSave: () => void; onRequest?: () => void;
 }) {
   const t = useT();
   return (
@@ -105,6 +106,11 @@ function RoomCopyBar({ name, status, saving, onFit, onSave }: {
         <button type="button" onClick={onFit} className="inline-flex h-11 items-center gap-2 rounded-[14px] bg-brand-amber px-3 sm:px-[18px] text-[15px] font-semibold hover:brightness-95">
           <Maximize2 className="size-4" aria-hidden /> <span className="max-sm:sr-only">{t("Fit into my room")}</span>
         </button>
+        {onRequest && (
+          <button type="button" disabled={saving} onClick={onRequest} className="inline-flex h-11 items-center gap-2 rounded-[14px] border border-slate-200 bg-white px-3 sm:px-[18px] text-[15px] font-semibold text-brand-navy hover:bg-slate-50 disabled:opacity-60">
+            <Send className="size-4" aria-hidden /> <span className="max-sm:sr-only">{t("Request offers")}</span>
+          </button>
+        )}
         <button type="button" disabled={saving} onClick={onSave} className="inline-flex h-11 items-center gap-2 rounded-[14px] bg-brand-navy px-3 sm:px-[18px] text-[15px] font-semibold text-white hover:bg-brand-navy-hover disabled:opacity-60">
           {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} <span className="max-sm:sr-only">{t("Save room")}</span>
         </button>
@@ -888,6 +894,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   }, [planId, signedIn]);
   const collectionId = collectionParam ?? (collectionOf?.plan === planId ? collectionOf.id : null);
   const roomCopy = roomSet || Boolean(geometry?.room_set);
+  const [requestOpen, setRequestOpen] = useState(false);
   const snapshot = geometry ? JSON.stringify([planName, planGeometry(geometry), items]) : null;
   const dirty = Boolean(snapshot && snapshot !== savedSnapshot);
 
@@ -932,8 +939,9 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
    * Never a second design: the copy's design is found by its plan (made with the copy). Saving anyway is allowed:
    * pieces that do not fit stay flagged for the customer, never dropped. */
   const designToken = useRef<string | null>(null);
-  const saveRoom = async () => {
-    if (!geometry || roomSaving) return;
+  /** Saves the room (plan + a new version of its design); the plan id, or null when it failed (the error shows). */
+  const saveRoom = async (): Promise<string | null> => {
+    if (!geometry || roomSaving) return null;
     setRoomSaving(true);
     setSaveStatus("saving");
     setError(null);
@@ -946,9 +954,11 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       designToken.current = null;
       clearPendingPlan();
       setSaveStatus("saved");
+      return id;
     } catch (caught) {
       setSaveStatus("failed");
       setError(caught instanceof Error ? caught.message : String(caught));
+      return null;
     } finally {
       setRoomSaving(false);
     }
@@ -1082,6 +1092,17 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
           saving={roomSaving}
           onFit={() => setFitOpen(true)}
           onSave={() => void saveRoom()}
+          onRequest={signedIn ? () => setRequestOpen(true) : undefined}
+        />
+      )}
+      {geometry && roomCopy && requestOpen && (
+        <RoomRequestDialog
+          open
+          onOpenChange={setRequestOpen}
+          name={planName === "Untitled plan" ? t("Untitled plan") : planName}
+          geometry={geometry}
+          items={items}
+          save={async () => (await saveRoom()) ?? Promise.reject(new Error(t("The room could not be saved. Try again.")))}
         />
       )}
       {geometry && roomCopy && (

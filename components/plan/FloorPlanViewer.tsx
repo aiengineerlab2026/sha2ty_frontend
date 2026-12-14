@@ -4,6 +4,7 @@ import { Paintbrush, RotateCcw, RotateCw, Scan } from "lucide-react";
 import { assetUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { zoomLimitDistance } from "@/components/three/ZoomLimit";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, N8AO } from "@react-three/postprocessing";
 import { Grid, Html, Line, MapControls, OrbitControls, OrthographicCamera, useGLTF } from "@react-three/drei";
@@ -169,7 +170,8 @@ export function FloorPlanViewer({
   const height = geometry.height ?? 3;
   const cam = cameraForView(view, width, depth, height);
   // Zoom out to a few times the room's size, never so far it is lost; Fit view / Reset camera re-frame it.
-  const reach = Math.hypot(width, depth, height) * 3 + 5;
+  // Zoomed out at most a little past the whole room (fov 45): never a speck in the distance.
+  const reach = zoomLimitDistance(Math.hypot(width, depth, height) / 2, 45, 1.5);
   const [frame, setFrame] = useState<{ mode: "fit" | "reset"; n: number }>({ mode: "reset", n: 0 });
   const wrap = useRef<HTMLDivElement>(null);
   // Finishes follow the functional zone (open-plan living/dining/kitchen differ), else the room.

@@ -9,6 +9,8 @@ export interface VendorProfile {
   name: string;
   location: string;
   logo_url: string | null;
+  /** Wide picture at the top of the public page (supabase/vendor_branding_payments.sql). */
+  banner_url?: string | null;
   /** Admin approval (supabase/vendor_approval.sql); missing before that migration runs. */
   status?: "pending" | "approved" | "rejected";
   /** The platform's own catalogue vendor ("Sha2ty", platform_vendor.sql). */

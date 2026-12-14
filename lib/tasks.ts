@@ -118,16 +118,28 @@ export interface BidRow extends BidTerms {
 export { bidTotals } from "@/lib/plan/pricing";
 
 
-export async function publishTask(input: {
+/** A customer's room as a request every approved vendor can bid on (scope "room"). The plan goes with it, so vendors
+ * see the whole room and each piece alone (RequestRoom.tsx, request_rooms.sql). An open request already made from
+ * this plan is returned instead of a second one. */
+// ponytail: the request reads the live plan, so later edits to the room show to bidders; freeze a copy if that matters.
+export async function publishRoomRequest(input: {
   planId: string;
   title: string;
   description: string;
   location: string;
+  budget_max: number | null;
+  deadline: string | null;
   spec: TaskRow["spec"];
 }) {
-  const { data, error } = await supabase()
+  const db = supabase();
+  const { data: open } = await db.from("freelance_tasks").select("id").eq("plan_id", input.planId).in("status", ["published", "awarded", "in_progress"]).limit(1);
+  if (open?.length) return open[0].id as string;
+  const { data, error } = await db
     .from("freelance_tasks")
-    .insert({ plan_id: input.planId, title: input.title, description: input.description, location: input.location, spec: input.spec, scope: "apartment", service: "complete" })
+    .insert({
+      plan_id: input.planId, title: input.title, description: input.description, location: input.location, budget_max: input.budget_max,
+      deadline: input.deadline, spec: { ...input.spec, audience: "open", vendor: null }, scope: "room", service: "furniture",
+    })
     .select("id")
     .single();
   if (error) throw new Error(error.message);
@@ -309,7 +321,7 @@ export function onMessages(taskId: string | null, onMessage: (message: Message) 
 }
 
 export interface VendorProfileData {
-  vendor: { id: string; name: string; location: string; logo_url: string | null; created_at: string; service_areas?: string[]; bio?: string; portfolio?: { url: string; caption: string }[] };
+  vendor: { id: string; name: string; location: string; logo_url: string | null; banner_url?: string | null; created_at: string; service_areas?: string[]; bio?: string; portfolio?: { url: string; caption: string }[] };
   stats: { completed_projects: number; active_projects: number; bids: number; rating: number | null; reviews: number };
   listings: { id: string; title: string; glb_url: string | null; width_m: number | null; height_m: number | null; depth_m: number | null; price: number | null; price_unit?: string; source_image_url: string | null; thumbnail_url?: string | null }[];
   projects: { id: string; title: string; status: TaskStatus; created_at: string; thumbnail_url: string | null; days: number | null }[];

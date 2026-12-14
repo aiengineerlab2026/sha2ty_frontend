@@ -104,3 +104,55 @@ export function MyBidSummary({ bid, requested, onEdit }: { bid: BidRow; requeste
     </section>
   );
 }
+
+/** Where the request is, in five steps (design A): posted, receiving bids, choose an offer, in production, delivered.
+ * `step` is the active one (1-5); 6 means every step is done. */
+export function RequestProgress({ step }: { step: number }) {
+  const t = useT();
+  const steps = ["Request posted", "Receiving bids", "Choose an offer", "In production", "Delivered"];
+  return (
+    <ol aria-label={t("Request progress")} className="grid grid-cols-5 gap-2 rounded-[18px] border border-[#E6E8EC] bg-white px-4 py-4 sm:gap-3 sm:px-6">
+      {steps.map((label, i) => {
+        const n = i + 1;
+        const state = n < step ? "done" : n === step ? "active" : "todo";
+        return (
+          <li key={label} aria-current={state === "active" ? "step" : undefined} className="flex min-w-0 flex-col gap-2">
+            <span className={`h-1.5 rounded-full ${state === "done" ? "bg-brand-navy" : state === "active" ? "bg-brand-amber" : "bg-[#E6E8EC]"}`} aria-hidden />
+            <span className={`truncate text-[13px] ${state === "active" ? "font-bold text-[#9A4F06]" : state === "done" ? "font-semibold text-[#1C2333]" : "text-slate-500"}`}>
+              <span className="max-sm:sr-only">{n} · </span>{t(label)}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** The navy status card (design A): the state, the figure that matters in large type, what happens next and its button. */
+export function OverviewStatus({ headline, text, action, count, busy }: {
+  headline: string; text: string; action?: { label: string; run: () => void }; busy: boolean;
+  count: { label: string; value: string; sub: string; link?: { label: string; run: () => void } } | null;
+}) {
+  return (
+    <section className="flex flex-col gap-4 rounded-[22px] bg-brand-navy p-7 text-white">
+      <p className="flex items-center gap-2 text-sm font-semibold text-[#F5C67A]"><span className="size-2 rounded-full bg-brand-amber" aria-hidden />{headline}</p>
+      {count && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className={`font-extrabold leading-none tabular-nums ${count.value.length > 4 ? "text-4xl" : "text-7xl"}`}>{count.value}</span>
+          <span className="text-base text-[#C9CED8]">{count.label}</span>
+        </div>
+      )}
+      <p className="text-[15px] leading-relaxed text-[#C9CED8]">{text}</p>
+      {action && (
+        <button type="button" disabled={busy} onClick={action.run} className="h-12 rounded-xl bg-brand-amber px-5 text-[15px] font-bold text-brand-navy transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60">
+          {action.label}
+        </button>
+      )}
+      {count?.link && (
+        <button type="button" onClick={count.link.run} className="flex items-center gap-1.5 self-start text-sm font-medium text-[#F5C67A] hover:underline">
+          {count.link.label} <ArrowLeft className="size-4 ltr:rotate-180" aria-hidden />
+        </button>
+      )}
+    </section>
+  );
+}

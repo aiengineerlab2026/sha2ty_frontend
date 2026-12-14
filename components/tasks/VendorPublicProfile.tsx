@@ -32,6 +32,10 @@ export function VendorPublicProfile({ id }: { id: string }) {
         {!data && !error && <p className="text-sm text-slate-500">{t("Loading…")}</p>}
         {data && (
           <>
+            {data.vendor.banner_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={data.vendor.banner_url} alt="" className="aspect-[4/1] w-full rounded-3xl object-cover" />
+            )}
             <section className="flex flex-wrap items-center gap-4 rounded-3xl bg-brand-navy p-6 text-white">
               <span className="flex size-16 items-center justify-center overflow-hidden rounded-2xl bg-white/10">
                 {data.vendor.logo_url ? (

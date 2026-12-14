@@ -6,7 +6,7 @@ import { WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, MessageSquare, PencilRuler, Trash2, X } from "lucide-react";
+import { Armchair, Check, MessageSquare, PencilRuler, Trash2, X } from "lucide-react";
 import { Header } from "@/components/shatably/Header";
 import { authSession } from "@/lib/auth/client";
 import { formatPrice, sortOffers } from "@/lib/plan/pricing";
@@ -26,9 +26,10 @@ import { RequestHeader, type MenuItem, type TabItem } from "./request/Header";
 import { Offers } from "./request/Offers";
 import { Messages } from "./request/Messages";
 import { MobileFold, ModelPreview, panel, SpecSection } from "./request/Spec";
-import { ChosenVendor, CountCard, MyBidSummary, StatusCard } from "./request/Context";
+import { ChosenVendor, MyBidSummary, OverviewStatus, RequestProgress, StatusCard } from "./request/Context";
 import { Proposals } from "./request/Proposals";
 import { RequestRoom } from "./request/RequestRoom";
+import { RoomReportButton } from "./RoomReportButton";
 import { ReviewForm } from "./request/ReviewForm";
 import { VendorBid } from "./request/VendorBid";
 
@@ -62,6 +63,20 @@ export function TaskDetail({ id }: { id: string }) {
   const [bids, setBids] = useState<BidRow[]>([]);
   const [profiles, setProfiles] = useState<Record<string, VendorProfileData | null>>({});
   const [messages, setMessages] = useState<Message[]>([]);
+  const [piece, setPiece] = useState<string | null>(null);
+  const roomRef = useRef<HTMLDivElement>(null); // the room viewer: a piece picked in the list below scrolls back to it
+  /** The whole room as the viewer shows it, for the report's first page: back to the whole room if a piece is alone,
+   * then read in the frame the viewer has just drawn (so the picture is not blank). */
+  const roomPicture = async (): Promise<Blob | null> => {
+    if (piece) {
+      setPiece(null);
+      await new Promise((r) => setTimeout(r, 1200)); // the whole room loads and its camera settles
+    }
+    const canvas = roomRef.current?.querySelector("canvas");
+    if (!canvas) return null;
+    return new Promise((done) => requestAnimationFrame(() => canvas.toBlob(done, "image/jpeg", 0.92)));
+  };
+  const [now] = useState(() => Date.now()); // "days left" counts from when the page opened
   const [proposals, setProposals] = useState<Proposal[]>([]);
   // ?chat=<vendor id>: opened from a notification.
   const search = useSearchParams();
@@ -261,12 +276,27 @@ export function TaskDetail({ id }: { id: string }) {
     : [];
 
   const day = (d: string) => new Date(d).toLocaleDateString();
+  const daysLeft = task?.deadline && open ? Math.ceil((new Date(task.deadline).getTime() - now) / 86400000) : null;
   const facts = task ? ([
     task.location ? { label: t("City"), value: task.location } : null,
     task.budget_max != null ? { label: t("Budget"), value: t("Up to {price}", { price: formatPrice(task.budget_max) }) } : null,
-    task.deadline ? { label: t("Wanted by"), value: day(task.deadline) } : null,
+    task.deadline ? { label: t("Wanted by"), value: day(task.deadline), note: daysLeft != null && daysLeft >= 0 ? t("{n} days left", { n: daysLeft }) : undefined } : null,
     task.spec.design || task.spec.brief ? { label: t("Quantity"), value: t("{n} pieces", { n: requested }) } : null,
-  ].filter(Boolean) as { label: string; value: string }[]) : [];
+  ].filter(Boolean) as { label: string; value: string; note?: string }[]) : [];
+
+  // The room's pieces, identical ones together ("× 2"); a click shows that piece alone in the room above.
+  const pieces = Object.values((task?.spec.furniture ?? []).reduce<Record<string, { title: string; size: string | null; ids: string[] }>>((acc, f) => {
+    const d = f.dimensions;
+    const size = d ? `${Math.round(d.width * 100)} × ${Math.round(d.depth * 100)} × ${Math.round(d.height * 100)} cm` : null;
+    (acc[f.title] ??= { title: f.title, size, ids: [] }).ids.push(f.instanceId);
+    return acc;
+  }, {}));
+  const details = task ? [
+    ...facts.map(({ label, value }) => ({ label: label === t("City") ? t("Delivery city") : label, value })),
+    ...(pieces.length ? [{ label: t("Pieces"), value: String(pieces.reduce((n, p) => n + p.ids.length, 0)) }] : []),
+  ] : [];
+  // 1 posted · 2 receiving bids · 3 choose an offer · 4 in production · 5 delivered (6: all done).
+  const progress = !task ? 1 : completed ? 6 : task.status === "awarded" || task.status === "in_progress" || agreed ? 4 : shownBids.length ? 3 : 2;
 
   // The one figure that matters now, beside the status: offers in, the vendor's bid, the agreement, unread messages.
   const count = !task ? null
@@ -286,7 +316,6 @@ export function TaskDetail({ id }: { id: string }) {
   ];
 
   const design = task?.spec.design;
-  const cell = "min-h-0 min-w-0 overflow-y-auto rounded-[20px] border border-[#e8eaee] bg-white px-5 py-[18px] [scrollbar-width:thin]";
   const files = task && design ? (
     <DesignSpecAssets spec={design} download={mine || hiredMe} camera={!mine} narrow
       actions={<ReportButton taskId={task.id} spec={design} before={mine ? refreshViews : undefined} />} />
@@ -322,6 +351,7 @@ export function TaskDetail({ id }: { id: string }) {
               onTab={go}
               more={more}
             />
+            {task.status !== "cancelled" && summary?.status !== "cancelled" && <RequestProgress step={progress} />}
 
             {comparing ? (
               // Side by side, the page's full width: the chosen ones (or all), choosing through the one confirmation.
@@ -329,40 +359,72 @@ export function TaskDetail({ id }: { id: string }) {
                 actions={<button type="button" onClick={() => setComparing(null)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-brand-navy hover:bg-slate-50"><X className="size-4" aria-hidden />{t("Close comparison")}</button>} />
             ) : current === "overview" ? (
               <div role="tabpanel" className="space-y-5">
-                {/* Bento: the model large at the start; the status, the figure that matters, the specification beside it.
-                    Wide screens: the grid fills the window under the header. */}
-                <div className="grid gap-3.5 lg:h-[calc(100dvh-13.5rem)] lg:min-h-[600px] lg:grid-cols-12 lg:grid-rows-[auto_minmax(0,1fr)_auto]">
-                  <div className="min-h-0 min-w-0 lg:col-span-7 lg:row-span-3">
-                    {design ? <DesignSpecView spec={design} facts={false} fill />
-                      : task.plan_id ? (
-                        // A room request: the room itself (whole, or a piece alone), its items under it.
-                        <div className="flex h-full flex-col gap-3.5">
-                          <RequestRoom planId={task.plan_id} className="lg:flex-[3]" />
-                          <div className="min-h-0 overflow-y-auto rounded-[20px] lg:flex-[2]"><SpecSection task={task} notes={false} /></div>
+                {/* Design A: the room or model large at the start with what it holds under it; the status, the
+                    request's details and the customer's notes beside it. */}
+                <div className="flex flex-wrap items-start gap-6">
+                  <section className="flex min-w-0 flex-[999_1_620px] flex-col gap-6">
+                    {design ? <div className="h-[480px] min-h-0 overflow-hidden rounded-[22px] lg:h-[560px]"><DesignSpecView spec={design} facts={false} fill /></div>
+                      : task.plan_id ? <div ref={roomRef} className="scroll-mt-24"><RequestRoom planId={task.plan_id} alone={piece} onAlone={setPiece} className="h-[480px] rounded-[22px] border-[#E6E8EC] lg:h-[560px]" /></div>
+                      : null}
+                    {pieces.length > 0 ? (
+                      <section className="rounded-[22px] border border-[#E6E8EC] bg-white p-6">
+                        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                          <h2 className="text-xl font-bold text-[#1C2333]">{t("Pieces in this room")}</h2>
+                          {task.plan_id && <span className="text-sm text-slate-500">{t("Tap a piece to see it alone")}</span>}
                         </div>
-                      )
-                      : <div className="h-full overflow-y-auto rounded-[20px] [&>section]:min-h-full"><SpecSection task={task} notes={false} /></div>}
-                  </div>
-                  {next && <StatusCard className={count ? "lg:col-span-3" : "lg:col-span-5"} headline={headline} text={next.text} action={next.action} busy={busy} />}
-                  {count && <CountCard className={next ? "lg:col-span-2" : "lg:col-span-5"} {...count} />}
-                  {design && (
-                    <section className={`${cell} lg:col-span-5`}>
-                      <h2 className="mb-3 text-[15px] font-semibold text-[#111827]">{t("Dimensions and material")}</h2>
-                      <DesignSpecFacts spec={design} quantity={requested} assets={false} />
-                    </section>
-                  )}
-                  {task.description && (
-                    <section className={`${cell} ${files ? "lg:col-span-2" : "lg:col-span-5"}`}>
-                      <h2 className="text-[15px] font-semibold text-[#111827]">{t("Customer notes")}</h2>
-                      <p dir="auto" className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{task.description}</p>
-                    </section>
-                  )}
-                  {files && (
-                    <section className={`${cell} ${task.description ? "lg:col-span-3" : "lg:col-span-5"}`}>
-                      <h2 className="mb-2 text-[15px] font-semibold text-[#111827]">{t("Files")}</h2>
-                      {files}
-                    </section>
-                  )}
+                        <ul className="divide-y divide-[#EEF0F3]">
+                          {pieces.map((p) => (
+                            <li key={p.title}>
+                              <button type="button" disabled={!task.plan_id} aria-pressed={p.ids.includes(piece ?? "")} onClick={() => { setPiece(p.ids.includes(piece ?? "") ? null : p.ids[0]); roomRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+                                className="flex w-full cursor-pointer items-center gap-4 rounded-xl py-3.5 text-start transition hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-transparent">
+                                <span className={`flex size-12 shrink-0 items-center justify-center rounded-xl ${p.ids.includes(piece ?? "") ? "bg-brand-navy text-white" : "bg-[#F4EEE4] text-[#8A6A3D]"}`}><Armchair className="size-[22px]" aria-hidden /></span>
+                                <span className="min-w-0 flex-1">
+                                  <span dir="auto" className="block truncate font-semibold text-[#1C2333]">{p.title}</span>
+                                  {p.size && <span dir="ltr" className="block text-[13px] text-slate-500">{p.size}</span>}
+                                </span>
+                                <span className="text-sm font-semibold tabular-nums">× {p.ids.length}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ) : !design && <SpecSection task={task} notes={false} />}
+                    {design && (
+                      <section className="rounded-[22px] border border-[#E6E8EC] bg-white p-6">
+                        <h2 className="mb-3 text-xl font-bold text-[#1C2333]">{t("Dimensions and material")}</h2>
+                        <DesignSpecFacts spec={design} quantity={requested} assets={false} />
+                      </section>
+                    )}
+                  </section>
+                  <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-6">
+                    {next && <OverviewStatus headline={headline} text={next.text} action={next.action} count={count} busy={busy} />}
+                    {details.length > 0 && (
+                      <section className="flex flex-col gap-3.5 rounded-[22px] border border-[#E6E8EC] bg-white p-6">
+                        <h2 className="text-lg font-bold text-[#1C2333]">{t("Request details")}</h2>
+                        <dl className="divide-y divide-[#EEF0F3] text-[15px]">
+                          {details.map((f) => (
+                            <div key={f.label} className="flex justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                              <dt className="text-slate-500">{f.label}</dt>
+                              <dd className="text-end font-bold tabular-nums text-[#1C2333]"><bdi>{f.value}</bdi></dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {!design && task.plan_id && <RoomReportButton taskId={task.id} planId={task.plan_id} roomPicture={roomPicture} className="mt-1" />}
+                      </section>
+                    )}
+                    {task.description && (
+                      <section className="flex flex-col gap-2.5 rounded-[22px] border border-[#E6E8EC] bg-white p-6">
+                        <h2 className="text-lg font-bold text-[#1C2333]">{mine ? t("Your notes") : t("Customer notes")}</h2>
+                        <p dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-[#3A4252]">{task.description}</p>
+                      </section>
+                    )}
+                    {files && (
+                      <section className="rounded-[22px] border border-[#E6E8EC] bg-white p-6">
+                        <h2 className="mb-2 text-lg font-bold text-[#1C2333]">{t("Files")}</h2>
+                        {files}
+                      </section>
+                    )}
+                  </aside>
                 </div>
                 {completed && hired && (
                   <section className={`${panel} p-5`}>

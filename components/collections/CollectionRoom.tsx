@@ -6,6 +6,7 @@
  * one, and customising (or, for the owner, the planner) is where they are moved and changed. */
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useGLTF } from "@react-three/drei";
 import { Shape } from "three";
@@ -94,6 +95,7 @@ export function CollectionRoom({ geometry, items, selected }: { geometry: Geomet
       <Canvas key={top ? "top" : "orbit"} shadows dpr={[1, 2]} camera={{ fov: 40, position: top ? [0, span * 2, 0.001] : [span, span * 0.9, span] }}>
         <hemisphereLight args={["#ffffff", GALLERY.floor, 0.55 * Math.PI]} />
         <directionalLight position={[center[0] + 6, 10, center[1] + 4]} intensity={0.75 * Math.PI} castShadow />
+        <ZoomLimit>
         <Bounds fit clip observe margin={1.15}>
           <group>
             {floors.map((shape, i) => (
@@ -115,6 +117,7 @@ export function CollectionRoom({ geometry, items, selected }: { geometry: Geomet
             ) : <Placeholder key={item.instanceId} item={item} />)}
           </group>
         </Bounds>
+        </ZoomLimit>
         <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} />
       </Canvas>
       <div className="absolute end-3 top-3 flex rounded-full bg-white/90 p-1 text-xs font-semibold shadow-sm ring-1 ring-slate-200">

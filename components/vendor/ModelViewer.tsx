@@ -4,6 +4,7 @@ import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
@@ -2854,6 +2855,7 @@ export function ModelViewer({
           <TextHandles text={pickedText} parts={handleParts} findGroup={findPickedGroup} onCommit={commitPicked} tone={litTone}
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
+        <ZoomLimit of={sizer} />
         <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)} />
       </Canvas>
       {(placing || moving) && placeTip && (
