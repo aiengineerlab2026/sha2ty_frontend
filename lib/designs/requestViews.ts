@@ -1,4 +1,4 @@
-import { captureViews } from "@/lib/designs/captureViews";
+import { captureViews, type FamilyHints } from "@/lib/designs/captureViews";
 import type { ItemDesign, SourceModel } from "@/lib/designs/schema";
 import { missingComponents, WORK_ORDER_VERSION } from "@/lib/designs/workOrder";
 import { apiFetch } from "@/lib/api";
@@ -8,10 +8,10 @@ import type { MaterialEdit } from "@/lib/vendor/parts";
 
 /** The work order's drawings of a saved model (lib/designs/captureViews.ts): each view clean, with its dimensions
  * as data, the appearance reference, and the component schedule; the pictures uploaded under `folder`. */
-export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string): Promise<RequestViews> {
+export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string, hints?: FamilyHints): Promise<RequestViews> {
   // Every cut component needs its picture in place on the model; a capture that missed one is made once more.
-  let wo = await captureViews({ glbUrl, item, lang });
-  if (missingComponents(wo.schedule, wo.components).length) wo = await captureViews({ glbUrl, item, lang });
+  let wo = await captureViews({ glbUrl, item, lang, hints });
+  if (missingComponents(wo.schedule, wo.components).length) wo = await captureViews({ glbUrl, item, lang, hints });
   const missing = missingComponents(wo.schedule, wo.components);
   if (missing.length) throw new Error(`The component drawings could not be made (${missing.join(", ")}).`);
   const up = async (blob: Blob, name: string) => {
@@ -44,7 +44,7 @@ export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "
   return {
     version: wo.version, closed_url: urls[0], open_url: urls[1] ?? urls[0], detail_urls: [], overall: wo.overall, scale_known: wo.scaleKnown,
     opened: wo.opened, parts: wo.parts, checks: wo.checks,
-    work_order: { complexity: wo.complexity, views, appearance_url, schedule: wo.schedule, specs: wo.specs, components },
+    work_order: { complexity: wo.complexity, family: wo.family, validation: wo.validation, views, appearance_url, schedule: wo.schedule, specs: wo.specs, components },
   };
 }
 

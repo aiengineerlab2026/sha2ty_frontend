@@ -39,8 +39,8 @@ export function roomPieces(items: PlacedItem[]): { ids: string[]; item: PlacedIt
 }
 
 /** The room request's report: the whole room's picture (`roomPicture`, when the page can take one), each piece drawn
- * in the browser (one after another: `onPiece(n, of)`), then the backend's PDF: the room's page, then one page a
- * model. */
+ * in the browser (one after another: `onPiece(n, of)`), then the backend's PDF: the room's page, then each piece's
+ * full work order (assembly, schedule and specifications, component drawings). */
 export async function roomReport(taskId: string, planId: string, lang: "ar" | "en", onPiece: (n: number, of: number) => void, roomPicture?: () => Promise<Blob | null>): Promise<Blob> {
   const { data, error } = await supabase().from("floor_plans").select("items").eq("id", planId).maybeSingle();
   if (error || !data) throw new Error("The room of this request could not be read.");
@@ -49,7 +49,7 @@ export async function roomReport(taskId: string, planId: string, lang: "ar" | "e
   const views: Record<string, RequestViews> = {};
   for (const [i, piece] of pieces.entries()) {
     onPiece(i + 1, pieces.length);
-    views[piece.ids[0]] = await makeRequestViews(piece.item.glbUrl, pieceItem(piece.item), lang, `tasks/${taskId}/report/${piece.ids[0]}`);
+    views[piece.ids[0]] = await makeRequestViews(piece.item.glbUrl, pieceItem(piece.item), lang, `tasks/${taskId}/report/${piece.ids[0]}`, { category: piece.item.category });
   }
   const shot = await roomPicture?.().catch(() => null);
   const room_url = shot ? await uploadPublicFile("", new File([shot], "room.jpg", { type: "image/jpeg" }), `tasks/${taskId}/report`).catch(() => null) : null;

@@ -47,7 +47,17 @@ export type PartInput = {
   finish?: string;
   /** Rides on a movable part (a mirror on its door, a handle): moves with it. */
   carried: boolean;
+  /** The model's own component class (PartInfo.class): explicit metadata, read before any name. */
+  cls?: "structural" | "upholstery" | "decorative" | "other";
+  /** What it is for this furniture family (roleOf): set by the capture before the schedule is made. */
+  role?: Role;
 };
+
+/** The furniture families a work order is written for: each has its own views and construction details. */
+export type Family = "sofa" | "chair" | "table" | "ottoman" | "bed" | "storage" | "other";
+/** What a component does in the piece. Structural, functional and decorative roles never mix. */
+export type Role = "leg" | "rail" | "frame" | "armrest" | "backrest" | "seat" | "cushion" | "upholstery" | "carving" | "handle" | "hinge" | "lock" | "slide" | "fitting"
+  | "shelf" | "drawer" | "door" | "panel" | "back_panel" | "top" | "tabletop" | "apron" | "headboard" | "footboard" | "side_rail" | "slats" | "plinth" | "glass" | "divider" | "rod" | "part";
 
 export type Piece = {
   length: number;
@@ -79,6 +89,10 @@ export type ScheduleRow = {
   /** An overall envelope, not a cutting size. */
   envelope: boolean;
   group: "structure" | "doors" | "drawers" | "shelves" | "seating" | "legs" | "glass" | "fittings" | "other";
+  /** What the component does (roleOf) and the name the carpenter reads (rowLabel), in both languages. */
+  role?: Role;
+  label?: string;
+  label_ar?: string;
 };
 
 export type Dim3 = {
@@ -99,12 +113,14 @@ export type Dim3 = {
   approximate?: boolean;
   /** A component number on the assembly (P3), not a cutting size. The size is on that component's own drawing. */
   marker?: boolean;
+  /** The part this size or marker belongs to: its own surface never hides it. */
+  part?: string;
 };
 
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 23; // 23: a permanent upholstered part is drawn too (22: a grouped mesh is split before it is measured)
+export const WORK_ORDER_VERSION = 24; // 24: furniture families and component roles (23: a permanent upholstered part is drawn too)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -123,6 +139,128 @@ const ROD = /\b(rods?|rails?|hanging)\b|ماسورة|شماعة/i;
 const PLINTH = /\b(plinth|kick|skirting|base ?rail)\b|وزرة/i; // (قاعدة is also a chair's seat base: never a plinth)
 const words = (p: PartInput) => `${p.name.replace(/[_\-.]+/g, " ")} ${p.nameAr}`;
 
+// ---- furniture families and component roles ----
+
+// Order matters: a stool or a bench before a chair, a chair before a sofa ("salon armchair"), storage first.
+const FAMILY_WORDS: [Family, RegExp][] = [
+  ["storage", /wardrobe|cupboard|closet|cabinet|dresser|sideboard|buffet|bookcase|bookshelf|nightstand|bedside|commode|chest of|tv ?unit|خزانة|دولاب|نيش|كومود|بوفيه|مكتبة|تسريحة|شيفونيرة|جزامة/i],
+  ["ottoman", /ottoman|pouf|puff|footstool|foot ?rest|bench|stool|بف|بوف|بنش|تابوريه|ليفينج بف/i],
+  ["chair", /chair|armchair|fauteuil|كرسي|كراسي|كرسى|فوتيه|فوتيي/i],
+  ["sofa", /sofa|couch|settee|loveseat|salon|sectional|seater|كنبة|كنب|أريكة|اريكة|ركنة|صالون|انتريه|أنتريه/i],
+  ["bed", /\bbed\b|bedframe|bed ?frame|سرير|تخت/i],
+  ["table", /table|desk|console|ترابيزة|طاولة|سفرة|مكتب|طربيزة/i],
+];
+const FAMILY_OF_TYPE: Record<string, Family> = { chairs: "chair", sofas: "sofa", beds: "bed", tables: "table", storage: "storage" };
+
+/** The furniture family: the catalogue category and the listing's type first (metadata), then the model's own type
+ * and its title, then its part names; anything that opens is storage only when nothing else says what it is. */
+export function familyOf(hints: { category?: string | null; furnitureType?: string | null; modelType?: string | null; title?: string | null; names?: string[]; opens?: boolean }): Family {
+  if (hints.category === "wardrobe") return "storage";
+  if (hints.category === "table") return "table";
+  const typed = FAMILY_OF_TYPE[hints.furnitureType ?? ""];
+  if (typed) return typed;
+  for (const text of [hints.modelType, hints.title, (hints.names ?? []).join(" ")]) {
+    const words = (text ?? "").replace(/[_\-.]+/g, " ");
+    const hit = FAMILY_WORDS.find(([, re]) => re.test(words));
+    if (hit) return hit[0];
+  }
+  return hints.opens ? "storage" : "other";
+}
+
+const ARM = /\barm ?rests?\b|\barms?\b|مسند (?:ال)?(?:ذراع|يد)|ذراع/i;
+const CUSHION = /\bcushions?\b|\bpads?\b|\bpadding\b|\bfoam\b|وسادة|كوشن|اسفنج|إسفنج/i;
+const BUTTON = /\bbuttons?\b|\btuft(?:ed|ing)?\b|كابتونيه|زرار|أزرار/i;
+const CARVING = /\b(ornaments?|ornamental|carv(?:ed|ing|ings)?|decor(?:ation|ative)?s?|trims?|mouldings?|moldings?|appliques?|rosettes?|finials?|scrolls?|crests?|medallions?|filigree|inlays?|gold(?:en)?|gilded|beading|crown|cornice)\b|زخرف|حلية|حليات|نقش|منحوت|تطعيم|أويما|اويما|ذهبي/i;
+const HANDLE = /\b(handles?|pulls?|knobs?)\b|مقبض|مقابض/i;
+const HINGE = /\bhinges?\b|مفصل/i;
+const LOCK = /\b(locks?|keys?|keyholes?|keyways?|escutcheons?)\b|قفل|مفتاح|كالون/i;
+const SLIDE = /\b(slides?|runners?|tracks?)\b|مجرى|مجاري/i;
+const FEET = /\b(foot|feet)\b|كعب/i;
+const TABLE_TOP = /\b(table ?top|tabletop|top|worktop|surface|desktop)\b|سطح/i;
+const FRAME = /\b(aprons?|stretchers?|rails?|skirts?|frames?|beams?|supports?|braces?|bases?|chassis|structure|carcass|body)\b|عارضة|إطار|اطار|حزام|دعامة|هيكل|شاسيه|قاعدة/i;
+const HEADBOARD = /\bhead ?board\b|لوح (?:ال)?رأس|ظهر السرير/i;
+const FOOTBOARD = /\bfoot ?board\b|لوح (?:ال)?قدم/i;
+const SIDE_RAIL = /\bside ?rails?\b|\bsides?\b|جانب/i;
+const SLATS = /\bslats?\b|\bsprings?\b|شرائح|شريحة|سوست/i;
+const SEAT_ONLY = /\bseats?\b|مقعد|قعدة/i;
+const BACK = /\bback ?rests?\b|\bchair[\s_]?back\b|\bback\b|ظهر/i;
+const TOP_PANEL = /\btop\b|\broof\b|سقف|علوي/i;
+const ADDED_ROLE: Record<string, Role> = { leg: "leg", shelf: "shelf", drawer: "drawer", divider: "divider", rod: "rod", door: "door" };
+const HARDWARE_ROLES = new Set<Role>(["handle", "hinge", "lock", "slide", "fitting"]);
+
+/** What a part does in this family's piece, from explicit metadata (its class, how it moves, what the customer added
+ * it as), then its name read for this family, then its shape. A sofa's gold ornament is a carving, never a handle; a
+ * sofa's seat frame is never a shelf and its backrest never a cabinet back panel. Hardware is hardware only where
+ * something opens. */
+export function roleOf(p: PartInput, family: Family): Role {
+  const w = words(p);
+  const storage = family === "storage";
+  const opens = storage || p.carried || Boolean(p.moving);
+  if (p.addedType && ADDED_ROLE[p.addedType]) return ADDED_ROLE[p.addedType];
+  if (p.moving === "translation") return "drawer";
+  if (p.moving === "rotation") return "door";
+  if (p.material === "glass" || p.material === "mirror" || (GLASS.test(w) && !SUPPORT.test(w))) return "glass";
+  if (HANDLE.test(w) && opens) return "handle";
+  if (HINGE.test(w) && opens) return "hinge";
+  if (LOCK.test(w) && opens) return "lock";
+  if (SLIDE.test(w) && opens) return "slide";
+  if (p.cls === "decorative" || p.decorative || CARVING.test(w) || HANDLE.test(w) || LOCK.test(w)) return "carving";
+  if (BUTTON.test(w)) return "upholstery";
+  if (LEG.test(w) || FEET.test(w)) return "leg";
+  if (!storage) {
+    if (CUSHION.test(w)) return "cushion";
+    if (ARM.test(w)) return "armrest";
+    if (HEADBOARD.test(w) || (family === "bed" && BACK.test(w))) return "headboard";
+    if (FOOTBOARD.test(w)) return "footboard";
+    if (BACK.test(w)) return "backrest";
+    if (family === "table" && TABLE_TOP.test(w)) return "tabletop";
+    if (SLATS.test(w)) return "slats";
+    if (family === "bed" && SIDE_RAIL.test(w)) return "side_rail";
+    if (FRAME.test(w)) return family === "table" ? "apron" : "frame";
+    if (SEAT_ONLY.test(w)) return "seat";
+    if (p.cls === "upholstery" || p.material === "fabric" || p.material === "leather") return "upholstery";
+  } else {
+    if (ROD.test(w)) return "rod";
+    if (DIVIDER.test(w)) return "divider";
+    if (SHELF.test(w)) return "shelf";
+    if (PLINTH.test(w)) return "plinth";
+    if (DOOR.test(w)) return "door";
+    if (DRAWER.test(w)) return "drawer";
+    if (/\bback\b|خلفي/i.test(w) && isBoard(p.size)) return "back_panel";
+    if (TOP_PANEL.test(w)) return "top";
+  }
+  if (p.fitting) return storage ? "fitting" : "carving";
+  const s = cutSize(p);
+  if (isLegShape(s) && p.size[1] >= Math.max(p.size[0], p.size[2])) return "leg";
+  if (!storage && isLegShape(s)) return family === "table" ? "apron" : "rail";
+  return isBoard(s) ? "panel" : "part";
+}
+
+const ROLE_NAME: Record<Role, [string, string]> = {
+  leg: ["Leg", "رجل"], rail: ["Support rail", "عارضة"], frame: ["Base frame", "هيكل القاعدة"], armrest: ["Armrest", "مسند الذراع"], backrest: ["Backrest", "الظهر"],
+  seat: ["Seat", "المقعد"], cushion: ["Cushion", "وسادة"], upholstery: ["Upholstered body", "جسم منجد"], carving: ["Decorative carving", "حلية زخرفية"],
+  handle: ["Handle", "مقبض"], hinge: ["Hinge", "مفصلة"], lock: ["Lock", "كالون (قفل)"], slide: ["Drawer runner", "مجرى درج"], fitting: ["Fitting", "إكسسوار"],
+  shelf: ["Shelf", "رف"], drawer: ["Drawer", "درج"], door: ["Door", "ضلفة"], panel: ["Panel", "لوح"], back_panel: ["Back panel", "لوح خلفي"], top: ["Top panel", "لوح علوي"],
+  tabletop: ["Tabletop", "سطح الطاولة"], apron: ["Apron / support rail", "حزام الطاولة"], headboard: ["Headboard", "لوح الرأس"], footboard: ["Footboard", "لوح القدم"],
+  side_rail: ["Side rail", "جانب السرير"], slats: ["Mattress support", "حامل المرتبة"], plinth: ["Plinth", "وزرة"], glass: ["Glass / mirror", "زجاج / مرآة"],
+  divider: ["Divider", "فاصل رأسي"], rod: ["Hanging rod", "ماسورة تعليق"], part: ["Component", "مكون"],
+};
+export const roleName = (role: Role, lang: "ar" | "en") => ROLE_NAME[role][lang === "ar" ? 1 : 0];
+
+/** A name that says what the part is ("Left armrest"), not a file's ("Mesh_12", "01_classic_sofa_part3"). */
+const MEANINGFUL = new RegExp(`\\b(${["leg", "arm", "armrest", "back", "backrest", "seat", "cushion", "frame", "rail", "apron", "stretcher", "top", "tabletop", "shelf", "door", "drawer", "panel", "side",
+  "headboard", "footboard", "slat", "plinth", "divider", "rod", "mirror", "glass", "base", "support", "beam", "skirt"].join("|")}s?)\\b`, "i");
+const GENERIC_NAME = /^(?:part|component|mesh|object|node|group|piece|primitive|geom|جزء|مكون|قطعة|عنصر)(?:[\s_\-]*\d+)?$/i;
+
+/** The schedule's name for a row: the part's own name when it says what it is and agrees with its role; else the
+ * role's name. A carving or a piece of hardware is always named by its role. */
+export function rowLabel(name: string, nameAr: string, role: Role, lang: "ar" | "en"): string {
+  const readable = name.replace(/^\d+[\s_\-.]*/, "").replace(/[_\-.]+/g, " ").replace(/\s+/g, " ").trim();
+  const own = readable && !GENERIC_NAME.test(readable) && MEANINGFUL.test(readable) && !["carving", "handle", "hinge", "lock", "slide", "fitting", "part"].includes(role);
+  if (lang === "ar") return own && /[؀-ۿ]/.test(nameAr) ? nameAr.trim() : roleName(role, "ar");
+  return own ? readable.charAt(0).toUpperCase() + readable.slice(1) : roleName(role, "en");
+}
+
 /** A board: one side thin (≤ 9 cm), the next at least 2× it and the longest at least 4× it (a plinth strip
  * 118 × 8.7 × 3.8 cm is a 38 mm board; a 6.7 cm tabletop is a board; a 4 × 4 × 44 cm leg is not). */
 export function isBoard(s: V3): boolean {
@@ -137,13 +275,17 @@ const cutSize = (p: PartInput): V3 => p.shape ?? p.size;
 export function kindOf(p: PartInput): Kind {
   const w = words(p);
   const shape = cutSize(p);
-  if (p.fitting) return "hardware";
+  const role = p.role;
+  if (role === "carving") return "decorative";
+  if (role ? HARDWARE_ROLES.has(role) : p.fitting) return "hardware";
   if (p.decorative || p.soft) return "decorative";
-  if (p.material === "glass" || p.material === "mirror" || (GLASS.test(w) && !SUPPORT.test(w))) return "glass";
-  if (p.material === "fabric" || p.material === "leather") return "upholstery";
+  if (role === "glass" || p.material === "glass" || p.material === "mirror" || (!role && GLASS.test(w) && !SUPPORT.test(w))) return "glass";
+  if (p.material === "fabric" || p.material === "leather" || role === "cushion" || (role === "upholstery" && p.cls === "upholstery")) return "upholstery";
   if (p.addedType === "leg") return "leg"; // the customer added it as a leg
   // Disconnected pieces of one mesh are legs even when the mesh is not named "leg".
   if (legPieces(p)) return "leg";
+  // a part whose role is a leg may be a short turned foot (longer than wide); a name alone needs a real post shape
+  if (role === "leg") return isFootShape(shape) ? "leg" : "assembly";
   if (LEG.test(w)) return isLegShape(shape) ? "leg" : "assembly";
   if (p.pieces && p.pieces.length > 1 && !isBoard(shape)) return "assembly";
   if (isBoard(shape)) return "board";
@@ -157,11 +299,19 @@ const isLegShape = (s: V3) => {
   return c >= 3 * b - 1e-6 && b <= 0.15 && a > 0;
 };
 
-/** The legs a fused mesh is made of: every piece elongated, and at least two alike (to 1 cm). */
+/** A short foot or bun foot: longer than it is wide, slim enough to be a leg. */
+const isFootShape = (s: V3) => {
+  const [a, b, c] = [...s].sort((x, y) => x - y);
+  return c >= 1.2 * b - 1e-6 && b <= 0.15 && a > 0;
+};
+
+/** The legs a fused mesh is made of: every piece elongated (a part known to be legs: longer than wide), and at least
+ * two alike (to 1 cm). */
 export function legPieces(p: PartInput): Piece[] | null {
   const ps = p.pieces;
   if (!ps || ps.length < 2) return null;
-  const legs = ps.filter((x) => x.length >= 3 * Math.max(...x.cross) && Math.max(...x.cross) <= 0.15);
+  const ratio = p.role === "leg" ? 1.2 : 3;
+  const legs = ps.filter((x) => x.length >= ratio * Math.max(...x.cross) - 1e-6 && Math.max(...x.cross) <= 0.15);
   if (legs.length < 2 || legs.length !== ps.length) return null; // rails or a seat frame fused in: not separable
   return legs;
 }
@@ -171,6 +321,7 @@ export function legPieces(p: PartInput): Piece[] | null {
 function repeatedPieces(p: PartInput): { piece: Piece; count: number; kind: Kind }[] | null {
   const ps = p.pieces;
   if (!ps || ps.length < 2) return null;
+  if (legPieces(p)) return null; // legs: measured as legs, one row per length
   const shapeOf = (x: Piece): V3 => [x.length, x.cross[0], x.cross[1]];
   const kindOfPiece = (x: Piece): "leg" | "board" | null => (isLegShape(shapeOf(x)) ? "leg" : isBoard(shapeOf(x)) ? "board" : null);
   const kinds = ps.map(kindOfPiece);
@@ -198,6 +349,15 @@ function groupOf(p: PartInput, kind: Kind): ScheduleRow["group"] {
   if (kind === "glass") return "glass";
   if (kind === "hardware") return "fittings";
   if (kind === "upholstery") return "seating";
+  if (p.role) {
+    const r = p.role;
+    if (r === "drawer") return "drawers";
+    if (r === "door") return "doors";
+    if (r === "shelf") return "shelves";
+    if (r === "seat" || r === "backrest" || r === "armrest" || r === "cushion" || r === "upholstery") return "seating";
+    if (r === "leg") return "legs";
+    return kind === "decorative" ? "other" : "structure";
+  }
   if (p.moving === "translation" || DRAWER.test(w)) return "drawers";
   if (p.moving === "rotation" || DOOR.test(w)) return "doors";
   if (SHELF.test(w) || p.addedType === "shelf") return "shelves";
@@ -221,17 +381,19 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
   const keys: string[] = [];
   // Only truly identical parts share a row: the same name (without its number), kind, material, origin and sizes.
   const put = (p: PartInput, kind: Kind, dims: ScheduleRow["dims"], quantity: number, verify: boolean, envelope: boolean) => {
-    const key = JSON.stringify([mainName(p.name), kind, p.material, p.finish ?? "", p.added, dims]);
+    const key = JSON.stringify([mainName(p.name), kind, p.role ?? "", p.material, p.finish ?? "", p.added, dims]);
     const at = keys.indexOf(key);
     if (at >= 0) {
       rows[at].quantity += quantity;
-      rows[at].ids.push(p.id);
+      if (!rows[at].ids.includes(p.id)) rows[at].ids.push(p.id);
       if (!rows[at].names.includes(p.name)) rows[at].names.push(p.name);
       if (!rows[at].names_ar.includes(p.nameAr)) rows[at].names_ar.push(p.nameAr);
       return;
     }
     keys.push(key);
-    rows.push({ ref: "", ids: [p.id], name: p.name, name_ar: p.nameAr, names: [p.name], names_ar: [p.nameAr], kind, added: p.added, quantity, dims, verify, envelope, group: groupOf(p, kind) });
+    const role = p.role;
+    const named = role ? { role, label: rowLabel(p.name, p.nameAr, role, "en"), label_ar: rowLabel(p.name, p.nameAr, role, "ar") } : {};
+    rows.push({ ref: "", ids: [p.id], name: p.name, name_ar: p.nameAr, names: [p.name], names_ar: [p.nameAr], kind, added: p.added, quantity, dims, verify, envelope, group: groupOf(p, kind), ...named });
   };
   const hardware = new Map<string, { family: [string, string, RegExp]; owners: Map<string, number>; ids: string[] }>();
   for (const p of parts) {
@@ -242,7 +404,11 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
       put(p, "decorative", { width: cm(w), height: cm(h), depth: cm(d) }, p.quantity, true, true);
       continue;
     }
-    const family = kind === "hardware" ? FAMILIES.find(([, , re]) => re.test(words(p))) : undefined;
+    // A role names its hardware family; a fitting that is no handle, lock, hinge or runner stays its own row.
+    const byRole: Partial<Record<Role, string>> = { handle: "handle", lock: "lock", hinge: "hinge", slide: "slide" };
+    const family = kind !== "hardware" ? undefined
+      : p.role ? FAMILIES.find(([f]) => f === byRole[p.role!])
+      : FAMILIES.find(([, , re]) => re.test(words(p)));
     if (family) {
       const f = hardware.get(family[0]) ?? { family, owners: new Map<string, number>(), ids: [] };
       const owner = ownerOf(p.name, family[2]);
@@ -299,7 +465,8 @@ export function schedule(parts: PartInput[]): ScheduleRow[] {
     for (const len of owners.values()) sizes.set(cm(len), (sizes.get(cm(len)) ?? 0) + 1);
     for (const [len, count] of sizes) {
       const name = family[0][0].toUpperCase() + family[0].slice(1);
-      rows.push({ ref: "", ids, name, name_ar: family[1], names: [name], names_ar: [family[1]], kind: "hardware", added: false, quantity: count, dims: family[0] === "handle" ? { length: len } : {}, verify: false, envelope: false, group: "fittings" });
+      const role = family[0] as Role;
+      rows.push({ ref: "", ids, name, name_ar: family[1], names: [name], names_ar: [family[1]], kind: "hardware", added: false, quantity: count, dims: family[0] === "handle" ? { length: len } : {}, verify: false, envelope: false, group: "fittings", role, label: roleName(role, "en"), label_ar: roleName(role, "ar") });
     }
   }
   const order: ScheduleRow["group"][] = ["structure", "doors", "drawers", "shelves", "seating", "legs", "glass", "fittings", "other"];
@@ -360,15 +527,28 @@ const T = {
   front: { ar: "منظر أمامي", en: "Front view" },
   side: { ar: "منظر جانبي", en: "Side view" },
   top: { ar: "منظر علوي", en: "Top view" },
+  perspective: { ar: "منظور — أرقام المكونات", en: "Perspective — component numbers" },
 };
 
 /** Which states the page draws and how. A sliding door cannot open to show everything at once: its interior is
  * drawn with the doors taken off, labelled as such. A third view is added only when an inside stays hidden. */
-export function capturePlan(kind: Complexity, opts: { sliding: boolean; category?: string; tall: boolean; storage?: boolean }): CapturePlan {
+export function capturePlan(kind: Complexity, opts: { sliding: boolean; category?: string; tall: boolean; storage?: boolean; family?: Family; opens?: number }): CapturePlan {
   const technical = { ar: "تمثيل فني: الضلف وواجهات الأدراج مخفية، وليست حالة تشغيل", en: "Technical representation: doors and drawer fronts hidden, not an operating state" };
   // From the front-right and above, so the roof, a side, the shelves, the dividers, the back and the drawer boxes
   // all read. The closed view stays straight on: its lengths are true.
   const interior: StatePlan = { key: "interior", camera: "perspective", dir: [0.78, 0.92, 1.05], aspect: 0.92, title: T.interior, technical };
+  // A family-aware capture: closed, opened and interior views only for a piece that really opens (its animations),
+  // never because it has many parts. Anything else: a perspective, then front and side elevations true to length,
+  // and a top view where the plan shape matters (a tabletop, a bed, a sofa, an ottoman).
+  if (opts.family && !(opts.opens && opts.opens > 0)) {
+    const views: StatePlan[] = [
+      { key: "main", camera: "perspective", dir: [0.82, 0.62, 1.2], aspect: 1.25, title: T.perspective },
+      { key: "front", camera: "ortho", dir: [0, 0, 1], aspect: 1.5, title: T.front },
+      { key: "side", camera: "ortho", dir: [1, 0, 0], aspect: 1.1, title: T.side },
+    ];
+    if (["table", "bed", "sofa", "ottoman"].includes(opts.family)) views.push({ key: "top", camera: "ortho", dir: [0, 1, 0.0001], aspect: 1.5, title: T.top });
+    return { complexity: kind === "complex" ? "medium" : kind, states: views };
+  }
   if (kind === "complex") {
     const inner: StatePlan = opts.storage === false && !opts.sliding
       ? { key: "open", camera: "perspective", dir: [0.78, 0.72, 1.2], aspect: 0.95, title: T.open }
@@ -395,7 +575,8 @@ export const edgesAlong = (corners: V3[], axis: 0 | 1 | 2): [V3, V3][] => {
 
 /** The dimensions of one state. `cornersOf(id)`: the part's 8 world corners in this state's pose along its own axes
  * (corner i at the max of own axis k when bit k is set); `axesOf(id)`: own axis → furniture axis. */
-export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow[], whole: Box, cornersOf: (id: string) => V3[] | null, axesOf: (id: string) => [number, number, number], view: V3 = [0.9, 0.55, 1.5]): Dim3[] {
+export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow[], whole: Box, cornersOf: (id: string) => V3[] | null, axesOf: (id: string) => [number, number, number], view: V3 = [0.9, 0.55, 1.5], family?: Family): Dim3[] {
+  if (family && (state === "main" || state === "front" || state === "side" || state === "top")) return familyDims(state, parts, rows, whole, view);
   const out: Dim3[] = [];
   const refOf = new Map(rows.flatMap((r) => r.ids.map((id) => [id, r] as const)));
   const seen = new Set<string>();
@@ -416,7 +597,7 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
     const key = chain === "x:top" || chain === "x:bottom" ? `${p.id}:${label}` : chain === "inside" ? (label === "depth" ? `inside:depth:${value}` : `${row?.ref ?? p.id}:${label}`) : `${chain}:${label}:${value}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ id: `${p.id}:${label}:${axis}`, ref: row?.ref ?? null, label, value, unit: label === "thickness" ? "mm" : "cm", edges: edgesAlong(corners, own), priority, chain, rank, placement });
+    out.push({ id: `${p.id}:${label}:${axis}`, ref: row?.ref ?? null, label, value, unit: label === "thickness" ? "mm" : "cm", edges: edgesAlong(corners, own), priority, chain, rank, placement, part: p.id });
   };
   const made = parts.filter((p) => !p.soft && !p.decorative && !p.fitting);
   const fronts = made.filter((p) => p.moving && !p.carried);
@@ -429,8 +610,8 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
       if (seen.has(`mark:${row.ref}`)) continue;
       seen.add(`mark:${row.ref}`);
       const b = p.box;
-      const c: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-      out.push({ id: `marker:${row.ref}`, ref: row.ref, label: "width", value: 0, unit: "cm", marker: true, edges: [[c, [c[0] + 0.15, c[1], c[2]]]], priority: 3, chain: "inside", rank: 0, placement: "inside" });
+      const c: V3 = p.pieces?.length ? p.pieces[0].center : [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+      out.push({ id: `marker:${row.ref}`, ref: row.ref, label: "width", value: 0, unit: "cm", marker: true, edges: [[c, [c[0] + 0.15, c[1], c[2]]]], priority: 3, chain: "inside", rank: 0, placement: "inside", part: p.id });
     }
   };
 
@@ -522,6 +703,80 @@ export function stateDims(state: StateKey, parts: PartInput[], rows: ScheduleRow
     for (const p of made.filter((x) => /\b(headboard|footboard)\b|لوح الرأس|لوح القدم/i.test(w(x)))) along(p, 1, "height", "y:left", 0, "outside", 2);
     for (const p of made.filter((x) => /\b(table ?top|tabletop|top)\b|سطح/i.test(w(x)) && isBoard(x.size))) along(p, 1, "thickness", "y:left", 0, "outside", 2);
     for (const p of made.filter((x) => kindOf(x) === "leg" && !legPieces(x))) along(p, 1, "length", "y:left", 1, "outside", 2);
+  }
+  return out;
+}
+
+/** A family piece that does not open. The perspective carries one number per manufacturing component, on a point of
+ * that component (a fused set of legs: on one leg, never the empty middle between them). The elevations carry the
+ * sizes true to length: front W × H, side D × H, top W × D, with the seat, armrest and backrest heights, a leg and a
+ * tabletop's thickness where the piece has them. */
+function familyDims(state: StateKey, parts: PartInput[], rows: ScheduleRow[], whole: Box, view: V3): Dim3[] {
+  const out: Dim3[] = [];
+  const refOf = new Map(rows.flatMap((r) => r.ids.map((id) => [id, r] as const)));
+  const S = size(whole);
+  const W = C(whole);
+  const made = parts.filter((p) => !p.soft);
+  const mid = (b: Box): V3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  const overall = (axis: 0 | 1 | 2, chain: Dim3["chain"]) => out.push({ id: `overall:${axis}`, ref: null, label: (["width", "height", "depth"] as const)[axis], value: cm(S[axis]), unit: "cm", edges: edgesAlong(W, axis), priority: 1, chain, rank: 9, placement: "outside" });
+  if (state === "main") {
+    const cut = new Set(cutRows(rows).map((r) => r.ref));
+    const seen = new Set<string>();
+    const toward = (c: V3) => c[0] * view[0] + c[1] * view[1] + c[2] * view[2];
+    for (const p of made) {
+      const row = refOf.get(p.id);
+      if (!row || !cut.has(row.ref) || seen.has(row.ref)) continue;
+      seen.add(row.ref);
+      // the piece nearest the camera (a front leg), else the part's own centre
+      const c = p.pieces?.length ? [...p.pieces].sort((a, b) => toward(b.center) - toward(a.center))[0].center : mid(p.box);
+      out.push({ id: `marker:${row.ref}`, ref: row.ref, label: "width", value: 0, unit: "cm", marker: true, edges: [[c, [c[0] + 0.15, c[1], c[2]]]], priority: 3, chain: "inside", rank: 0, placement: "inside", part: p.id });
+    }
+    return out;
+  }
+  if (state === "top") {
+    overall(0, "x:bottom");
+    overall(2, "y:right");
+    return out;
+  }
+  const front = state === "front";
+  overall(front ? 0 : 2, "x:bottom");
+  overall(1, "y:right");
+  const floor = whole.min[1];
+  // a height from the floor, drawn on the near outside edge of the part it measures
+  const rise = (id: string, p: PartInput, label: Label, rank: number) => {
+    const x = front ? p.box.min[0] : p.box.max[2];
+    const at = (y: number): V3 => (front ? [x, y, p.box.max[2]] : [p.box.max[0], y, x]);
+    out.push({ id, ref: refOf.get(p.id)?.ref ?? null, label, value: cm(p.box.max[1] - floor), unit: "cm", edges: [[at(floor), at(p.box.max[1])]], priority: 1, chain: "y:left", rank, placement: "outside", part: p.id });
+  };
+  const top = (list: PartInput[]) => list.sort((a, b) => b.box.max[1] - a.box.max[1])[0];
+  const seat = top(made.filter((p) => (p.role === "seat" || p.role === "cushion") && p.box.max[1] < floor + 0.7 * S[1]));
+  if (seat) rise("seat_height", seat, "seat_height", 0);
+  const arm = top(made.filter((p) => p.role === "armrest"));
+  if (arm) rise(`${arm.id}:arm_height`, arm, "height", 1);
+  for (const p of made.filter((x) => x.role === "backrest" || x.role === "headboard" || x.role === "footboard")) {
+    const own = p.box;
+    const x = front ? own.max[0] : own.min[2];
+    const at = (y: number): V3 => (front ? [x, y, own.max[2]] : [own.max[0], y, x]);
+    out.push({ id: `${p.id}:height`, ref: refOf.get(p.id)?.ref ?? null, label: "height", value: cm(own.max[1] - own.min[1]), unit: "cm", edges: [[at(own.min[1]), at(own.max[1])]], priority: 2, chain: "inside", rank: 0, placement: "inside", part: p.id });
+    break;
+  }
+  if (front) {
+    const tab = top(made.filter((p) => p.role === "tabletop"));
+    if (tab) {
+      const at = (y: number): V3 => [tab.box.min[0], y, tab.box.max[2]];
+      out.push({ id: `${tab.id}:thickness`, ref: refOf.get(tab.id)?.ref ?? null, label: "thickness", value: mm(tab.box.max[1] - tab.box.min[1]), unit: "mm", edges: [[at(tab.box.min[1]), at(tab.box.max[1])]], priority: 2, chain: "y:left", rank: 0, placement: "outside", part: tab.id });
+    }
+    // one leg, along its own axis (a splayed leg measured along itself)
+    const legPart = made.find((p) => kindOf(p) === "leg");
+    if (legPart) {
+      const pieces = legPieces(legPart) ?? legPart.pieces ?? [];
+      const leg = pieces.filter((x) => x.axis).sort((a, b) => b.center[2] - a.center[2] || a.center[0] - b.center[0])[0];
+      const e: [V3, V3] = leg?.axis
+        ? [[leg.center[0] - leg.axis[0] * leg.length / 2, leg.center[1] - leg.axis[1] * leg.length / 2, leg.center[2] - leg.axis[2] * leg.length / 2], [leg.center[0] + leg.axis[0] * leg.length / 2, leg.center[1] + leg.axis[1] * leg.length / 2, leg.center[2] + leg.axis[2] * leg.length / 2]]
+        : [[legPart.box.max[0], legPart.box.min[1], legPart.box.max[2]], [legPart.box.max[0], legPart.box.max[1], legPart.box.max[2]]];
+      const value = leg ? cm(leg.length) : cm(Math.max(...cutSize(legPart)));
+      out.push({ id: `${legPart.id}:leg`, ref: refOf.get(legPart.id)?.ref ?? null, label: "length", value, unit: "cm", edges: [e], priority: 2, chain: "inside", rank: 0, placement: "inside", part: legPart.id });
+    }
   }
   return out;
 }
@@ -684,8 +939,11 @@ export function endDiameters(points: V3[], axis: V3, center: V3, length: number,
 
 // ---- construction facts (only what the saved design states; the rest "to be specified" on the page) ----
 
-export type Spec = { key: "hinged_doors" | "sliding_doors" | "hinge_side" | "drawers" | "drawer_box" | "handles" | "locks" | "plinth" | "back_panel" | "shelves" | "compartment" | "open_clearance" | "drawer_clearance" | "runners" | "edge_banding" | "hinge_count";
-  value: number | string | null; ref?: string | null; extra?: number | null };
+export type SpecKey = "hinged_doors" | "sliding_doors" | "hinge_side" | "drawers" | "drawer_box" | "handles" | "locks" | "plinth" | "back_panel" | "shelves" | "compartment" | "open_clearance" | "drawer_clearance" | "runners" | "edge_banding" | "hinge_count"
+  | "overall" | "seat_height" | "seat" | "armrest" | "backrest" | "base_frame" | "legs" | "cushions" | "upholstery" | "foam" | "tabletop" | "apron" | "decoration" | "mattress" | "headboard" | "side_rail" | "footboard" | "mattress_support";
+/** `size`: labelled sizes in cm (t in mm): w width, d depth, h height, l length, t thickness, a cross-section. A null
+ * value with no size is "to be confirmed": the model cannot tell it, and nothing is invented. */
+export type Spec = { key: SpecKey; value: number | string | null; ref?: string | null; extra?: number | null; size?: Partial<Record<"w" | "d" | "h" | "l" | "t" | "a", number>> };
 
 /** The facts a carpenter quotes from, each from the design itself: door and drawer counts and how they open
  * (hinge side per door), handles and locks (schedule rows), the plinth height and back panel thickness, shelves,
@@ -719,7 +977,10 @@ export function constructionSpecs(parts: PartInput[], movers: { component: strin
     }
     out.push({ key: "runners", value: null });
   }
-  for (const r of rows.filter((x) => x.kind === "hardware")) out.push({ key: r.name === "Lock" ? "locks" : "handles", value: r.quantity, extra: r.dims.length ?? null, ref: r.ref });
+  // handles and locks are counted from their own rows; a hinge, a runner or any other fitting is never a handle
+  for (const r of rows.filter((x) => x.kind === "hardware" && (x.role ? x.role === "handle" || x.role === "lock" : true))) {
+    out.push({ key: (r.role ?? (r.name === "Lock" ? "lock" : "handle")) === "lock" ? "locks" : "handles", value: r.quantity, extra: r.dims.length ?? null, ref: r.ref });
+  }
   const made = parts.filter((p) => !p.soft && !p.decorative && !p.fitting);
   const plinth = made.find((p) => PLINTH.test(words(p)) && !p.moving && size(p.box)[1] < 0.25 * size(whole)[1]);
   if (plinth) out.push({ key: "plinth", value: cm(size(plinth.box)[1]), ref: refOf.get(plinth.id) ?? null });
@@ -741,6 +1002,81 @@ export function constructionSpecs(parts: PartInput[], movers: { component: strin
   if (openDepth && openDepth > depth + 0.02) out.push({ key: "open_clearance", value: cm(openDepth - depth), extra: cm(openDepth) });
   if (drawerDepth && drawerDepth > depth + 0.02) out.push({ key: "drawer_clearance", value: cm(drawerDepth - depth), extra: cm(drawerDepth) });
   if (made.some((p) => kindOf(p) === "board")) out.push({ key: "edge_banding", value: null });
+  return out;
+}
+
+/** The construction details of a family piece that is not a cabinet: only what applies to it, each from its own
+ * measured parts. What the model cannot show (a hidden frame, foam, a mattress support) is to be confirmed (null). */
+export function familySpecs(family: Family, parts: PartInput[], rows: ScheduleRow[], whole: Box): Spec[] {
+  const out: Spec[] = [];
+  const refOf = new Map(rows.flatMap((r) => r.ids.map((id) => [id, r] as const)));
+  const made = parts.filter((p) => !p.soft);
+  const S = size(whole);
+  const floor = whole.min[1];
+  const union = (list: PartInput[]): Box | null => list.length ? {
+    min: [0, 1, 2].map((k) => Math.min(...list.map((p) => p.box.min[k]))) as V3,
+    max: [0, 1, 2].map((k) => Math.max(...list.map((p) => p.box.max[k]))) as V3,
+  } : null;
+  const role = (...rs: Role[]) => made.filter((p) => p.role && rs.includes(p.role));
+  const refs = (list: PartInput[]) => [...new Set(list.map((p) => refOf.get(p.id)?.ref).filter(Boolean))].join(", ") || null;
+  const box3 = (b: Box) => { const s = size(b); return { w: cm(s[0]), d: cm(s[2]), h: cm(s[1]) }; };
+  out.push({ key: "overall", value: null, size: { w: cm(S[0]), d: cm(S[2]), h: cm(S[1]) } });
+  const legRows = rows.filter((r) => r.kind === "leg");
+  const legs = () => {
+    if (!legRows.length) return;
+    for (const r of legRows) out.push({ key: "legs", value: r.quantity, ref: r.ref, size: { h: r.dims.length ?? 0, a: Math.max(r.dims.cross_a ?? 0, r.dims.cross_b ?? 0) } });
+  };
+  const seating = family === "sofa" || family === "chair" || family === "ottoman";
+  if (seating) {
+    const seats = role("seat", "cushion").filter((p) => p.box.max[1] < floor + 0.7 * S[1]);
+    const seatBox = union(seats);
+    out.push({ key: "seat_height", value: seatBox ? cm(seatBox.max[1] - floor) : null, ref: refs(seats) });
+    out.push(seatBox ? { key: "seat", value: null, ref: refs(seats), size: { w: box3(seatBox).w, d: box3(seatBox).d } } : { key: "seat", value: null });
+    const arms = role("armrest");
+    if (arms.length) {
+      const a = arms[0].box;
+      out.push({ key: "armrest", value: arms.length, ref: refs(arms), size: { h: cm(Math.max(...arms.map((p) => p.box.max[1])) - floor), w: cm(a.max[0] - a.min[0]), d: cm(a.max[2] - a.min[2]) } });
+    }
+    if (family !== "ottoman") {
+      const backs = role("backrest");
+      const bb = union(backs);
+      out.push(bb ? { key: "backrest", value: null, ref: refs(backs), size: { w: box3(bb).w, h: box3(bb).h, t: mm(size(bb)[2]) } } : { key: "backrest", value: null });
+    }
+    const frame = union(role("frame", "rail"));
+    out.push(frame ? { key: "base_frame", value: null, ref: refs(role("frame", "rail")), size: box3(frame) } : { key: "base_frame", value: null });
+    legs();
+    const cushionRows = rows.filter((r) => r.role === "cushion");
+    for (const r of cushionRows) out.push({ key: "cushions", value: r.quantity, ref: r.ref, size: { w: r.dims.width ?? 0, d: r.dims.depth ?? 0, t: Math.round((r.dims.thickness ?? r.dims.height ?? 0) * 10) } });
+    const cloth = made.find((p) => p.material === "fabric" || p.material === "leather");
+    out.push({ key: "upholstery", value: cloth ? cloth.material : null });
+    out.push({ key: "foam", value: null });
+    return out;
+  }
+  if (family === "table") {
+    const tops = role("tabletop");
+    const tb = union(tops);
+    out.push(tb ? { key: "tabletop", value: tops[0].material, ref: refs(tops), size: { w: box3(tb).w, d: box3(tb).d, t: mm(size(tb)[1]) } } : { key: "tabletop", value: null });
+    legs();
+    const aprons = role("apron", "rail", "frame");
+    const ab = union(aprons);
+    out.push(ab ? { key: "apron", value: aprons.length, ref: refs(aprons), size: { l: cm(Math.max(size(ab)[0], size(ab)[2])), h: cm(Math.min(...aprons.map((p) => p.box.max[1] - p.box.min[1]))) } } : { key: "apron", value: null });
+  } else if (family === "bed") {
+    const head = union(role("headboard")), foot = union(role("footboard")), sides = role("side_rail");
+    out.push(head ? { key: "headboard", value: null, ref: refs(role("headboard")), size: { w: box3(head).w, h: box3(head).h, t: mm(size(head)[2]) } } : { key: "headboard", value: null });
+    if (sides.length) out.push({ key: "side_rail", value: sides.length, ref: refs(sides), size: { l: cm(Math.max(...sides.map((p) => p.box.max[2] - p.box.min[2]))), h: cm(Math.max(...sides.map((p) => p.box.max[1] - p.box.min[1]))), t: mm(Math.min(...sides.map((p) => p.box.max[0] - p.box.min[0]))) } });
+    else out.push({ key: "side_rail", value: null });
+    if (foot) out.push({ key: "footboard", value: null, ref: refs(role("footboard")), size: { w: box3(foot).w, h: box3(foot).h, t: mm(size(foot)[2]) } });
+    // the clear space between the boards and rails, else the mattress the model carries; never a guess
+    const mattress = parts.find((p) => p.soft && /mattress|مرتبة|مراتب/i.test(words(p)));
+    const inner = head && foot && sides.length >= 2 ? { w: cm(Math.min(...sides.map((p) => p.box.min[0]).filter((x) => x > (whole.min[0] + whole.max[0]) / 2)) - Math.max(...sides.map((p) => p.box.max[0]).filter((x) => x < (whole.min[0] + whole.max[0]) / 2))), l: cm(foot.min[2] - head.max[2]) } : null;
+    const span = inner && Number.isFinite(inner.w) && inner.w > 0 && inner.l > 0 ? inner : mattress ? { w: cm(size(mattress.box)[0]), l: cm(size(mattress.box)[2]) } : null;
+    out.push(span ? { key: "mattress", value: null, size: span } : { key: "mattress", value: null });
+    const support = union(role("slats"));
+    out.push(support ? { key: "mattress_support", value: null, ref: refs(role("slats")), size: { w: box3(support).w, l: box3(support).d } } : { key: "mattress_support", value: null });
+    legs();
+  } else legs();
+  const carvings = rows.filter((r) => r.kind === "decorative");
+  if (carvings.length) out.push({ key: "decoration", value: carvings.reduce((n, r) => n + r.quantity, 0), ref: carvings.map((r) => r.ref).join(", ") });
   return out;
 }
 const p3min = (s: V3) => Math.min(s[0], s[1], s[2]);

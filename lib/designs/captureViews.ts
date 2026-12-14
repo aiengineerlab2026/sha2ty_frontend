@@ -8,7 +8,7 @@ import type { ItemDesign } from "@/lib/designs/schema";
 import { checkMeasurements, componentFrame, componentFrameOf, orientedSize, partSize, type Check, type ComponentFrame, type RestBox } from "@/lib/designs/measure";
 import { isFitting, isSoft } from "@/lib/designs/partNames";
 import { partsTable, type ViewPart } from "@/lib/designs/viewParts";
-import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, endDiameters, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type PartInput, type Piece, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
+import { capturePlan, complexity, connectedPieces, constructionSpecs, cutRows, edgesAlong, endDiameters, familyOf, familySpecs, roleOf, schedule, stateDims, WORK_ORDER_VERSION, type Box, type Complexity, type Dim3, type Family, type PartInput, type Piece, type ScheduleRow, type Spec, type StatePlan, type V3 } from "@/lib/designs/workOrder";
 import { isTextNode } from "@/lib/designs/textGeometry";
 import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec } from "@/lib/vendor/parts3d";
 
@@ -50,9 +50,27 @@ export type StoredComponent = {
   summary?: ComponentMeasure[];
   extra?: boolean;
 };
+/** What the capture checked before the report goes out (backend work_order.readiness reads it): never a verdict
+ * that the piece is buildable, only that its geometry was measured and drawn consistently. */
+export type CaptureValidation = {
+  family: Family;
+  scale_known: boolean;
+  /** Requested (the customer's) and measured (the drawn model's) overall sizes, cm. */
+  requested: { width: number; height: number; depth: number } | null;
+  measured: { width: number; height: number; depth: number };
+  /** Manufacturing components without a drawing, or without a number on the assembly. */
+  undrawn: string[];
+  unmarked: string[];
+  /** Rows whose sizes are an envelope or an estimate, not a cutting size. */
+  estimated: string[];
+};
+/** What the catalogue says the piece is (its category, the listing's furniture type), when the caller knows it. */
+export type FamilyHints = { category?: string | null; furnitureType?: string | null };
 export type CapturedWorkOrder = {
   version: number;
   complexity: Complexity;
+  family: Family;
+  validation: CaptureValidation;
   views: CapturedView[];
   components: CapturedComponent[];
   appearance: Blob;
@@ -92,7 +110,7 @@ const LONG = 1800; // px on the long side of a view: ~300 dpi on its 15 cm regio
 const FILL = 0.74; // the model's share of the picture: the rest is the dimension lanes' margin
 const OUTLINE = "#1f2a3d";
 
-export async function captureViews({ glbUrl, item }: { glbUrl: string; item: ItemDesign; lang?: "ar" | "en" }): Promise<CapturedWorkOrder> {
+export async function captureViews({ glbUrl, item, hints }: { glbUrl: string; item: ItemDesign; lang?: "ar" | "en"; hints?: FamilyHints }): Promise<CapturedWorkOrder> {
   const gltf = await new GLTFLoader().loadAsync(glbUrl);
   const source = item.source;
   const original = source.width_m && source.height_m && source.depth_m ? { width: source.width_m, height: source.height_m, depth: source.depth_m } : null;
@@ -156,6 +174,7 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
   const carried = new Set(movers.flatMap((a) => a.follow));
   const moving = new Map(movers.map((a) => [a.component, a.type] as const));
   const decorative = new Set(comps.filter((c) => c.class === "decorative").map((c) => c.id));
+  const classOf = new Map(comps.map((c) => [c.id, c.class] as const));
   const names = new Map(live.map((s) => [s.id, s.name]));
   const namesAr = new Map(live.map((s) => [s.id, s.nameAr]));
   const parts = partsTable({ moving, bounds: whole, slots: live, names, namesAr, added, mpu, edits: item.material_edits ?? {}, accessories: carried, whole: whole.getSize(new Vector3()), decorative });
@@ -187,14 +206,21 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
       material: item.material_edits?.[id]?.material?.kind ?? null,
       finish: [item.material_edits?.[id]?.material?.kind ?? "", item.material_edits?.[id]?.color ?? "", item.material_edits?.[id]?.mapUrl ? "map" : ""].join("|"),
       carried: carried.has(id),
+      cls: classOf.get(id),
     };
   });
+  // The family first (catalogue metadata, the model's own type, its title, then its part names), then each part's
+  // role in it: the schedule, the views and the construction details all follow from these.
+  const family = familyOf({ category: hints?.category, furnitureType: hints?.furnitureType, modelType: doc?.modelType, title: source.title, names: [...names.values()], opens: movers.length > 0 });
+  for (const p of inputs) p.role = roleOf(p, family);
   const rows = schedule(inputs);
   const kind = complexity(inputs, movers.length);
   const sliding = movers.some((a) => a.type === "translation" && a.axis === "x");
   const s = whole.getSize(new Vector3());
-  const storage = inputs.some((p) => p.moving) || /wardrobe|cabinet|closet|dresser|خزانة|دولاب|كومود|نيش/i.test(source.title ?? "");
-  const plan = capturePlan(kind, { sliding, category: `${source.title ?? ""} ${[...names.values()].join(" ")}`, tall: s.y > 1.4 * Math.max(s.x, s.z), storage });
+  const storage = inputs.some((p) => p.moving) || family === "storage";
+  // Closed, opened and interior views only for a piece that opens: never from its part count alone.
+  const familyPlan = movers.length === 0;
+  const plan = capturePlan(kind, { sliding, category: `${source.title ?? ""} ${[...names.values()].join(" ")}`, tall: s.y > 1.4 * Math.max(s.x, s.z), storage, family, opens: movers.length });
   // Doors and drawer fronts (and the glass, mirror, frame and handle on that face) are hidden for the interior
   // view only. A drawer box that reaches behind the front stays, so the carpenter sees the box. The saved model
   // is not written.
@@ -284,7 +310,9 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
       const frame = new Box3();
       for (const m of all) if (!hidden.has(m)) frame.union(new Box3().setFromObject(m));
       const [w, h] = state.aspect >= 1 ? [LONG, Math.round(LONG / state.aspect)] : [Math.round(LONG * state.aspect), LONG];
-      const camera = state.camera === "ortho" ? orthographic(frame, state.dir, w / h, FILL) : perspective(frame, state.dir, w / h, FILL + 0.06);
+      // a family piece's perspective carries component numbers only: no dimension lanes, so it fills its picture
+      const fill = familyPlan && state.key === "main" ? 0.9 : FILL;
+      const camera = state.camera === "ortho" ? orthographic(frame, state.dir, w / h, fill) : perspective(frame, state.dir, w / h, fill + 0.06);
       const cornersOf = (id: string): V3[] | null => {
         const ms = meshesOf.get(id);
         if (!ms?.length || ms.some((m) => hidden.has(m))) return null;
@@ -296,11 +324,12 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
       };
       const axesOf = (id: string) => orientedSize(meshesOf.get(id)![0]).axes as [number, number, number];
       // the cabinet's own sizes always come from its closed structure: an open door never makes it deeper
-      const dims3 = stateDims(state.key, inputs, rows, toBox(whole), cornersOf, axesOf, state.dir);
+      const dims3 = stateDims(state.key, inputs, rows, toBox(whole), cornersOf, axesOf, state.dir, familyPlan ? family : undefined);
       if (state.key === "interior" || open) compartments = dims3.filter((d) => d.label.startsWith("compartment"));
       const restore = outline(scene, all, hidden);
       const image = await shot(renderer, scene, camera, w, h);
-      const drawn = dims3.map((d) => project(d, camera, w, h, all, hidden, new Set(meshesOf.get(d.id.split(":")[0]) ?? []))).filter((d): d is DrawnDim => d !== null);
+      // A component number only where that component is seen: never one floating over whatever hides it.
+      const drawn = dims3.map((d) => project(d, camera, w, h, all, hidden, new Set(meshesOf.get(d.part ?? d.id.split(":")[0]) ?? []))).filter((d): d is DrawnDim => d !== null && (!d.marker || d.visible));
       const blocks = inputs.filter((p) => p.fitting && !(meshesOf.get(p.id) ?? []).some((m) => hidden.has(m))).map((p) => screenBox(p.box, camera, w, h));
       restore();
       views.push({ key: state.key, image, width: w, height: h, camera: state.camera, title: state.title, technical: state.technical, dims: drawn, blocks });
@@ -312,9 +341,22 @@ export async function captureViews({ glbUrl, item }: { glbUrl: string; item: Ite
     const requested = dims ? { width: dims.width * 100, height: dims.height * 100, depth: (dims.depth ?? 0) * 100 } : null;
     const restBoxes = new Map<string, RestBox>(inputs.map((p) => [p.id, { min: p.box.min.map((v) => v * 100) as RestBox["min"], max: p.box.max.map((v) => v * 100) as RestBox["max"] }]));
     const checks = checkMeasurements({ parts, model: overall, requested, scaleKnown, boxes: restBoxes });
-    const specs = constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments);
+    // A cabinet's details (doors, drawers, shelves, clearances) only for storage; every other family its own.
+    const cabinet = family === "storage" || (family === "other" && movers.length > 0);
+    const specs = cabinet
+      ? constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments)
+      : familySpecs(family, inputs, rows, toBox(whole));
     const components = await componentShots(renderer, scene, all, rows, meshesOf, frontSet, separated);
-    return { version: WORK_ORDER_VERSION, complexity: kind, views, components, appearance, schedule: rows, specs, overall, scaleKnown, parts, checks, opened: movers.length };
+    const drawnRefs = new Set(components.filter((c) => c.views.length).map((c) => c.ref));
+    const marked = new Set(views.flatMap((v) => v.dims.filter((d) => d.marker || d.ref).map((d) => d.ref!)));
+    const cut = cutRows(rows);
+    const validation: CaptureValidation = {
+      family, scale_known: scaleKnown, requested, measured: overall,
+      undrawn: cut.filter((r) => !drawnRefs.has(r.ref)).map((r) => r.ref),
+      unmarked: cut.filter((r) => !marked.has(r.ref)).map((r) => r.ref),
+      estimated: rows.filter((r) => r.verify || r.envelope).map((r) => r.ref),
+    };
+    return { version: WORK_ORDER_VERSION, complexity: plan.complexity, family, validation, views, components, appearance, schedule: rows, specs, overall, scaleKnown, parts, checks, opened: movers.length };
   } finally {
     environment.dispose();
     pmrem.dispose();
