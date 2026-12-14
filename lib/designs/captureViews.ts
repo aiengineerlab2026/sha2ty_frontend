@@ -22,7 +22,10 @@ import { componentDef, missingPartIds, partIdsOf, restoreAdded, type AddedSpec }
  * part is missing: a request never goes out with an incomplete work order. */
 export type DrawnDim = Omit<Dim3, "edges"> & { a: [number, number]; b: [number, number]; n: [number, number]; visible: boolean };
 /** `blocks`: where hardware shows on the picture (px boxes): no label may cover a handle or a lock. */
-export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][] };
+/** Where one visible instance of a component is on an elevation (px box) and its size along the picture's own
+ * axes (cm, across then up): a room report draws it enlarged beside the drawings. */
+export type PartOnView = { ref: string; box: [number, number, number, number]; size: [number, number] };
+export type CapturedView = { key: StatePlan["key"]; image: Blob; width: number; height: number; camera: "ortho" | "perspective"; title: StatePlan["title"]; technical?: StatePlan["technical"]; dims: DrawnDim[]; blocks: [number, number, number, number][]; parts?: PartOnView[] };
 export type ComponentRole = "context" | "detail" | "isolated" | "section";
 export type ComponentMeasure = { label: Dim3["label"]; value: number; unit: "cm" | "mm"; approximate?: boolean };
 /** One picture of a component: where it sits, the piece alone, or a section of that same piece. */
@@ -350,8 +353,9 @@ export async function captureViews({ glbUrl, item, hints, room = false }: { glbU
       // A component number only where that component is seen: never one floating over whatever hides it.
       const drawn = dims3.map((d) => project(d, camera, w, h, all, hidden, new Set(meshesOf.get(d.part ?? d.id.split(":")[0]) ?? []))).filter((d): d is DrawnDim => d !== null && (!d.marker || d.visible));
       const blocks = inputs.filter((p) => p.fitting && !(meshesOf.get(p.id) ?? []).some((m) => hidden.has(m))).map((p) => screenBox(p.box, camera, w, h));
+      const parts = room && state.camera === "ortho" ? viewParts(cutRows(rows), inputs, meshesOf, all, hidden, camera as OrthographicCamera, state.dir, w, h) : undefined;
       restore();
-      views.push({ key: state.key, image, width: w, height: h, camera: state.camera, title: state.title, technical: state.technical, dims: drawn, blocks });
+      views.push({ key: state.key, image, width: w, height: h, camera: state.camera, title: state.title, technical: state.technical, dims: drawn, blocks, ...(parts ? { parts } : {}) });
       atRest();
     }
 
@@ -1061,6 +1065,36 @@ async function shot(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCa
 /** A dimension on one picture (`own`: the measured part's meshes): the candidate edge that suits its lane (the outer side of its chain; for a size on
  * the part itself, the edge nearest the camera that is not hidden), its two ends in picture pixels and the outward
  * normal its lanes step along. An edge seen end-on (the axis toward the camera) is not drawn on this view (null). */
+/** Each cut component's nearest visible instance on an elevation (its own piece of a fused part: one leg of four),
+ * its px box and its size along the picture's axes. A component hidden at its centre on this view is left out. */
+function viewParts(cut: ScheduleRow[], inputs: PartInput[], meshesOf: Map<string, Mesh[]>, all: Mesh[], hidden: Set<Mesh>, camera: OrthographicCamera, dir: V3, w: number, h: number): PartOnView[] {
+  const d = new Vector3(...dir).normalize();
+  // the picture's across and up axes in the world: front x/y, side z/y, top x/z
+  const across = Math.abs(d.x) > 0.5 ? 2 : 0;
+  const up = Math.abs(d.y) > 0.5 ? 2 : 1;
+  const out: PartOnView[] = [];
+  for (const row of cut) {
+    const p = inputs.find((x) => row.ids.includes(x.id) && !(meshesOf.get(x.id) ?? []).some((m) => hidden.has(m)));
+    if (!p) continue;
+    let box = p.box;
+    const near = p.pieces && p.pieces.length > 1 ? [...p.pieces].sort((a, b) => d.dot(new Vector3(...b.center)) - d.dot(new Vector3(...a.center)))[0] : null;
+    if (near) {
+      const half = [0, 1, 2].map((i) => {
+        const a = Math.abs(near.axis?.[i] ?? (i === 1 ? 1 : 0));
+        return (a * near.length + (1 - a) * Math.max(...near.cross)) / 2;
+      });
+      box = { min: near.center.map((c, i) => c - half[i]) as V3, max: near.center.map((c, i) => c + half[i]) as V3 };
+    }
+    const centre = new Vector3(...box.min).add(new Vector3(...box.max)).multiplyScalar(0.5);
+    const from = centre.clone().add(new Vector3(0, 0, 1).applyQuaternion(camera.quaternion).multiplyScalar(50));
+    const hit = new Raycaster(from, centre.clone().sub(from).normalize()).intersectObjects(all.filter((m) => !hidden.has(m)), false)[0];
+    if (hit && !(meshesOf.get(p.id) ?? []).includes(hit.object as Mesh)) continue;
+    const size = (i: number) => Math.round((box.max[i] - box.min[i]) * 1000) / 10;
+    out.push({ ref: row.ref, box: screenBox(box, camera, w, h), size: [size(across), size(up)] });
+  }
+  return out;
+}
+
 function project(d: Dim3, camera: PerspectiveCamera | OrthographicCamera, w: number, h: number, all: Mesh[], hidden: Set<Mesh>, own: Set<Mesh>, outward: "piece" | "scene" = "scene"): DrawnDim | null {
   const px = (p: V3): [number, number] => {
     const v = new Vector3(...p).project(camera);

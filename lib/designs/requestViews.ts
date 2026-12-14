@@ -36,7 +36,7 @@ export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "
     ...wo.views.map((v) => up(v.image, `${v.key}.png`)),
     ...pieces.flatMap((c) => c.views.map((v) => v.image)).map((image, i) => up(image, names[i])),
   ]);
-  const views = wo.views.map((v, i) => ({ key: v.key, width: v.width, height: v.height, camera: v.camera, title: v.title, technical: v.technical, dims: v.dims, blocks: v.blocks, url: urls[i] }));
+  const views = wo.views.map((v, i) => ({ key: v.key, width: v.width, height: v.height, camera: v.camera, title: v.title, technical: v.technical, dims: v.dims, blocks: v.blocks, ...(v.parts ? { parts: v.parts } : {}), url: urls[i] }));
   let at = wo.views.length;
   const components = pieces.map((c) => ({
     ref: c.ref, room: c.room, detail: c.detail,

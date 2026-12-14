@@ -122,7 +122,7 @@ export type Dim3 = {
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 25; // 25: named family sizes drawn outside the piece (24: furniture families and component roles (23: a permanent upholstered part is drawn too)
+export const WORK_ORDER_VERSION = 26; // 26: a room capture marks each component on its elevations (25: named family sizes drawn outside the piece (24: furniture families and component roles (23: a permanent upholstered part is drawn too)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
