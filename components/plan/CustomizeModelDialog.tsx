@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, type ReactNode } from "react";
+import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls } from "@react-three/drei";
 import { LoaderCircle } from "lucide-react";
@@ -49,6 +50,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
             <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
               <hemisphereLight args={["#ffffff", GALLERY.floor, 0.6 * Math.PI]} />
               <directionalLight position={[4, 6, 3]} intensity={0.8 * Math.PI} castShadow />
+              <ZoomLimit>
               <Bounds fit clip observe margin={1.25}>
                 <FurnitureObject
                   item={shown}
@@ -61,6 +63,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                   onSelect={() => undefined}
                 />
               </Bounds>
+              </ZoomLimit>
               <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
               <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} />
             </Canvas>

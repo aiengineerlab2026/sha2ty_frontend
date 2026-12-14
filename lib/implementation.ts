@@ -11,7 +11,8 @@ export type Party = "customer" | "vendor";
 export interface PaymentMethod {
   id: string;
   vendor_id?: string;
-  kind: "bank_transfer" | "instapay";
+  kind: "bank_transfer" | "instapay" | "vodafone_cash";
+  /** InstaPay's mobile, or the Vodafone Cash wallet number (vendor_branding_payments.sql). */
   label: string;
   bank_name: string | null;
   account_holder: string | null;
@@ -158,13 +159,16 @@ export async function myPaymentMethods(): Promise<PaymentMethod[]> {
   return (data ?? []) as PaymentMethod[];
 }
 
+/** Untranslated names of the payment kinds (callers translate). */
+export const KIND_NAME = { bank_transfer: "Bank transfer", instapay: "InstaPay", vodafone_cash: "Vodafone Cash" } as const;
+
 export type PaymentMethodInput = Pick<PaymentMethod, "kind" | "label" | "bank_name" | "account_holder" | "account_number" | "iban" | "instapay_mobile" | "instapay_ipa"> & { is_preferred?: boolean };
 
 export async function savePaymentMethod(input: PaymentMethodInput, id?: string) {
   const row = { ...input, updated_at: new Date().toISOString() };
   const query = id ? supabase().from("vendor_payment_methods").update(row).eq("id", id) : supabase().from("vendor_payment_methods").insert(input);
   const { error } = await query;
-  if (error) throw new Error(error.message.includes("check constraint") ? "Check the details: a bank account needs the bank, the holder and an account number or IBAN; InstaPay needs a mobile number or an address ending in @instapay." : error.message);
+  if (error) throw new Error(error.message.includes("check constraint") ? "Check the details: a bank account needs the bank, the holder and an account number or IBAN; InstaPay needs a mobile number or an address ending in @instapay; Vodafone Cash needs a Vodafone number (010…)." : error.message);
 }
 
 export async function setPaymentMethodState(id: string, patch: { is_active?: boolean; is_preferred?: boolean }) {

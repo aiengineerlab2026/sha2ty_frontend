@@ -3,8 +3,8 @@
 import { assetUrl } from "@/lib/api";
 import { tilted } from "@/lib/plan/placementValidation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box3, Color, Group, Mesh, Vector3, type Object3D } from "three";
-import { Edges, Html, useGLTF } from "@react-three/drei";
+import { Box3, Group, Mesh, Vector3, type Object3D } from "three";
+import { Edges, Html, Line, useGLTF } from "@react-three/drei";
 import { alignLike, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { PlacedItem } from "@/lib/plan/types";
 import type { PartInfo } from "@/lib/vendor/parts";
@@ -204,37 +204,59 @@ export function FurnitureObject({
         {editing && <SelectionOutline meshes={[...(picked ? [picked] : []), ...others.filter((m) => m !== picked)]} />}
         {selected && (!picked || item.warnings.length > 0) ? (
           <SelectionFrame size={item.size ?? size} problem={item.warnings.length > 0} />
-        ) : (
-          DEV &&
-          showDimensions && (
-            <mesh position={[0, size.height / 2, 0]}>
-              <boxGeometry args={[size.width, size.height, size.depth]} />
-              <meshBasicMaterial color={new Color("#d97706")} wireframe transparent opacity={0.6} />
-            </mesh>
-          )
-        )}
+        ) : null}
         {(editing || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} />}
       </group>
     </group>
   );
 }
 
-/** Labels on the measured box (from the rendered model, not the catalogue). */
+const INK = "#111827";
+type P3 = [number, number, number];
+
+/** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
+ * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
+ * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), near-black. */
 function DimensionLabels({ size }: { size: Dimensions }) {
-  const tag = "whitespace-nowrap rounded bg-amber-500/90 px-1 text-[11px] font-medium text-black";
+  const { width: w, height: h, depth: d } = size;
+  const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
+  const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap;
+  const segments: P3[] = [
+    // width: along the front, at the floor
+    ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
+    [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
+    // depth: along the right side, at the floor
+    ...dimension([xo, 0, z], [xo, 0, -z], [1, 0, 0], gap),
+    [x, 0, -z], [xo + gap * 0.4, 0, -z], [x, 0, z], [xo + gap * 0.4, 0, z],
+    // height: up the front-right corner, out from it
+    ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
+    [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
+  ];
+  const tag = "whitespace-nowrap rounded-md bg-[#111827] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white shadow";
   return (
     <>
-      <Html position={[0, size.height + 0.02, size.depth / 2]} center>
-        <span className={tag}>W {size.width.toFixed(2)} m</span>
-      </Html>
-      <Html position={[size.width / 2, size.height / 2, size.depth / 2]} center>
-        <span className={tag}>H {size.height.toFixed(2)} m</span>
-      </Html>
-      <Html position={[size.width / 2, size.height + 0.02, 0]} center>
-        <span className={tag}>D {size.depth.toFixed(2)} m</span>
-      </Html>
+      <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} />
+      <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]}><span className={tag}>{w.toFixed(2)} m</span></Html>
+      <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]}><span className={tag}>{d.toFixed(2)} m</span></Html>
+      <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]}><span className={tag}>{h.toFixed(2)} m</span></Html>
     </>
   );
+}
+
+/** A dimension line from `a` to `b` with an arrowhead at each end, as segment pairs; `side` is the direction the
+ * arrowheads open towards (away from the model). */
+function dimension(a: P3, b: P3, side: P3, gap: number): P3[] {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
+  const dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len, (b[2] - a[2]) / len];
+  const sl = Math.hypot(...side) || 1;
+  const n = side.map((v) => v / sl);
+  const head = Math.min(gap * 0.7, len / 4);
+  const wing = (p: P3, back: number, out: number): P3 => [p[0] + dir[0] * back + n[0] * out, p[1] + dir[1] * back + n[1] * out, p[2] + dir[2] * back + n[2] * out];
+  return [
+    a, b,
+    a, wing(a, head, head * 0.35), a, wing(a, head, -head * 0.35),
+    b, wing(b, -head, head * 0.35), b, wing(b, -head, -head * 0.35),
+  ];
 }
 
 /**

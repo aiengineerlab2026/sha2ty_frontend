@@ -15,7 +15,7 @@ export function RequestHeader<T extends string>({ back, title, status, badges, f
   title: string;
   status: { label: string; tone: string };
   badges?: ReactNode;
-  facts: { label: string; value: string }[];
+  facts: { label: string; value: string; note?: string }[];
   tabs: TabItem<T>[];
   current: T;
   onTab: (tab: T) => void;
@@ -29,17 +29,18 @@ export function RequestHeader<T extends string>({ back, title, status, badges, f
           <Link href={back} aria-label={t("Back to requests")} className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 bg-white text-slate-600 transition hover:border-brand-navy/30 hover:text-brand-navy">
             <ArrowLeft className="size-[18px] rtl:-scale-x-100" aria-hidden />
           </Link>
-          <h1 className="text-[1.625rem] font-bold leading-tight text-[#111827]"><bdi>{title}</bdi></h1>
+          <h1 className="text-[1.75rem] font-extrabold leading-tight tracking-tight text-[#1C2333] sm:text-[2.5rem]"><bdi>{title}</bdi></h1>
           <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-medium ring-1 ${status.tone}`}>
             <span className="size-[7px] rounded-full bg-current" aria-hidden /> {status.label}
           </span>
           {badges}
         </div>
-        <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-500 sm:ps-12">
+        <dl className="flex flex-wrap gap-2 text-sm sm:ps-12">
           {facts.map((f) => (
-            <div key={f.label} className="flex gap-1.5">
-              <dt>{f.label}</dt>
-              <dd className="font-medium tabular-nums text-[#111827]"><bdi>{f.value}</bdi></dd>
+            <div key={f.label} className="flex gap-1.5 rounded-[10px] border border-[#E1E4E9] bg-white px-3 py-2">
+              <dt className="text-slate-500">{f.label}</dt>
+              <dd className="font-semibold tabular-nums text-[#1C2333]"><bdi>{f.value}</bdi></dd>
+              {f.note && <dd className="font-semibold text-[#9A4F06]">· {f.note}</dd>}
             </div>
           ))}
         </dl>

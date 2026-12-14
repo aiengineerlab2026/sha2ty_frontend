@@ -3,16 +3,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Landmark, Lock, Pencil, Plus, ShieldAlert, Smartphone, Star } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { myPaymentMethods, savePaymentMethod, setPaymentMethodState, type PaymentMethod, type PaymentMethodInput } from "@/lib/implementation";
+import { KIND_NAME, myPaymentMethods, savePaymentMethod, setPaymentMethodState, type PaymentMethod, type PaymentMethodInput } from "@/lib/implementation";
 
 const EMPTY: PaymentMethodInput = { kind: "bank_transfer", label: "", bank_name: "", account_holder: "", account_number: "", iban: "", instapay_mobile: "", instapay_ipa: "" };
 const IBAN = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
 const MOBILE = /^(\+20|0)1[0125][0-9]{8}$/;
+const VODAFONE = /^(\+20|0)10[0-9]{8}$/;
 const IPA = /^[a-z0-9._-]{2,64}@instapay$/i;
 const ACCOUNT = /^[0-9]{6,34}$/;
 
 /** The vendor's payment methods: bank transfer (bank, holder, account number and / or IBAN) and InstaPay (mobile
- * number or payment address). Several allowed, one preferred, deactivated rather than deleted. Private: only the
+ * number or payment address) and Vodafone Cash (wallet number). Several allowed, one preferred, deactivated rather than deleted. Private: only the
  * vendor, the admin and a customer whose request they were hired for see them (a copy frozen into that agreement). */
 export function PaymentMethods() {
   const t = useT();
@@ -63,7 +64,7 @@ export function PaymentMethods() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-brand-navy">
-                {m.label || t(m.kind === "bank_transfer" ? "Bank transfer" : "InstaPay")}
+                {m.label || t(KIND_NAME[m.kind])}
                 {m.is_preferred && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800"><Star className="size-3 fill-current" aria-hidden />{t("Preferred")}</span>}
                 {!m.is_active && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-600">{t("Inactive")}</span>}
               </span>
@@ -105,6 +106,7 @@ function MethodForm({ initial, isNew, busy, onCancel, onSave }: { initial: Payme
     const f = clean(form, false);
     const issue = f.kind === "bank_transfer"
       ? !f.bank_name || !f.account_holder ? "Enter the bank and the account holder's name." : !f.account_number && !f.iban ? "Enter the account number or the IBAN." : f.iban && !IBAN.test(f.iban) ? "The IBAN looks wrong (e.g. EG38 0019 …)." : f.account_number && !ACCOUNT.test(f.account_number) ? "The account number has digits only." : null
+      : f.kind === "vodafone_cash" ? (!f.instapay_mobile || !VODAFONE.test(f.instapay_mobile) ? "Enter a Vodafone Cash number (010…)." : null)
       : !f.instapay_mobile && !f.instapay_ipa ? "Enter the mobile number or the InstaPay address." : f.instapay_mobile && !MOBILE.test(f.instapay_mobile) ? "Enter an Egyptian mobile number (01…)." : f.instapay_ipa && !IPA.test(f.instapay_ipa) ? "An InstaPay address ends with @instapay." : null;
     setProblem(issue);
     if (!issue) onSave(form);
@@ -113,10 +115,10 @@ function MethodForm({ initial, isNew, busy, onCancel, onSave }: { initial: Payme
     <form onSubmit={submit} className="space-y-3 rounded-xl border border-brand-amber/40 bg-brand-amber-soft/20 p-4">
       <p className="text-sm font-semibold text-brand-navy">{t(isNew ? "New payment method" : "Edit payment method")}</p>
       {isNew && (
-        <div role="radiogroup" aria-label={t("Payment method")} className="grid grid-cols-2 gap-2">
-          {(["bank_transfer", "instapay"] as const).map((k) => (
+        <div role="radiogroup" aria-label={t("Payment method")} className="grid grid-cols-3 gap-2">
+          {(["bank_transfer", "instapay", "vodafone_cash"] as const).map((k) => (
             <button key={k} type="button" role="radio" aria-checked={form.kind === k} onClick={() => set({ kind: k })} className={`flex items-center gap-2 rounded-xl border p-3 text-start text-sm font-semibold ${form.kind === k ? "border-brand-amber bg-white ring-2 ring-brand-amber/40" : "border-slate-200 bg-white text-slate-600"}`}>
-              {k === "bank_transfer" ? <Landmark className="size-4" aria-hidden /> : <Smartphone className="size-4" aria-hidden />} {t(k === "bank_transfer" ? "Bank transfer" : "InstaPay")}
+              {k === "bank_transfer" ? <Landmark className="size-4" aria-hidden /> : <Smartphone className="size-4" aria-hidden />} {t(KIND_NAME[k])}
             </button>
           ))}
         </div>
@@ -129,6 +131,8 @@ function MethodForm({ initial, isNew, busy, onCancel, onSave }: { initial: Payme
           <label className="block text-sm text-slate-700">{t("Account number")}<input dir="ltr" inputMode="numeric" autoComplete="off" value={form.account_number ?? ""} onChange={(e) => set({ account_number: e.target.value.replace(/\s/g, "") })} className={field} /></label>
           <label className="block text-sm text-slate-700">IBAN<input dir="ltr" autoComplete="off" value={form.iban ?? ""} onChange={(e) => set({ iban: e.target.value.replace(/\s/g, "").toUpperCase() })} placeholder="EG38…" className={field} /></label>
         </div>
+      ) : form.kind === "vodafone_cash" ? (
+        <label className="block text-sm text-slate-700">{t("Vodafone Cash number")}<input required dir="ltr" inputMode="tel" autoComplete="off" value={form.instapay_mobile ?? ""} onChange={(e) => set({ instapay_mobile: e.target.value.replace(/\s/g, "") })} placeholder="010…" className={field} /></label>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-sm text-slate-700">{t("Registered mobile number")}<input dir="ltr" inputMode="tel" autoComplete="off" value={form.instapay_mobile ?? ""} onChange={(e) => set({ instapay_mobile: e.target.value.replace(/\s/g, "") })} placeholder="01…" className={field} /></label>
@@ -152,7 +156,7 @@ function clean(f: PaymentMethodInput, preferred: boolean): PaymentMethodInput {
   return {
     kind: f.kind, label: f.label.trim(),
     bank_name: bank ? v(f.bank_name) : null, account_holder: bank ? v(f.account_holder) : null, account_number: bank ? v(f.account_number) : null, iban: bank ? v(f.iban) : null,
-    instapay_mobile: bank ? null : v(f.instapay_mobile), instapay_ipa: bank ? null : v(f.instapay_ipa),
+    instapay_mobile: bank ? null : v(f.instapay_mobile), instapay_ipa: bank || f.kind === "vodafone_cash" ? null : v(f.instapay_ipa),
     ...(preferred ? { is_preferred: true } : {}),
   };
 }

@@ -8,7 +8,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { formatPrice } from "@/lib/plan/pricing";
 import {
-  actionKey, fileHref, type ActionPayload, type Complaint, type ComplaintCategory, type ComplaintStatus, type ImplFile, type Implementation as Impl,
+  actionKey, fileHref, KIND_NAME, type ActionPayload, type Complaint, type ComplaintCategory, type ComplaintStatus, type ImplFile, type Implementation as Impl,
   type MilestoneNo, type Payment, type PaymentMethod,
 } from "@/lib/implementation";
 
@@ -348,7 +348,7 @@ function PayForm({ ctx, kind, due, act }: { ctx: Ctx; kind: "initial" | "remaini
       <div role="radiogroup" aria-label={t("Payment method")} className="grid gap-2 sm:grid-cols-2">
         {methods.map((m) => <MethodCard key={m.id} ctx={ctx} method={m} selected={method === m.id} onSelect={() => setMethod(m.id)} />)}
       </div>
-      <p className="text-xs text-slate-600">{t("Pay through your bank or InstaPay app. Sha2ty never receives the money and will never ask for your passwords, PINs or OTPs.")}</p>
+      <p className="text-xs text-slate-600">{t("Pay through your bank, InstaPay or Vodafone Cash. Sha2ty never receives the money and will never ask for your passwords, PINs or OTPs.")}</p>
       <p className="text-sm font-semibold text-brand-navy">{t("2. Report the transfer")}</p>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="block text-xs text-slate-600">{t("Amount paid")}<input type="number" min="1" max={due} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm tabular-nums" /></label>
@@ -369,6 +369,7 @@ function MethodCard({ ctx, method: m, selected, onSelect }: { ctx: Ctx; method: 
   const { t } = ctx;
   const rows: [string, string | null][] = m.kind === "bank_transfer"
     ? [[t("Bank"), m.bank_name], [t("Account holder"), m.account_holder], [t("Account number"), m.account_number], ["IBAN", m.iban]]
+    : m.kind === "vodafone_cash" ? [[t("Vodafone Cash number"), m.instapay_mobile]]
     : [[t("Mobile"), m.instapay_mobile], [t("InstaPay address"), m.instapay_ipa]];
   return (
     <div role={onSelect ? "radio" : undefined} aria-checked={onSelect ? selected : undefined} tabIndex={onSelect ? 0 : undefined} onClick={onSelect} onKeyDown={(e) => onSelect && (e.key === "Enter" || e.key === " ") && onSelect()}
@@ -397,7 +398,7 @@ function Copy({ value, label }: { value: string; label: string }) {
   );
 }
 
-const methodName = (t: Ctx["t"], m: PaymentMethod) => m.label || t(m.kind === "bank_transfer" ? "Bank transfer" : "InstaPay");
+const methodName = (t: Ctx["t"], m: PaymentMethod) => m.label || t(KIND_NAME[m.kind]);
 
 // ---- milestone 2 -------------------------------------------------------------------------------------------------
 

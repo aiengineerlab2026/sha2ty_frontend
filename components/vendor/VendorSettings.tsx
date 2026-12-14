@@ -25,6 +25,8 @@ export function VendorSettings() {
   const [portfolio, setPortfolio] = useState<{ url: string; caption: string }[]>([]);
   const [uploading, setUploading] = useState(0);
   const [logo, setLogo] = useState<File | null>(null);
+  const [banner, setBanner] = useState<File | null>(null);
+  const [bannerPreview, setBannerPreview] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -56,6 +58,14 @@ export function VendorSettings() {
     return () => URL.revokeObjectURL(url);
   }, [logo]);
 
+  useEffect(() => {
+    if (!banner) return;
+    const url = URL.createObjectURL(banner);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBannerPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [banner]);
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!vendor) return;
@@ -67,16 +77,18 @@ export function VendorSettings() {
     setStatus(null);
     try {
       const logo_url = logo ? await uploadPublicFile(vendor.id, logo, "logo") : vendor.logo_url;
+      const banner_url = banner ? await uploadPublicFile(vendor.id, banner, "banner") : vendor.banner_url ?? null;
       const service_areas = [...new Set(areas.split(/[,،\n]/).map((a) => a.trim()).filter(Boolean))].slice(0, 30);
       const { data, error } = await supabase()
         .from("vendors")
-        .update({ name: name.trim(), location: location.trim(), logo_url, bio: bio.trim().slice(0, 2000), service_areas, portfolio, updated_at: new Date().toISOString() })
+        .update({ name: name.trim(), location: location.trim(), logo_url, banner_url, bio: bio.trim().slice(0, 2000), service_areas, portfolio, updated_at: new Date().toISOString() })
         .eq("id", vendor.id)
         .select()
         .single();
       if (error) throw error;
       setVendor(data);
       setLogo(null);
+      setBanner(null);
       setStatus({ ok: true, text: t("Saved.") });
     } catch (caught) {
       setStatus({ ok: false, text: caught instanceof Error ? caught.message : String(caught) });
@@ -86,6 +98,7 @@ export function VendorSettings() {
   };
 
   const shown = (logo && preview) || vendor?.logo_url;
+  const bannerShown = (banner && bannerPreview) || vendor?.banner_url;
 
   const addWork = async (files: FileList | null) => {
     if (!files || !vendor) return;
@@ -111,6 +124,21 @@ export function VendorSettings() {
         <p className="mt-1 text-sm text-slate-500">{t("Your company profile, shown with your models and paints.")}</p>
         {vendor && <Link href={`/vendors/${vendor.id}`} className="mt-2 inline-block text-sm font-semibold text-brand-navy underline-offset-4 hover:underline">{t("See your public page")}</Link>}
         <form onSubmit={save} className="mt-6 space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="space-y-2 text-sm">
+            <span className="text-slate-600">{t("Banner")}</span>
+            {bannerShown ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={bannerShown} alt={t("Banner")} className="aspect-[4/1] w-full rounded-xl object-cover ring-1 ring-slate-200" />
+            ) : (
+              <span className="block aspect-[4/1] w-full rounded-xl bg-gradient-to-r from-brand-navy to-slate-600" aria-hidden />
+            )}
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <ImageUp className="size-4" aria-hidden />
+              {bannerShown ? t("Change banner") : t("Upload banner")}
+              <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => setBanner(e.target.files?.[0] ?? null)} />
+            </label>
+            <span className="block text-xs text-slate-500">{t("Wide image shown at the top of your public page.")}</span>
+          </div>
           <div className="flex items-center gap-4">
             {shown ? (
               // eslint-disable-next-line @next/next/no-img-element
