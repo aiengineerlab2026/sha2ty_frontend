@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 import { supabase } from "@/lib/supabase/client";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { makeRequestViews } from "@/lib/designs/requestViews";
+import { mapLimit, viewsKey } from "@/lib/designs/reportCache";
 import type { ItemDesign } from "@/lib/designs/schema";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 import type { PlacedItem } from "@/lib/plan/types";
@@ -38,25 +39,51 @@ export function roomPieces(items: PlacedItem[]): { ids: string[]; item: PlacedIt
   return [...groups.values()];
 }
 
+const CACHE = "sha2ty:room-views:";
+const AT_ONCE = 2; // pieces drawn at once: their downloads and uploads overlap the other's rendering
+
+/** A piece's uploaded drawings: made again only when its model, size, materials or parts changed (or the drawing
+ * version did); kept in this browser across downloads and both languages. */
+async function pieceViews(taskId: string, item: PlacedItem, fresh: boolean): Promise<RequestViews> {
+  const design = pieceItem(item);
+  const key = await viewsKey(design, item.category);
+  const kept = fresh ? null : localStorage.getItem(CACHE + key);
+  if (kept) return JSON.parse(kept) as RequestViews;
+  const views = await makeRequestViews(item.glbUrl, design, "en", `tasks/${taskId}/report/${key}`, { category: item.category }, true);
+  try {
+    localStorage.setItem(CACHE + key, JSON.stringify(views));
+  } catch {
+    // storage full: the drawings are made again next time
+  }
+  return views;
+}
+
 /** The room request's report: the whole room's picture (`roomPicture`, when the page can take one), each piece drawn
- * in the browser (one after another: `onPiece(n, of)`), then the backend's PDF: the room's page, then each piece's
- * full work order (assembly, schedule and specifications, component drawings). */
+ * in the browser (AT_ONCE at a time, reused when unchanged: `onPiece(done, of)`), then the backend's PDF: the room's
+ * page, then one page for every placed piece. */
 export async function roomReport(taskId: string, planId: string, lang: "ar" | "en", onPiece: (n: number, of: number) => void, roomPicture?: () => Promise<Blob | null>): Promise<Blob> {
   const { data, error } = await supabase().from("floor_plans").select("items").eq("id", planId).maybeSingle();
   if (error || !data) throw new Error("The room of this request could not be read.");
   const pieces = roomPieces((data.items ?? []) as PlacedItem[]);
   if (!pieces.length) throw new Error("This room has no pieces with a 3D file.");
-  const views: Record<string, RequestViews> = {};
-  for (const [i, piece] of pieces.entries()) {
-    onPiece(i + 1, pieces.length);
-    views[piece.ids[0]] = await makeRequestViews(piece.item.glbUrl, pieceItem(piece.item), lang, `tasks/${taskId}/report/${piece.ids[0]}`, { category: piece.item.category });
-  }
   const shot = await roomPicture?.().catch(() => null);
-  const room_url = shot ? await uploadPublicFile("", new File([shot], "room.jpg", { type: "image/jpeg" }), `tasks/${taskId}/report`).catch(() => null) : null;
-  const page = encodeURIComponent(`${window.location.origin}/tasks/${taskId}`);
-  const res = await apiFetch(`/api/tasks/${taskId}/room-report?lang=${lang}&page=${page}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views, room_url }),
-  });
+  const room = shot ? uploadPublicFile("", new File([shot], "room.jpg", { type: "image/jpeg" }), `tasks/${taskId}/report`).catch(() => null) : Promise.resolve(null);
+  const send = async (fresh: boolean) => {
+    let done = 0;
+    onPiece(1, pieces.length);
+    const made = await mapLimit(pieces, AT_ONCE, async (piece) => {
+      const views = await pieceViews(taskId, piece.item, fresh);
+      onPiece(Math.min(++done + 1, pieces.length), pieces.length);
+      return [piece.ids[0], views] as const;
+    });
+    const page = encodeURIComponent(`${window.location.origin}/tasks/${taskId}`);
+    return apiFetch(`/api/tasks/${taskId}/room-report?lang=${lang}&page=${page}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ views: Object.fromEntries(made), room_url: await room }),
+    });
+  };
+  let res = await send(false);
+  // kept drawings the server can no longer read (removed from storage): made again once
+  if (res.status === 502) res = await send(true);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(typeof body.detail === "string" ? body.detail : body.detail?.message ?? "Could not download the report.");

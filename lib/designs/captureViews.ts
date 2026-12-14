@@ -1,4 +1,4 @@
-import { Box3, BufferAttribute, BufferGeometry, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type Material, type Object3D } from "three";
+import { Box3, BufferAttribute, BufferGeometry, DirectionalLight, DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, NeutralToneMapping, OrthographicCamera, PerspectiveCamera, PMREMGenerator, Raycaster, SRGBColorSpace, Scene, Vector3, WebGLRenderer, LoaderUtils, type Material, type Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { replayEdits, type Slot } from "@/components/vendor/ModelViewer";
@@ -107,11 +107,29 @@ function materialIndexOf(mesh: Mesh, id: string): number {
 }
 
 const LONG = 1800; // px on the long side of a view: ~300 dpi on its 15 cm region
+const ROOM_LONG = 1400; // a room's piece page shares its drawings with a component table: smaller regions
+
+// Each file is downloaded once per page visit (a room has the same model at several sizes, repeated downloads).
+// ponytail: last 6 files kept in memory, an LRU by size if rooms grow large
+const files = new Map<string, Promise<ArrayBuffer>>();
+function fileOf(url: string): Promise<ArrayBuffer> {
+  let got = files.get(url);
+  if (!got) {
+    got = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`Could not read the model (${r.status}).`))));
+    got.catch(() => files.delete(url));
+    files.set(url, got);
+    if (files.size > 6) files.delete(files.keys().next().value!);
+  }
+  return got;
+}
 const FILL = 0.74; // the model's share of the picture: the rest is the dimension lanes' margin
 const OUTLINE = "#1f2a3d";
 
-export async function captureViews({ glbUrl, item, hints }: { glbUrl: string; item: ItemDesign; lang?: "ar" | "en"; hints?: FamilyHints }): Promise<CapturedWorkOrder> {
-  const gltf = await new GLTFLoader().loadAsync(glbUrl);
+/** `room`: a room report's piece page: the views, appearance, schedule and specs only, no per-component drawings
+ * (the slow part), at a smaller size. */
+export async function captureViews({ glbUrl, item, hints, room = false }: { glbUrl: string; item: ItemDesign; lang?: "ar" | "en"; hints?: FamilyHints; room?: boolean }): Promise<CapturedWorkOrder> {
+  const gltf = await new GLTFLoader().parseAsync(await fileOf(glbUrl), LoaderUtils.extractUrlBase(glbUrl));
+  const long = room ? ROOM_LONG : LONG;
   const source = item.source;
   const original = source.width_m && source.height_m && source.depth_m ? { width: source.width_m, height: source.height_m, depth: source.depth_m } : null;
   const { object, report } = normalizeModel(gltf.scene, original);
@@ -309,7 +327,7 @@ export async function captureViews({ glbUrl, item, hints }: { glbUrl: string; it
       sized.updateMatrixWorld(true);
       const frame = new Box3();
       for (const m of all) if (!hidden.has(m)) frame.union(new Box3().setFromObject(m));
-      const [w, h] = state.aspect >= 1 ? [LONG, Math.round(LONG / state.aspect)] : [Math.round(LONG * state.aspect), LONG];
+      const [w, h] = state.aspect >= 1 ? [long, Math.round(long / state.aspect)] : [Math.round(long * state.aspect), long];
       // a family piece's perspective carries component numbers only: no dimension lanes, so it fills its picture
       const fill = familyPlan && state.key === "main" ? 0.9 : FILL;
       const camera = state.camera === "ortho" ? orthographic(frame, state.dir, w / h, fill) : perspective(frame, state.dir, w / h, fill + 0.06);
@@ -346,13 +364,13 @@ export async function captureViews({ glbUrl, item, hints }: { glbUrl: string; it
     const specs = cabinet
       ? constructionSpecs(inputs, movers.map((a) => ({ component: a.component, type: a.type, axis: a.axis, hinge: a.hinge })), rows, toBox(whole), openDepth, drawerDepth, compartments)
       : familySpecs(family, inputs, rows, toBox(whole));
-    const components = await componentShots(renderer, scene, all, rows, meshesOf, frontSet, separated);
+    const components = room ? [] : await componentShots(renderer, scene, all, rows, meshesOf, frontSet, separated);
     const drawnRefs = new Set(components.filter((c) => c.views.length).map((c) => c.ref));
     const marked = new Set(views.flatMap((v) => v.dims.filter((d) => d.marker || d.ref).map((d) => d.ref!)));
     const cut = cutRows(rows);
     const validation: CaptureValidation = {
       family, scale_known: scaleKnown, requested, measured: overall,
-      undrawn: cut.filter((r) => !drawnRefs.has(r.ref)).map((r) => r.ref),
+      undrawn: room ? [] : cut.filter((r) => !drawnRefs.has(r.ref)).map((r) => r.ref),
       unmarked: cut.filter((r) => !marked.has(r.ref)).map((r) => r.ref),
       estimated: rows.filter((r) => r.verify || r.envelope).map((r) => r.ref),
     };

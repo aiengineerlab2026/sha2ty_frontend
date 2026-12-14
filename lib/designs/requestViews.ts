@@ -7,12 +7,13 @@ import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 
 /** The work order's drawings of a saved model (lib/designs/captureViews.ts): each view clean, with its dimensions
- * as data, the appearance reference, and the component schedule; the pictures uploaded under `folder`. */
-export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string, hints?: FamilyHints): Promise<RequestViews> {
+ * as data, the appearance reference, and the component schedule; the pictures uploaded under `folder`. `room`: a
+ * room report's one page per piece, without the per-component drawings. */
+export async function makeRequestViews(glbUrl: string, item: ItemDesign, lang: "ar" | "en", folder: string, hints?: FamilyHints, room = false): Promise<RequestViews> {
   // Every cut component needs its picture in place on the model; a capture that missed one is made once more.
-  let wo = await captureViews({ glbUrl, item, lang, hints });
-  if (missingComponents(wo.schedule, wo.components).length) wo = await captureViews({ glbUrl, item, lang, hints });
-  const missing = missingComponents(wo.schedule, wo.components);
+  let wo = await captureViews({ glbUrl, item, lang, hints, room });
+  if (!room && missingComponents(wo.schedule, wo.components).length) wo = await captureViews({ glbUrl, item, lang, hints });
+  const missing = room ? [] : missingComponents(wo.schedule, wo.components);
   if (missing.length) throw new Error(`The component drawings could not be made (${missing.join(", ")}).`);
   const up = async (blob: Blob, name: string) => {
     const file = new File([blob], name, { type: blob.type || "image/png" });
