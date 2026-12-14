@@ -115,12 +115,14 @@ export type Dim3 = {
   marker?: boolean;
   /** The part this size or marker belongs to: its own surface never hides it. */
   part?: string;
+  /** What the size is, named on the drawing ("Leg height: 26.1 cm", never "L 26.1 cm"). */
+  what?: "seat_height" | "arm_height" | "back_height" | "headboard_height" | "footboard_height" | "leg_height" | "leg_length" | "top_thickness";
 };
 
 export type StatePlan = { key: StateKey; camera: "ortho" | "perspective"; dir: V3; aspect: number; title: { ar: string; en: string }; technical?: { ar: string; en: string } };
 export type CapturePlan = { complexity: Complexity; states: StatePlan[] };
 
-export const WORK_ORDER_VERSION = 24; // 24: furniture families and component roles (23: a permanent upholstered part is drawn too)
+export const WORK_ORDER_VERSION = 25; // 25: named family sizes drawn outside the piece (24: furniture families and component roles (23: a permanent upholstered part is drawn too)
 const cm = (m: number) => Math.round(m * 1000) / 10;
 const mm = (m: number) => Math.round(m * 1000);
 const size = (b: Box): V3 => [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
@@ -742,40 +744,41 @@ function familyDims(state: StateKey, parts: PartInput[], rows: ScheduleRow[], wh
   overall(front ? 0 : 2, "x:bottom");
   overall(1, "y:right");
   const floor = whole.min[1];
-  // a height from the floor, drawn on the near outside edge of the part it measures
-  const rise = (id: string, p: PartInput, label: Label, rank: number) => {
-    const x = front ? p.box.min[0] : p.box.max[2];
-    const at = (y: number): V3 => (front ? [x, y, p.box.max[2]] : [p.box.max[0], y, x]);
-    out.push({ id, ref: refOf.get(p.id)?.ref ?? null, label, value: cm(p.box.max[1] - floor), unit: "cm", edges: [[at(floor), at(p.box.max[1])]], priority: 1, chain: "y:left", rank, placement: "outside", part: p.id });
+  // A vertical size on the elevation: its line at the part's own edges (the chain picks the outer one), each end on
+  // the feature it measures; the report sets its label clear of the drawing.
+  const h = front ? 0 : 2;
+  const vertical = (id: string, p: PartInput, what: Dim3["what"], label: Label, from: number, to: number, value: number, unit: Dim3["unit"], chain: Dim3["chain"], rank: number, xs = [p.box.min[h], p.box.max[h]], approximate = false) => {
+    const near = front ? p.box.max[2] : p.box.max[0];
+    const at = (x: number, y: number): V3 => (front ? [x, y, near] : [near, y, x]);
+    out.push({ id, ref: refOf.get(p.id)?.ref ?? null, label, value, unit, edges: xs.map((x) => [at(x, from), at(x, to)] as [V3, V3]), priority: 1, chain, rank, placement: "outside", part: p.id, what, ...(approximate ? { approximate } : {}) });
   };
   const top = (list: PartInput[]) => list.sort((a, b) => b.box.max[1] - a.box.max[1])[0];
   const seat = top(made.filter((p) => (p.role === "seat" || p.role === "cushion") && p.box.max[1] < floor + 0.7 * S[1]));
-  if (seat) rise("seat_height", seat, "seat_height", 0);
+  if (seat) vertical("seat_height", seat, "seat_height", "seat_height", floor, seat.box.max[1], cm(seat.box.max[1] - floor), "cm", "y:left", 0);
   const arm = top(made.filter((p) => p.role === "armrest"));
-  if (arm) rise(`${arm.id}:arm_height`, arm, "height", 1);
-  for (const p of made.filter((x) => x.role === "backrest" || x.role === "headboard" || x.role === "footboard")) {
-    const own = p.box;
-    const x = front ? own.max[0] : own.min[2];
-    const at = (y: number): V3 => (front ? [x, y, own.max[2]] : [own.max[0], y, x]);
-    out.push({ id: `${p.id}:height`, ref: refOf.get(p.id)?.ref ?? null, label: "height", value: cm(own.max[1] - own.min[1]), unit: "cm", edges: [[at(own.min[1]), at(own.max[1])]], priority: 2, chain: "inside", rank: 0, placement: "inside", part: p.id });
-    break;
+  if (arm) vertical(`${arm.id}:arm_height`, arm, "arm_height", "height", floor, arm.box.max[1], cm(arm.box.max[1] - floor), "cm", "y:left", 1);
+  const board = made.find((x) => x.role === "backrest" || x.role === "headboard" || x.role === "footboard");
+  if (board) {
+    const what = board.role === "backrest" ? "back_height" : board.role === "headboard" ? "headboard_height" : "footboard_height";
+    vertical(`${board.id}:height`, board, what, "height", board.box.min[1], board.box.max[1], cm(board.box.max[1] - board.box.min[1]), "cm", "y:right", 0);
   }
   if (front) {
     const tab = top(made.filter((p) => p.role === "tabletop"));
-    if (tab) {
-      const at = (y: number): V3 => [tab.box.min[0], y, tab.box.max[2]];
-      out.push({ id: `${tab.id}:thickness`, ref: refOf.get(tab.id)?.ref ?? null, label: "thickness", value: mm(tab.box.max[1] - tab.box.min[1]), unit: "mm", edges: [[at(tab.box.min[1]), at(tab.box.max[1])]], priority: 2, chain: "y:left", rank: 0, placement: "outside", part: tab.id });
-    }
-    // one leg, along its own axis (a splayed leg measured along itself)
+    if (tab) vertical(`${tab.id}:thickness`, tab, "top_thickness", "thickness", tab.box.min[1], tab.box.max[1], mm(tab.box.max[1] - tab.box.min[1]), "mm", "y:right", 0);
+    // one leg: a straight leg as its height from the floor beside the piece, a splayed one along its own axis
     const legPart = made.find((p) => kindOf(p) === "leg");
     if (legPart) {
       const pieces = legPieces(legPart) ?? legPart.pieces ?? [];
       const leg = pieces.filter((x) => x.axis).sort((a, b) => b.center[2] - a.center[2] || a.center[0] - b.center[0])[0];
-      const e: [V3, V3] = leg?.axis
-        ? [[leg.center[0] - leg.axis[0] * leg.length / 2, leg.center[1] - leg.axis[1] * leg.length / 2, leg.center[2] - leg.axis[2] * leg.length / 2], [leg.center[0] + leg.axis[0] * leg.length / 2, leg.center[1] + leg.axis[1] * leg.length / 2, leg.center[2] + leg.axis[2] * leg.length / 2]]
-        : [[legPart.box.max[0], legPart.box.min[1], legPart.box.max[2]], [legPart.box.max[0], legPart.box.max[1], legPart.box.max[2]]];
-      const value = leg ? cm(leg.length) : cm(Math.max(...cutSize(legPart)));
-      out.push({ id: `${legPart.id}:leg`, ref: refOf.get(legPart.id)?.ref ?? null, label: "length", value, unit: "cm", edges: [e], priority: 2, chain: "inside", rank: 0, placement: "inside", part: legPart.id });
+      if (leg?.axis && Math.abs(leg.axis[1]) < 0.97) {
+        const e: [V3, V3] = [[leg.center[0] - leg.axis[0] * leg.length / 2, leg.center[1] - leg.axis[1] * leg.length / 2, leg.center[2] - leg.axis[2] * leg.length / 2], [leg.center[0] + leg.axis[0] * leg.length / 2, leg.center[1] + leg.axis[1] * leg.length / 2, leg.center[2] + leg.axis[2] * leg.length / 2]];
+        out.push({ id: `${legPart.id}:leg`, ref: refOf.get(legPart.id)?.ref ?? null, label: "length", value: cm(leg.length), unit: "cm", edges: [e], priority: 2, chain: "inside", rank: 0, placement: "outside", part: legPart.id, what: "leg_length" });
+      } else if (leg) {
+        vertical(`${legPart.id}:leg`, legPart, "leg_height", "length", leg.center[1] - leg.length / 2, leg.center[1] + leg.length / 2, cm(leg.length), "cm", "y:left", 2, [leg.center[0]]);
+      } else {
+        // no single leg found in the part: its box, said to be an estimate
+        vertical(`${legPart.id}:leg`, legPart, "leg_height", "length", legPart.box.min[1], legPart.box.max[1], cm(Math.max(...cutSize(legPart))), "cm", "y:left", 2, undefined, true);
+      }
     }
   }
   return out;

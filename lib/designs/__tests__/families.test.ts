@@ -227,7 +227,12 @@ test("the elevations carry true-length sizes; the perspective numbers each compo
   const front = stateDims("front", parts, rows, whole, cornersOf, axesOf, [0, 0, 1], "sofa");
   assert.deepEqual(front.filter((d) => d.id.startsWith("overall")).map((d) => d.label).sort(), ["height", "width"]);
   assert.ok(front.some((d) => d.label === "seat_height" && d.value === 45));
-  assert.ok(front.some((d) => d.id.endsWith(":leg") && d.value === 14), "one leg, its own length");
+  assert.ok(front.some((d) => d.id.endsWith(":leg") && d.value === 14 && d.what === "leg_height"), "one leg, its own length, named");
+  const named = Object.fromEntries(front.filter((d) => d.what).map((d) => [d.what!, d] as const));
+  assert.deepEqual(Object.keys(named).sort(), ["arm_height", "back_height", "leg_height", "seat_height"]);
+  assert.ok(Object.values(named).every((d) => d.placement === "outside"), "every named size is set outside the piece");
+  assert.equal(named.back_height.chain, "y:right");
+  assert.ok(named.seat_height.edges.length === 2, "drawn on the seat's outer edge, whichever side the view shows");
   const side = stateDims("side", parts, rows, whole, cornersOf, axesOf, [1, 0, 0], "sofa");
   assert.deepEqual(side.filter((d) => d.id.startsWith("overall")).map((d) => d.label).sort(), ["depth", "height"]);
   const top = stateDims("top", parts, rows, whole, cornersOf, axesOf, [0, 1, 0], "sofa");

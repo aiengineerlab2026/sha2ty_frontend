@@ -328,8 +328,9 @@ export async function captureViews({ glbUrl, item, hints, room = false }: { glbU
       const frame = new Box3();
       for (const m of all) if (!hidden.has(m)) frame.union(new Box3().setFromObject(m));
       const [w, h] = state.aspect >= 1 ? [long, Math.round(long / state.aspect)] : [Math.round(long * state.aspect), long];
-      // a family piece's perspective carries component numbers only: no dimension lanes, so it fills its picture
-      const fill = familyPlan && state.key === "main" ? 0.9 : FILL;
+      // a family piece's perspective carries component numbers only: no dimension lanes, so it fills its picture; a
+      // room report crops every view to the piece and reserves its own lanes, so all of them fill theirs
+      const fill = room || (familyPlan && state.key === "main") ? 0.9 : FILL;
       const camera = state.camera === "ortho" ? orthographic(frame, state.dir, w / h, fill) : perspective(frame, state.dir, w / h, fill + 0.06);
       const cornersOf = (id: string): V3[] | null => {
         const ms = meshesOf.get(id);
