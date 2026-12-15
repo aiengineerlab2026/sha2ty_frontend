@@ -1,12 +1,41 @@
 "use client";
 
-/** drei's <OrbitControls>, on three's own OrbitControls instead of three-stdlib's. three's follows the fingers on a
- * touch screen: a pinch zooms towards the point between the two fingers (zoomToCursor, on by default here) and two
- * fingers pan reliably; three-stdlib's pinch zooms towards a stale mouse point. Same props as drei's (a subset). */
+/** drei's <OrbitControls>, on three's own OrbitControls instead of three-stdlib's: a pinch zooms towards the point
+ * between the two fingers (zoomToCursor, on by default here); three-stdlib's zooms towards a stale mouse point.
+ * Touch by default: one finger pans, two fingers turn and pinch to zoom. Mouse buttons stay three's (left turns,
+ * right pans, wheel zooms). Same props as drei's (a subset). */
 
 import { forwardRef, useEffect, useMemo } from "react";
 import { useFrame, useThree, type ThreeElement } from "@react-three/fiber";
+import { TOUCH } from "three";
 import { OrbitControls as Impl } from "three/examples/jsm/controls/OrbitControls.js";
+
+const FINGERS = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
+
+/** Fingers on the screen now, and whether this gesture has had two or more (window capture: seen before any canvas). */
+const fingers = new Set<number>();
+let several = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    if (!fingers.size) several = false;
+    fingers.add(e.pointerId);
+    if (fingers.size > 1) several = true;
+  }, true);
+  const lift = (e: PointerEvent) => fingers.delete(e.pointerId);
+  window.addEventListener("pointerup", lift, true);
+  window.addEventListener("pointercancel", lift, true);
+  // A pinch or two-finger turn is not a tap: a click the browser sends after it never picks a part.
+  window.addEventListener("click", (e) => {
+    if (!several || !(e.target instanceof HTMLCanvasElement)) return;
+    several = false;
+    e.stopImmediatePropagation();
+  }, true);
+  // iPad Safari: a pinch on the 3D view never zooms the page (touch-action: none, which three sets, covers the rest).
+  window.addEventListener("gesturestart", (e) => { if (e.target instanceof HTMLCanvasElement) e.preventDefault(); });
+}
+/** Two or more fingers are down: a second finger landing on a piece is part of a pinch, not a press on the piece. */
+export const multiTouch = () => fingers.size > 1;
 
 type Props = Omit<ThreeElement<typeof Impl>, "args" | "object"> & {
   makeDefault?: boolean;
@@ -16,7 +45,7 @@ type Props = Omit<ThreeElement<typeof Impl>, "args" | "object"> & {
 };
 
 export const OrbitControls = forwardRef<Impl, Props>(function OrbitControls(
-  { makeDefault, onChange, onStart, onEnd, enableDamping = true, zoomToCursor = true, ...props },
+  { makeDefault, onChange, onStart, onEnd, enableDamping = true, zoomToCursor = true, touches = FINGERS, ...props },
   ref,
 ) {
   const camera = useThree((s) => s.camera);
@@ -55,5 +84,5 @@ export const OrbitControls = forwardRef<Impl, Props>(function OrbitControls(
     return () => set({ controls: old });
   }, [makeDefault, controls, get, set]);
 
-  return <primitive ref={ref} object={controls} enableDamping={enableDamping} zoomToCursor={zoomToCursor} {...props} />;
+  return <primitive ref={ref} object={controls} enableDamping={enableDamping} zoomToCursor={zoomToCursor} touches={touches} {...props} />;
 });

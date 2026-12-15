@@ -8,11 +8,10 @@ import { zoomLimitDistance } from "@/components/three/ZoomLimit";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, N8AO } from "@react-three/postprocessing";
 import { Grid, Html, Line, MapControls, OrthographicCamera, useGLTF } from "@react-three/drei";
-import { OrbitControls } from "@/components/three/OrbitControls";
+import { multiTouch, OrbitControls } from "@/components/three/OrbitControls";
 import {
   DoubleSide,
   MOUSE,
-  TOUCH,
   Mesh,
   Plane,
   Raycaster,
@@ -342,7 +341,7 @@ export function FloorPlanViewer({
   };
   /** The left button pressed on a piece: it follows the mouse only while the button is held, and drops on release. */
   const press = (item: PlacedItem) => {
-    if (panning || rugDraft || windowDraft || doorDraft || painting || measurePoints || placing || resizing) return;
+    if (multiTouch() || panning || rugDraft || windowDraft || doorDraft || painting || measurePoints || placing || resizing) return;
     if (editing || item.category === "door") return; // editing selects a mesh; a fitted door stays in its doorway
     onSelect(item.instanceId);
     setCarrying({ id: item.instanceId, origin: [item.x, item.z] });
@@ -523,7 +522,7 @@ export function FloorPlanViewer({
             target={[...cam.target]}
             // Free navigation: 360° around, from straight down to just above the floor, panning in screen space
             // (up/down as well as sideways), smooth zoom between a close look and the whole room from afar.
-            // Default buttons: left orbits, right pans, wheel / middle zooms; touch: one finger orbits, two pan and pinch.
+            // Default buttons: left orbits, right pans, wheel / middle zooms; touch: one finger pans, two turn and pinch.
             enableDamping
             dampingFactor={0.08}
             screenSpacePanning
@@ -542,7 +541,6 @@ export function FloorPlanViewer({
             enabled={!carrying && !resizing && !placing && !rugDraft}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
             mouseButtons={panning ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : undefined}
-            touches={panning ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : undefined}
           />
         )}
         {/* Gallery rooms in 3D: the planks are the grid (a grid 1 mm over the floor flickers against it at a distance,
