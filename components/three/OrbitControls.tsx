@@ -2,7 +2,7 @@
 
 /** drei's <OrbitControls>, on three's own OrbitControls instead of three-stdlib's: a pinch zooms towards the point
  * between the two fingers (zoomToCursor, on by default here); three-stdlib's zooms towards a stale mouse point.
- * Touch by default: one finger pans, two fingers turn and pinch to zoom. Mouse buttons stay three's (left turns,
+ * Touch by default: one finger pans, two fingers turn and pinch to zoom; damping 0.08 (three's 0.05 drifts long). Mouse buttons stay three's (left turns,
  * right pans, wheel zooms). Same props as drei's (a subset). */
 
 import { forwardRef, useEffect, useMemo } from "react";
@@ -11,6 +11,49 @@ import { TOUCH } from "three";
 import { OrbitControls as Impl } from "three/examples/jsm/controls/OrbitControls.js";
 
 const FINGERS = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
+/** Two fingers turn this much slower than three's default (a full turn per screen height is twitchy on a tablet). */
+const TOUCH_TURN = 0.6;
+/** Two fingers zoom only once their spread changes by this much (8%): turning with two fingers never zooms by accident. */
+const PINCH = 0.08;
+
+type Pointer = { pageX: number; pageY: number; pointerId: number };
+/** three's touch handlers (underscored, not in its types). */
+type Touch = {
+  _handleTouchStartDolly(e: Pointer): void;
+  _handleTouchMoveDolly(e: Pointer): void;
+  _handleTouchMoveRotate(e: Pointer): void;
+  _getSecondPointerPosition(e: Pointer): { x: number; y: number };
+  _dollyStart: { y: number; set(x: number, y: number): void };
+};
+const base = Impl.prototype as unknown as Touch;
+
+/** three's controls with a gentler two-finger turn and a pinch dead zone. */
+class Controls extends Impl {
+  private spreadFrom = 0;
+  private pinching = false;
+  _handleTouchStartDolly(e: Pointer) {
+    base._handleTouchStartDolly.call(this, e);
+    this.spreadFrom = (this as unknown as Touch)._dollyStart.y;
+    this.pinching = false;
+  }
+  _handleTouchMoveDolly(e: Pointer) {
+    if (!this.pinching) {
+      const other = (this as unknown as Touch)._getSecondPointerPosition(e);
+      const spread = Math.hypot(e.pageX - other.x, e.pageY - other.y);
+      if (!this.spreadFrom || Math.abs(spread / this.spreadFrom - 1) < PINCH) return;
+      this.pinching = true;
+      (this as unknown as Touch)._dollyStart.set(0, spread); // zoom from here on, no jump by the dead zone
+      return;
+    }
+    base._handleTouchMoveDolly.call(this, e);
+  }
+  _handleTouchMoveRotate(e: Pointer) {
+    const speed = this.rotateSpeed;
+    this.rotateSpeed = speed * TOUCH_TURN;
+    base._handleTouchMoveRotate.call(this, e);
+    this.rotateSpeed = speed;
+  }
+}
 
 /** Fingers on the screen now, and whether this gesture has had two or more (window capture: seen before any canvas). */
 const fingers = new Set<number>();
@@ -44,8 +87,8 @@ type Props = Omit<ThreeElement<typeof Impl>, "args" | "object"> & {
   onEnd?: (event?: { target: Impl }) => void;
 };
 
-export const OrbitControls = forwardRef<Impl, Props>(function OrbitControls(
-  { makeDefault, onChange, onStart, onEnd, enableDamping = true, zoomToCursor = true, touches = FINGERS, ...props },
+export const OrbitControls = forwardRef<Controls, Props>(function OrbitControls(
+  { makeDefault, onChange, onStart, onEnd, enableDamping = true, dampingFactor = 0.08, zoomToCursor = true, touches = FINGERS, ...props },
   ref,
 ) {
   const camera = useThree((s) => s.camera);
@@ -55,7 +98,7 @@ export const OrbitControls = forwardRef<Impl, Props>(function OrbitControls(
   const set = useThree((s) => s.set);
   const get = useThree((s) => s.get);
   const element = (events.connected as HTMLElement | undefined) ?? gl.domElement;
-  const controls = useMemo(() => new Impl(camera), [camera]);
+  const controls = useMemo(() => new Controls(camera), [camera]);
 
   useFrame(() => {
     if (controls.enabled) controls.update();
@@ -84,5 +127,5 @@ export const OrbitControls = forwardRef<Impl, Props>(function OrbitControls(
     return () => set({ controls: old });
   }, [makeDefault, controls, get, set]);
 
-  return <primitive ref={ref} object={controls} enableDamping={enableDamping} zoomToCursor={zoomToCursor} touches={touches} {...props} />;
+  return <primitive ref={ref} object={controls} enableDamping={enableDamping} dampingFactor={dampingFactor} zoomToCursor={zoomToCursor} touches={touches} {...props} />;
 });

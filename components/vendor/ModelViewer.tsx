@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
+import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Rotate3d, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
@@ -1402,6 +1402,7 @@ export function ModelViewer({
   resetView,
   frontView,
   autoRotate = false,
+  onAutoRotateStop,
   stacked = false,
   partsFooter,
   woodVendor,
@@ -1490,7 +1491,10 @@ export function ModelViewer({
   resetView?: number;
   /** Changes to show the model straight from the front (an orthogonal look at its proportions). */
   frontView?: number;
+  /** The parent's own auto-rotate toggle (on its toolbar); without it the viewer shows its own Rotate button. */
   autoRotate?: boolean;
+  /** A hand on the model stopped the parent's auto-rotate. */
+  onAutoRotateStop?: () => void;
   /** Canvas on top and a parts | materials drawer under it (for a narrow column beside a form). Use with `fill`. */
   stacked?: boolean;
   /** Shown under the parts list (the page's own card, e.g. having the model made). */
@@ -1737,6 +1741,7 @@ export function ModelViewer({
   const [sheet, setSheet] = useState<"peek" | "half" | "full">("peek");
   const orbit = useRef<ComponentRef<typeof OrbitControls>>(null);
   const [turned, setTurned] = useState(false); // the rotate hint goes after the first drag or turn
+  const [spin, setSpin] = useState(false); // the viewer's own Rotate button: a slow 360° turn until a hand touches the model
   // Customers: a short note after each change ("Applied to Seat"), and the first-visit walkthrough.
   // `undoable`: the note offers to undo exactly that change (it stays a little longer for the click).
   const [flash, setFlash] = useState<{ text: string; undoable: boolean } | null>(null);
@@ -2857,7 +2862,8 @@ export function ModelViewer({
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <ZoomLimit of={sizer} />
-        <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)} />
+        <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
+          onStart={() => { setTurned(true); setSpin(false); onAutoRotateStop?.(); }} />
       </Canvas>
       {(placing || moving) && placeTip && (
         <div role="tooltip" className="pointer-events-none absolute z-30 flex max-w-60 items-start gap-2 rounded-xl bg-brand-navy/90 px-3 py-2 text-xs font-medium leading-snug text-white shadow-lg backdrop-blur"
@@ -2865,6 +2871,12 @@ export function ModelViewer({
           <Hand className="mt-px size-4 shrink-0 text-brand-amber" aria-hidden />
           <span>{moving ? t("Click the new place for this text, on a flat wooden surface.") : t("Click exactly where “{text}” should go, on a flat wooden surface.", { text: placing?.text ?? "" })}</span>
         </div>
+      )}
+      {!edit && !onAutoRotateStop && (
+        <button type="button" onClick={() => setSpin((on) => !on)} aria-pressed={spin} aria-label={t("Rotate")} title={t(spin ? "Stop rotating" : "Rotate")}
+          className={`absolute end-3 z-20 flex size-11 items-center justify-center rounded-full shadow-md ring-1 transition active:scale-95 ${bar || (docked && !studio) ? "bottom-[4.5rem]" : "bottom-3"} ${spin ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200 hover:bg-white"}`}>
+          <Rotate3d className={`size-5 ${spin ? "motion-safe:animate-spin [animation-duration:3s]" : ""}`} aria-hidden />
+        </button>
       )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
@@ -3606,6 +3618,7 @@ export function ModelViewer({
             <CamButton icon={ZoomOut} label="Zoom out" hint="Or pinch / scroll" onClick={() => zoom(false)} wide />
             <CamButton icon={ZoomIn} label="Zoom in" hint="Or pinch / scroll" onClick={() => zoom(true)} wide />
             <CamButton icon={Focus} label="Fit the whole model" hint="Reset the view" onClick={() => setFitKey((k) => k + 1)} />
+            <CamButton icon={Rotate3d} label={spin ? "Stop rotating" : "Rotate"} hint="A slow turn all the way round; touch the model to stop" onClick={() => setSpin((on) => !on)} on={spin} />
             <span className="mx-1 hidden h-6 w-px shrink-0 bg-slate-300/70 lg:block" aria-hidden />
             {designSize && onDesignSize && <CamButton icon={Ruler} label={guides ? "Hide dimensions" : "Show dimensions"} hint="Width, height and depth on the model" onClick={() => showGuides(!guides)} on={guides} />}
             {icons.length > 0 && <CamButton icon={DoorOpen} label={hands ? "Hide hand icons" : "Show hand icons"} hint="Tap an icon to open or close a door or drawer" onClick={() => showHands(!hands)} on={hands} wide />}

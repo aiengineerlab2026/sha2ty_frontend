@@ -1503,6 +1503,8 @@ export const AR: Record<string, string> = {
   "Shape & specs": "الشكل والمواصفات",
   "Reset view": "إعادة ضبط العرض",
   "Auto-rotate": "تدوير تلقائي",
+  "Stop rotating": "إيقاف التدوير",
+  "A slow turn all the way round; touch the model to stop": "دوران بطيء حول الموديل بالكامل؛ المس الموديل للإيقاف",
   "Parts & materials": "الأجزاء والخامات",
   "Left corner": "زاوية يسار",
   "Right corner": "زاوية يمين",

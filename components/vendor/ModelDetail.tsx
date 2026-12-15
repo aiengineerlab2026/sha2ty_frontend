@@ -395,6 +395,7 @@ export function ModelDetail({ id }: { id: string }) {
           resetView={resetView}
           frontView={frontView}
           autoRotate={spin}
+          onAutoRotateStop={() => setSpin(false)}
           exactSize
           dimensions={
             catalogDimensions({ width_m: numberOrNull(width), height_m: numberOrNull(height), depth_m: numberOrNull(depth), shape, length2_m: numberOrNull(length2) }) ??
