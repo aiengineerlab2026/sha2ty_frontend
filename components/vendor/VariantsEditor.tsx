@@ -8,6 +8,16 @@ import { addVariants, listVariants, removeVariants, type VariantKind, type Varia
 // One shared empty queue: a fresh `[]` default per render would re-run the preview effect every render.
 const NO_FILES: File[] = [];
 
+/** The images on the clipboard (none: an empty list). Throws when the browser refuses access. */
+export async function clipboardImages(): Promise<File[]> {
+  const files: File[] = [];
+  for (const item of await navigator.clipboard.read()) {
+    const type = item.types.find((t) => t.startsWith("image/"));
+    if (type) files.push(new File([await item.getType(type)], `pasted-${Date.now()}.${type.split("/")[1] ?? "png"}`, { type }));
+  }
+  return files;
+}
+
 /**
  * Variant images for a catalogue item (models, paints, carpets, windows).
  * - Existing item (`itemId`): shows its variants; add (upload / paste) and remove one or all, saved at once.
@@ -87,11 +97,7 @@ export function VariantsEditor({
 
   const paste = async () => {
     try {
-      const files: File[] = [];
-      for (const item of await navigator.clipboard.read()) {
-        const type = item.types.find((t) => t.startsWith("image/"));
-        if (type) files.push(new File([await item.getType(type)], `variant-${Date.now()}.${type.split("/")[1] ?? "png"}`, { type }));
-      }
+      const files = await clipboardImages();
       if (files.length) await add(files);
       else setError(t("No image on the clipboard. Copy an image first."));
     } catch {

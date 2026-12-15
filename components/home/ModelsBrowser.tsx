@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronLeft, ChevronRight, Eye, LayoutGrid, List, Menu, PencilRuler, Ruler, Search } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -15,7 +15,9 @@ const PER_PAGE = 12;
 
 /** The models page: search, a filter panel (the kind of furniture) beside the results, sorted and shown as a
  * grid or a list; each piece opens in the editor ("Customise") or on its page ("Details"). */
-export function ModelsBrowser({ models, loaded, signedIn }: { models: CatalogModel[]; loaded: boolean; signedIn: boolean | null }) {
+export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: CatalogModel[]; loaded: boolean; signedIn: boolean | null;
+  /** Edit / remove, over the card's corner, for who may (ManageModel). */
+  manage?: (model: CatalogModel) => ReactNode }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [type, setType] = useState<string | null>(null);
@@ -135,7 +137,7 @@ export function ModelsBrowser({ models, loaded, signedIn }: { models: CatalogMod
             </p>
           ) : (
             <div className={view === "grid" ? "grid gap-5 sm:grid-cols-2 xl:grid-cols-3" : "flex flex-col gap-3"}>
-              {shown.map((m) => <ModelCard key={m.id} model={m} list={view === "list"} customise={editor(m.id)} />)}
+              {shown.map((m) => <ModelCard key={m.id} model={m} list={view === "list"} customise={editor(m.id)} manage={manage?.(m)} />)}
             </div>
           )}
           {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
@@ -146,7 +148,7 @@ export function ModelsBrowser({ models, loaded, signedIn }: { models: CatalogMod
 }
 
 /** One piece: its picture, name, kind and size (and price when listed); "Customise" opens it in the editor. */
-function ModelCard({ model, list, customise }: { model: CatalogModel; list: boolean; customise: string }) {
+function ModelCard({ model, list, customise, manage }: { model: CatalogModel; list: boolean; customise: string; manage?: ReactNode }) {
   const t = useT();
   const kind = FURNITURE_TYPES.find((o) => o.id === furnitureType(model))?.label;
   const size = model.width_m && model.height_m ? [model.width_m, model.height_m, model.depth_m].filter(Boolean).map(cm).join(" × ") : null;
@@ -156,10 +158,11 @@ function ModelCard({ model, list, customise }: { model: CatalogModel; list: bool
     <img src={model.thumbnail} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
   ) : <span className="flex size-full items-center justify-center text-xs text-slate-400">{t("No preview")}</span>;
   return (
-    <article className={`overflow-hidden rounded-[18px] border border-[#e8eaee] bg-white ${list ? "flex gap-4 p-3" : "flex flex-col"}`}>
+    <article className={`relative overflow-hidden rounded-[18px] border border-[#e8eaee] bg-white ${list ? "flex gap-4 p-3" : "flex flex-col"}`}>
+      {manage}
       <Link href={details} tabIndex={-1} aria-hidden className={`block shrink-0 overflow-hidden bg-[#f4f5f7] ${list ? "aspect-[4/3] w-32 rounded-xl sm:w-44" : "aspect-[4/3]"}`}>{picture}</Link>
       <div className={`flex min-w-0 flex-1 flex-col gap-2 ${list ? "justify-center" : "px-4 pb-4 pt-3.5"}`}>
-        <h3 className="truncate text-base font-semibold text-[#111827]"><Link href={details} className="hover:underline"><bdi>{model.title}</bdi></Link></h3>
+        <h3 className={`truncate text-base font-semibold text-[#111827] ${list && manage ? "pe-20" : ""}`}><Link href={details} className="hover:underline"><bdi>{model.title}</bdi></Link></h3>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-slate-500">
           <span className="truncate">{[kind ? t(kind) : null, model.company].filter(Boolean).join(" · ")}</span>
           {size && <span className="flex items-center gap-1.5"><Ruler className="size-4" aria-hidden /><bdi dir="ltr" className="tabular-nums">{size}</bdi> {t("cm")}</span>}

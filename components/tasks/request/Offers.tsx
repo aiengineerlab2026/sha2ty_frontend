@@ -10,7 +10,7 @@ import { PROVIDER } from "../BidComparison";
 
 /** The customer's offers: sort, pick some to compare, and one card per vendor with the terms that decide. */
 export function Offers({
-  bids, requested, profiles, chosen, unread, onChat, onView, onCompare,
+  bids, requested, profiles, chosen, unread, open, busy, onChat, onView, onChoose, onReject, onCompare,
 }: {
   bids: BidRow[]; // without withdrawn ones
   requested: number;
@@ -19,6 +19,11 @@ export function Offers({
   unread: (vendorId: string) => number;
   onChat: (vendorId: string) => void;
   onView: (bid: BidRow) => void;
+  /** The request still takes an answer: each waiting offer is accepted or rejected. */
+  open: boolean;
+  busy: boolean;
+  onChoose: (bid: BidRow) => void;
+  onReject: (bid: BidRow) => void;
   onCompare: (ids: string[]) => void;
 }) {
   const t = useT();
@@ -57,7 +62,8 @@ export function Offers({
       <ul className="space-y-3">
         {sorted.map((bid) => (
           <OfferCard key={bid.id} bid={bid} requested={requested} profile={profiles[bid.vendor_id] ?? null} chosen={bid.id === chosen} unread={unread(bid.vendor_id)}
-            picked={bids.length > 1 ? picked.includes(bid.id) : undefined} onPick={() => toggle(bid.id)} onChat={() => onChat(bid.vendor_id)} onView={() => onView(bid)} />
+            picked={bids.length > 1 ? picked.includes(bid.id) : undefined} onPick={() => toggle(bid.id)} onChat={() => onChat(bid.vendor_id)} onView={() => onView(bid)}
+            open={open} busy={busy} onChoose={() => onChoose(bid)} onReject={() => onReject(bid)} />
         ))}
       </ul>
     </section>
@@ -65,8 +71,9 @@ export function Offers({
 }
 
 /** One offer: who, the money, the time, the materials; the rest of the terms on demand. */
-function OfferCard({ bid, requested, profile, chosen, unread, picked, onPick, onChat, onView }: {
+function OfferCard({ bid, requested, profile, chosen, unread, picked, onPick, onChat, onView, open, busy, onChoose, onReject }: {
   bid: BidRow; requested: number; profile: VendorProfileData | null; chosen: boolean; unread: number; picked?: boolean; onPick: () => void; onChat: () => void; onView: () => void;
+  open: boolean; busy: boolean; onChoose: () => void; onReject: () => void;
 }) {
   const t = useT();
   const [more, setMore] = useState(false);
@@ -89,7 +96,7 @@ function OfferCard({ bid, requested, profile, chosen, unread, picked, onPick, on
           <div className="flex flex-wrap items-center gap-2">
             <Link dir="auto" href={`/vendors/${bid.vendor_id}`} className="truncate text-base font-bold text-brand-navy hover:underline">{name}</Link>
             {chosen && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800"><Check className="size-3" aria-hidden />{t("Selected")}</span>}
-            {bid.status === "rejected" && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">{t("Not selected")}</span>}
+            {bid.status === "rejected" && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">{t(open ? "Rejected" : "Not selected")}</span>}
           </div>
           <p className="mt-0.5 text-xs text-slate-500">
             {profile?.stats.rating != null ? <><Star className="inline size-3 -translate-y-px fill-brand-amber text-brand-amber" aria-hidden /> {profile.stats.rating.toFixed(1)} ({profile.stats.reviews}) · </> : <>{t("No reviews yet")} · </>}
@@ -138,7 +145,13 @@ function OfferCard({ bid, requested, profile, chosen, unread, picked, onPick, on
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-        <button type="button" onClick={onView} className="h-9 rounded-lg bg-brand-navy px-4 text-sm font-semibold text-white transition hover:bg-brand-navy/90">{t("View offer")}</button>
+        {open && bid.status === "submitted" && (
+          <>
+            <button type="button" disabled={busy} onClick={onChoose} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-amber px-4 text-sm font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-60"><Check className="size-4" aria-hidden />{t("Accept")}</button>
+            <button type="button" disabled={busy} onClick={onReject} className="h-9 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60">{t("Reject")}</button>
+          </>
+        )}
+        <button type="button" onClick={onView} className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-brand-navy transition hover:bg-slate-50">{t("View offer")}</button>
         <button type="button" onClick={onChat} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-brand-navy transition hover:bg-slate-50">
           <MessageSquare className="size-4" aria-hidden /> {t("Chat")}
           {unread > 0 && <span className="rounded-full bg-brand-amber px-1.5 text-[11px] text-brand-navy">{unread}</span>}

@@ -49,6 +49,7 @@ export interface TaskRow {
   service: string;
   description: string;
   location: string;
+  /** Only on older requests: customers no longer give a budget, the vendor's bid sets the price. */
   budget_max: number | null;
   status: TaskStatus;
   spec: {
@@ -127,7 +128,6 @@ export async function publishRoomRequest(input: {
   title: string;
   description: string;
   location: string;
-  budget_max: number | null;
   deadline: string | null;
   spec: TaskRow["spec"];
 }) {
@@ -137,7 +137,7 @@ export async function publishRoomRequest(input: {
   const { data, error } = await db
     .from("freelance_tasks")
     .insert({
-      plan_id: input.planId, title: input.title, description: input.description, location: input.location, budget_max: input.budget_max,
+      plan_id: input.planId, title: input.title, description: input.description, location: input.location,
       deadline: input.deadline, spec: { ...input.spec, audience: "open", vendor: null }, scope: "room", service: "furniture",
     })
     .select("id")
@@ -207,6 +207,9 @@ export interface RequestTarget {
   available: boolean;
 }
 
+/** The customer turns down one offer; the request stays open for the others. */
+export const rejectBid = (bidId: string) => backend<BidRow>(`/api/bids/${bidId}/reject`, { method: "POST" });
+
 /** Who a request for this design goes to: its original vendor only, or every vendor (Sha2ty's own models). */
 export const requestTarget = (designId: string) => backend<RequestTarget>(`/api/designs/${designId}/request-target`);
 
@@ -219,7 +222,6 @@ export interface CustomBrief {
   finish: string;
   description: string;
   location: string;
-  budget_max: number | null;
   deadline: string | null;
   images: string[];
   glb_url?: string | null;
@@ -229,7 +231,7 @@ export interface CustomBrief {
 export const createCustomRequest = (brief: CustomBrief) => backend<TaskRow>("/api/requests", { method: "POST", body: JSON.stringify(brief) });
 
 /** Ask vendors to make a saved customised model (its current version is frozen into the request). */
-export const requestImplementation = (designId: string, body: { description: string; location: string; budget_max: number | null; deadline: string | null; part_ids: string[] | null; quantity?: number; views?: RequestViews }) =>
+export const requestImplementation = (designId: string, body: { description: string; location: string; deadline: string | null; part_ids: string[] | null; quantity?: number; views?: RequestViews }) =>
   backend<TaskRow>(`/api/designs/${designId}/request`, { method: "POST", body: JSON.stringify(body) });
 
 /** The closed / opened pictures of the saved model and its measured parts, for the request report's

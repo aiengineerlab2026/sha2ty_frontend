@@ -6,13 +6,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, LayoutGrid, Loader2, Plus, Trash2 } from "lucide-react";
+import { Eye, LayoutGrid, Loader2, Plus } from "lucide-react";
+import { CARD_ICON, ManageRoom } from "./ManageRoom";
 import { AddFurniture } from "./AddFurniture";
 import { ADD_ROOM, Header } from "@/components/shatably/Header";
 import { useT } from "@/lib/i18n";
 import { authSession } from "@/lib/auth/client";
 import { apiFetch } from "@/lib/api";
-import { ROOM_TYPES, ROOM_TYPE_LABEL, deleteCollection, myCollections, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
+import { ROOM_TYPES, ROOM_TYPE_LABEL, myCollections, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
 
 export function CollectionsPage() {
   const t = useT();
@@ -72,6 +73,11 @@ export function CollectionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addParam, admin, signedIn]);
 
+  const removed = admin ? (id: string) => {
+    setMine((list) => list.filter((x) => x.id !== id));
+    setShown((list) => list?.filter((x) => x.id !== id) ?? list);
+  } : undefined;
+
   return (
     <>
       <Header />
@@ -98,18 +104,12 @@ export function CollectionsPage() {
         </div>
         {error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{t(error)}</p>}
         {!shown ? <Loader2 className="mx-auto mt-16 size-6 animate-spin text-slate-400" /> : (
-          <Grid list={shown && shown.filter((c) => !mine.some((m) => m.id === c.id))} empty={mine.length ? "" : t("No room collections here yet.")} editable={new Set(mine.map((c) => c.id))} />
+          <Grid list={shown && shown.filter((c) => !mine.some((m) => m.id === c.id))} empty={mine.length ? "" : t("No room collections here yet.")} editable={new Set(mine.map((c) => c.id))} onRemoved={removed} />
         )}
         {mine.length > 0 && (
           <section className="mt-12">
             <h2 className="text-lg font-bold text-brand-navy">{t("My room collections")}</h2>
-            <Grid list={mine} empty="" editable={new Set(mine.map((c) => c.id))} onRemove={(c) => {
-              if (!window.confirm(t("Remove “{name}”? It leaves your room collections (published, it leaves the catalogue too).", { name: c.name }))) return;
-              deleteCollection(c.id).then(() => {
-                setMine((list) => list.filter((x) => x.id !== c.id));
-                setShown((list) => list?.filter((x) => x.id !== c.id) ?? list);
-              }, (e: Error) => setError(e.message));
-            }} />
+            <Grid list={mine} empty="" editable={new Set(mine.map((c) => c.id))} onRemoved={removed} />
           </section>
         )}
       </main>
@@ -120,34 +120,21 @@ export function CollectionsPage() {
 
 /** `editable`: the user's own collections (an admin's, made as the Sha2ty account): a click opens the room in the
  * planner to edit, the eye its page (photos, publishing). Others open the room's page, where it is customised.
- * `onRemove`: a Remove button on each. */
-function Grid({ list, empty, editable, onRemove }: { list: Collection[]; empty: string; editable?: Set<string>; onRemove?: (c: Collection) => void }) {
+ * `onRemoved`: given to admins, who get Edit and Remove on every room. */
+function Grid({ list, empty, editable, onRemoved }: { list: Collection[]; empty: string; editable?: Set<string>; onRemoved?: (id: string) => void }) {
   const t = useT();
-  const router = useRouter();
   const editor = (c: Collection) => (editable?.has(c.id) && c.plan_id ? `/plan?plan=${c.plan_id}&collection=${c.id}` : null);
   if (!list.length) return empty ? <p className="mt-10 text-center text-sm text-slate-500">{empty}</p> : null;
   return (
     <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {list.map((c) => (
-        <Link key={c.id} href={editor(c) ?? `/collections/${c.id}`} className="group relative overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200 transition hover:shadow-md">
-          {(editor(c) || onRemove) && (
-            <div className="absolute end-2 top-2 z-10 flex gap-1.5">
-              {editor(c) && (
-                <button type="button" aria-label={t("View collection")} title={t("View collection")}
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.push(`/collections/${c.id}`); }}
-                  className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-brand-navy shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50">
-                  <Eye className="size-4" aria-hidden />
-                </button>
-              )}
-              {onRemove && (
-                <button type="button" aria-label={t("Remove {name}", { name: c.name })} title={t("Remove")}
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRemove(c); }}
-                  className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/95 text-red-600 shadow-sm ring-1 ring-slate-200 transition hover:bg-red-50">
-                  <Trash2 className="size-4" aria-hidden />
-                </button>
-              )}
-            </div>
-          )}
+        <div key={c.id} className="relative grid">
+        {onRemoved && (
+          <ManageRoom room={c} onRemoved={() => onRemoved(c.id)}>
+            {editor(c) && <Link href={`/collections/${c.id}`} aria-label={t("View collection")} title={t("View collection")} className={CARD_ICON}><Eye className="size-4" aria-hidden /></Link>}
+          </ManageRoom>
+        )}
+        <Link href={editor(c) ?? `/collections/${c.id}`} className="group overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200 transition hover:shadow-md">
           <div className="flex aspect-[4/3] items-center justify-center bg-slate-100">
             {c.thumbnail_url ? <img src={c.thumbnail_url} alt="" className="size-full object-cover" /> : <LayoutGrid className="size-10 text-slate-300" aria-hidden />}
           </div>
@@ -160,6 +147,7 @@ function Grid({ list, empty, editable, onRemove }: { list: Collection[]; empty: 
             </p>
           </div>
         </Link>
+        </div>
       ))}
     </div>
   );

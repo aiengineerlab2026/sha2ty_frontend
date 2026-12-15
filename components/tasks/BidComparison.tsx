@@ -12,7 +12,7 @@ import { bidInitial, bidTotals, type BidRow, type TaskRow, type VendorProfileDat
  * total and the fastest delivery are marked, never named the best. Once a vendor is chosen their bid comes first and
  * the others read "Not selected". Choosing goes through the parent's AcceptDialog (one confirmation everywhere). */
 export function BidComparison({
-  task, bids, profiles, busy, unread, onChat, onChoose, actions,
+  task, bids, profiles, busy, unread, onChat, onChoose, onReject, actions,
 }: {
   task: TaskRow;
   bids: BidRow[];
@@ -21,6 +21,7 @@ export function BidComparison({
   unread: (vendorId: string) => number;
   onChat: (vendorId: string) => void;
   onChoose: (bid: BidRow) => void;
+  onReject: (bid: BidRow) => void;
   /** Beside the title (e.g. "Close"). */
   actions?: ReactNode;
 }) {
@@ -134,7 +135,7 @@ export function BidComparison({
                       {b.id === task.awarded_bid_id ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800"><Check className="size-3" aria-hidden />{t("Selected")}</span>
                       ) : b.status === "rejected" ? (
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">{t("Not selected")}</span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">{t(open ? "Rejected" : "Not selected")}</span>
                       ) : null}
                     </div>
                   </th>
@@ -157,8 +158,11 @@ export function BidComparison({
                     <div className="flex flex-wrap gap-2">
                       {open && b.status === "submitted" && (
                         <button type="button" disabled={busy} onClick={() => onChoose(b)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-amber px-3 text-xs font-semibold text-brand-navy transition hover:bg-[#e8952a] disabled:opacity-60">
-                          <Check className="size-3.5" aria-hidden /> {t("Choose this vendor")}
+                          <Check className="size-3.5" aria-hidden /> {t("Accept")}
                         </button>
+                      )}
+                      {open && b.status === "submitted" && (
+                        <button type="button" disabled={busy} onClick={() => onReject(b)} className="inline-flex h-9 items-center rounded-xl border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60">{t("Reject")}</button>
                       )}
                       <button type="button" onClick={() => onChat(b.vendor_id)} className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-brand-navy transition hover:bg-slate-50">
                         <MessageSquare className="size-3.5" aria-hidden /> {t("Chat")}

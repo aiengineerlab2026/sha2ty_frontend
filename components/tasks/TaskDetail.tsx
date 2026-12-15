@@ -12,7 +12,7 @@ import { authSession } from "@/lib/auth/client";
 import { formatPrice, sortOffers } from "@/lib/plan/pricing";
 import { supabase } from "@/lib/supabase/client";
 import {
-  acceptBid, advanceTask, bidTotals, cancelTask, listProposals, loadTask, myReview, onMessages, reviewVendor, reviseBid, taskMessages, vendorProfile,
+  acceptBid, advanceTask, bidTotals, cancelTask, listProposals, loadTask, myReview, onMessages, rejectBid, reviewVendor, reviseBid, taskMessages, vendorProfile,
   type BidRow, type Message, type Proposal, type RequestViews, type TaskRow, type VendorProfileData,
 } from "@/lib/tasks";
 import type { VendorProfile } from "@/lib/vendor/types";
@@ -196,6 +196,7 @@ export function TaskDetail({ id }: { id: string }) {
   const name = (vendorId: string) => profiles[vendorId]?.vendor.name ?? t("Vendor");
   // Offers by the whole request's total (per-piece quotes and other quantities compare fairly); withdrawn ones hidden.
   const shownBids = sortOffers(bids.filter((b) => b.status !== "withdrawn"), "price", requested, (v) => profiles[v]?.stats.rating ?? null, task?.awarded_bid_id ?? null);
+  const waiting = open ? shownBids.filter((b) => b.status === "submitted") : shownBids; // rejected ones stay listed, not counted
   // Vendors who asked something without bidding (yet): the customer sees and answers them too.
   const askers = [...new Set(messages.filter((m) => m.sender_id === m.vendor_id).map((m) => m.vendor_id))].filter((v) => !bids.some((b) => b.vendor_id === v));
   const canAnswer = (vendorId: string) => bids.some((b) => b.vendor_id === vendorId) || messages.some((m) => m.vendor_id === vendorId && m.sender_id === vendorId);
@@ -221,6 +222,11 @@ export function TaskDetail({ id }: { id: string }) {
     setOffer(null);
     setChoosing(bid);
   };
+  const reject = (bid: BidRow) => {
+    if (!window.confirm(t("Reject the offer from {name}? They cannot send another one for this request.", { name: name(bid.vendor_id) }))) return;
+    setOffer(null);
+    void act(() => rejectBid(bid.id));
+  };
   // The dialog closes only once the vendor is chosen; a failure stays in it, with the error.
   const accept = async (bid: BidRow) => {
     if (await act(() => acceptBid(bid.id))) {
@@ -242,8 +248,8 @@ export function TaskDetail({ id }: { id: string }) {
           : summary.customer_next ? { text: t(NEXT[summary.customer_next] ?? summary.customer_next), action: { label: t(NEXT_SHORT[summary.customer_next] ?? "Continue"), run: () => go("implementation") } }
           : { text: t("Nothing to do now: waiting for the vendor.") }
         : open
-          ? shownBids.length
-            ? { text: t("{n} offers in: compare them and choose a vendor.", { n: shownBids.length }), action: shownBids.length > 1 ? { label: t("Compare offers"), run: () => { setTab("offers"); setComparing(shownBids.map((b) => b.id)); } } : { label: t("View the offer"), run: () => setOffer(shownBids[0]) } }
+          ? waiting.length
+            ? { text: t("{n} offers in: accept one, or reject those that do not suit you.", { n: waiting.length }), action: waiting.length > 1 ? { label: t("Compare offers"), run: () => { setTab("offers"); setComparing(waiting.map((b) => b.id)); } } : { label: t("View the offer"), run: () => setOffer(waiting[0]) } }
             : { text: task.spec.design ? t("Vendors see your design and send bids. Nothing is decided until you choose one.") : t("Vendors see your request and send bids. Nothing is decided until you choose one.") }
           : task.status === "in_progress" && !agreed
             ? { text: t("Being made. Confirm when the work is finished."), action: { label: t("Mark as completed"), run: () => window.confirm(t("Confirm the work is finished?")) && void act(() => advanceTask(task.id, "completed")) } }
@@ -258,11 +264,11 @@ export function TaskDetail({ id }: { id: string }) {
           : hiredMe
             ? task.status === "awarded" ? { text: t("You were chosen. Start the work when ready."), action: { label: t("Start work"), run: () => void act(() => advanceTask(task.id, "in_progress")) } } : { text: t("Share progress photos in the chat. The customer marks the work completed.") }
             : open
-              ? myBid && myBid.status === "submitted" ? { text: t("Your bid is with the customer. You can change it until they choose a vendor."), action: { label: t("Update your bid"), run: () => setBidOpen(true) } } : { text: t("Open: send an offer or ask a question."), action: { label: t("Place a bid"), run: () => setBidOpen(true) } }
+              ? myBid?.status === "rejected" ? { text: t("The customer rejected your offer.") } : myBid && myBid.status === "submitted" ? { text: t("Your bid is with the customer. You can change it until they choose a vendor."), action: { label: t("Update your bid"), run: () => setBidOpen(true) } } : { text: t("Open: send an offer or ask a question."), action: { label: t("Place a bid"), run: () => setBidOpen(true) } }
               : { text: t(myBid?.status === "rejected" ? "The customer chose another vendor." : "This request is closed: it no longer takes bids.") }
         : { text: t("Log in to bid or chat.") };
   // The status card's headline: the state in a few words.
-  const headline = mine && open ? (shownBids.length ? t("{n} offers received", { n: shownBids.length }) : t("Waiting for offers"))
+  const headline = mine && open ? (waiting.length ? t("{n} offers received", { n: waiting.length }) : t("Waiting for offers"))
     : t(agreed && summary && summary.status === "active" ? MILESTONE_TITLE[summary.milestone] : STATUS[task?.status ?? "published"]);
 
   // Secondary and destructive actions, out of the way.
@@ -301,21 +307,21 @@ export function TaskDetail({ id }: { id: string }) {
     ...(pieces.length ? [{ label: t("Pieces"), value: String(pieces.reduce((n, p) => n + p.ids.length, 0)) }] : []),
   ] : [];
   // 1 posted · 2 receiving bids · 3 choose an offer · 4 in production · 5 delivered (6: all done).
-  const progress = !task ? 1 : completed ? 6 : task.status === "awarded" || task.status === "in_progress" || agreed ? 4 : shownBids.length ? 3 : 2;
+  const progress = !task ? 1 : completed ? 6 : task.status === "awarded" || task.status === "in_progress" || agreed ? 4 : waiting.length ? 3 : 2;
 
   // The one figure that matters now, beside the status: offers in, the vendor's bid, the agreement, unread messages.
   const count = !task ? null
     : hired && party ? { label: mine ? t("Your vendor") : t("Your agreement"), value: formatPrice(bidTotals(hired, requested).total), sub: mine ? name(hired.vendor_id) : t("{n} days", { n: hired.days }),
       link: agreed ? { label: t("Implementation"), run: () => go("implementation") } : { label: t("Messages"), run: () => openChat(hired.vendor_id) } }
-    : mine ? { label: t("Offers received"), value: String(shownBids.length), sub: shownBids.length ? t("Compare the terms, then choose a vendor.") : t("Offers appear here as soon as they arrive."),
+    : mine ? { label: t("Offers received"), value: String(waiting.length), sub: waiting.length ? t("Compare the terms, then choose a vendor.") : t("Offers appear here as soon as they arrive."),
       link: shownBids.length ? { label: t("View offers"), run: () => go("offers") } : contacts.length ? { label: t("Open messages"), run: () => go("messages") } : undefined }
-    : vendor && myBid && open ? { label: t("Your bid"), value: formatPrice(bidTotals(myBid, requested).total), sub: t("{n} days", { n: myBid.days }), link: { label: t("Edit"), run: () => setBidOpen(true) } }
+    : vendor && myBid && open && myBid.status !== "rejected" ? { label: t("Your bid"), value: formatPrice(bidTotals(myBid, requested).total), sub: t("{n} days", { n: myBid.days }), link: { label: t("Edit"), run: () => setBidOpen(true) } }
     : me && vendor ? { label: t("Messages"), value: String(unreadAll), sub: t("Unread messages"), link: { label: t("Open messages"), run: () => go("messages") } }
     : null;
 
   const tabs: TabItem<Tab>[] = !task ? [] : [
     { id: "overview", label: t("Overview") },
-    ...(mine ? [{ id: "offers" as const, label: t("Offers"), badge: shownBids.length }] : []),
+    ...(mine ? [{ id: "offers" as const, label: t("Offers"), badge: waiting.length }] : []),
     ...(me && (mine || vendor) ? [{ id: "messages" as const, label: t("Messages"), badge: unreadAll || undefined, alert: unreadAll > 0 }] : []),
     ...(agreed && party && hired ? [{ id: "implementation" as const, label: t("Implementation"), alert: Boolean(summary?.status === "active" && (mine ? summary.customer_next : summary.vendor_next)) }] : []),
   ];
@@ -360,7 +366,7 @@ export function TaskDetail({ id }: { id: string }) {
 
             {comparing ? (
               // Side by side, the page's full width: the chosen ones (or all), choosing through the one confirmation.
-              <BidComparison task={task} bids={bids.filter((b) => comparing.includes(b.id))} profiles={profiles} busy={busy} unread={unreadOf} onChat={openChat} onChoose={choose}
+              <BidComparison task={task} bids={bids.filter((b) => comparing.includes(b.id))} profiles={profiles} busy={busy} unread={unreadOf} onChat={openChat} onChoose={choose} onReject={reject}
                 actions={<button type="button" onClick={() => setComparing(null)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-brand-navy hover:bg-slate-50"><X className="size-4" aria-hidden />{t("Close comparison")}</button>} />
             ) : current === "overview" ? (
               <div role="tabpanel" className="space-y-5">
@@ -445,7 +451,8 @@ export function TaskDetail({ id }: { id: string }) {
               <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]">
                 <div role="tabpanel" className="min-w-0 space-y-5">
                   {current === "offers" && mine && (
-                    <Offers bids={shownBids} requested={requested} profiles={profiles} chosen={task.awarded_bid_id} unread={unreadOf} onChat={openChat} onView={setOffer} onCompare={setComparing} />
+                    <Offers bids={shownBids} requested={requested} profiles={profiles} chosen={task.awarded_bid_id} unread={unreadOf} onChat={openChat} onView={setOffer} onCompare={setComparing}
+                      open={Boolean(open)} busy={busy} onChoose={choose} onReject={reject} />
                   )}
                   {current === "messages" && me && (
                     <Messages taskId={task.id} me={me} contacts={contacts} current={customerThread} onPick={setChatWith} name={name} chosenVendor={hired?.vendor_id ?? null}
@@ -466,7 +473,7 @@ export function TaskDetail({ id }: { id: string }) {
                         title={mine ? t("Your vendor") : t("Your agreement")} onChat={mine ? () => openChat(hired.vendor_id) : undefined} />
                     </MobileFold>
                   )}
-                  {vendor && !mine && open && myBid && <MyBidSummary bid={myBid} requested={requested} onEdit={() => setBidOpen(true)} />}
+                  {vendor && !mine && open && myBid && myBid.status !== "rejected" && <MyBidSummary bid={myBid} requested={requested} onEdit={() => setBidOpen(true)} />}
                   {vendor && !mine && !open && !(hiredMe && agreed) && <VendorBid task={task} bid={myBid} vendorId={vendor.id} busy={busy} act={act} />}
                   {design && (
                     <MobileFold title={t("The requested model")}>
@@ -513,8 +520,11 @@ export function TaskDetail({ id }: { id: string }) {
                     <DialogFooter className="gap-2">
                       <button type="button" onClick={() => { const v = offer.vendor_id; setOffer(null); openChat(v); }} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-brand-navy"><MessageSquare className="size-4" aria-hidden />{t("Chat")}</button>
                       {open && offer.status === "submitted" && (
+                        <button type="button" disabled={busy} onClick={() => reject(offer)} className="h-10 rounded-lg border border-red-200 px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60">{t("Reject")}</button>
+                      )}
+                      {open && offer.status === "submitted" && (
                         <button type="button" disabled={busy} onClick={() => choose(offer)} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-brand-amber px-5 text-sm font-bold text-brand-navy disabled:opacity-60">
-                          <Check className="size-4" aria-hidden />{t("Choose this vendor")}
+                          <Check className="size-4" aria-hidden />{t("Accept")}
                         </button>
                       )}
                     </DialogFooter>

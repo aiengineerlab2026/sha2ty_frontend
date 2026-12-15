@@ -3,7 +3,7 @@
 import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Box, ChevronDown, Download, FileBox, FileText, Focus, Loader2, RotateCw, Ruler, Save, Shapes, Square, Tag, Trees } from "lucide-react";
+import { ArrowLeft, Box, ChevronDown, ClipboardPaste, Download, FileBox, FileText, Focus, ImagePlus, Loader2, RotateCw, Ruler, Save, Shapes, Square, Tag, Trees } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Header } from "@/components/shatably/Header";
@@ -15,7 +15,7 @@ import { Dimensions, metersToInput, numberOrNull } from "./Dimensions";
 import { PriceField, priceOrNull } from "./PriceField";
 import { WoodsField } from "./WoodsField";
 import { CategoryPicker } from "./CategoryPicker";
-import { VariantsEditor } from "./VariantsEditor";
+import { clipboardImages, VariantsEditor } from "./VariantsEditor";
 import { ShapeField, type ModelShape } from "./ShapeField";
 import { categoryOf, FURNITURE_TYPES, furnitureType, LIGHTING_TYPES, type ModelCategory } from "@/lib/plan/categories";
 import type { ModelStateName, ModelStates, PriceUnit } from "@/lib/vendor/types";
@@ -39,6 +39,66 @@ function LoadingViewer() {
   return <div className="flex h-[min(70vh,640px)] items-center justify-center rounded-2xl bg-brand-navy text-sm text-slate-400">{t("Loading viewer…")}</div>;
 }
 
+/** The listing's main picture: the vendor's own, else the render of the 3D model. Put on the listing by Save changes. */
+function MainImageField({ value, automatic, onChange, upload }: { value: string | null; automatic: string | null; onChange: (url: string | null) => void; upload: (file: File) => Promise<string> }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shown = value ?? automatic;
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await upload(file));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const paste = async () => {
+    setError(null);
+    let files: File[];
+    try {
+      files = await clipboardImages();
+    } catch {
+      setError(t("Browser blocked clipboard access. Use Upload image instead."));
+      return;
+    }
+    if (files.length) await pick(files[0]);
+    else setError(t("No image on the clipboard. Copy an image first."));
+  };
+  return (
+    <div className="space-y-2">
+      <span className="text-sm font-medium">{t("Main image")}</span>
+      <div className="flex items-center gap-3">
+        <div className="flex h-24 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200">
+          {shown ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={shown} alt={t("Main image")} className="size-full object-cover" />
+          ) : (
+            <ImagePlus className="size-5 text-slate-400" aria-hidden />
+          )}
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-brand-navy hover:border-brand-amber has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-amber">
+            {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ImagePlus className="size-3.5" aria-hidden />}
+            {t(value ? "Replace image" : "Upload image")}
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          <button type="button" disabled={busy} onClick={() => void paste()} className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-brand-navy disabled:opacity-60">
+            <ClipboardPaste className="size-3.5" aria-hidden /> {t("Paste image from clipboard")}
+          </button>
+          {value && <button type="button" disabled={busy} onClick={() => onChange(null)} className="block text-xs font-medium text-slate-500 hover:text-red-600">{t("Use the 3D model's picture")}</button>}
+          <p className="text-xs text-slate-500">{t("Shown first in the model list and on the product page. Save changes to apply it.")}</p>
+        </div>
+      </div>
+      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    </div>
+  );
+}
+
 export function ModelDetail({ id }: { id: string }) {
   const t = useT();
   const [vendor, setVendor] = useState<VendorProfile | null>(null);
@@ -57,6 +117,7 @@ export function ModelDetail({ id }: { id: string }) {
   const [lightKind, setLightKind] = useState<string>(""); // lights only: which kind (models.lighting_type)
   const [listed, setListed] = useState(true);
   const [days, setDays] = useState(""); // usual production time (supabase/custom_requests.sql)
+  const [mainImage, setMainImage] = useState<string | null>(null); // supabase/model_main_image.sql
   const [woods, setWoods] = useState<string[] | null>(null);
   const [shape, setShape] = useState<ModelShape>("straight");
   const [length2, setLength2] = useState("");
@@ -154,6 +215,7 @@ export function ModelDetail({ id }: { id: string }) {
         setLightKind(next.lighting_type ?? "");
         setListed(next.listed !== false);
         setDays(next.production_days ? String(next.production_days) : "");
+        setMainImage(next.main_image_url ?? null);
         setWoods(next.woods ?? null);
         setShape(next.shape ?? "straight");
         setLength2(metersToInput(next.length2_m));
@@ -210,6 +272,8 @@ export function ModelDetail({ id }: { id: string }) {
           ...(model.status === "draft" && (model.glb_url || newFile.glb_url) ? { status: "ready" } : {}),
           // Only when changed: saving keeps working before custom_requests.sql adds the column.
           ...((Number(days) || null) !== (model.production_days ?? null) ? { production_days: Math.min(365, Math.max(1, Math.round(Number(days)))) || null } : {}),
+          // Only when changed: saving keeps working before model_main_image.sql adds the column.
+          ...(mainImage !== (model.main_image_url ?? null) ? { main_image_url: mainImage } : {}),
           shape,
           length2_m: shape === "straight" ? null : numberOrNull(length2),
           updated_at: new Date().toISOString(),
@@ -226,7 +290,7 @@ export function ModelDetail({ id }: { id: string }) {
         return;
       }
       if (structural) structuralEditor.current?.markClean?.();
-      setModel({ ...model, ...(model.status === "draft" && (model.glb_url || replaced) ? { status: "ready" } : {}), furniture_type: kind, listed, production_days: Number(days) || null, ...newFile, ...(materials?.fields ?? {}), ...(structural ?? {}), ...(states ? { states } : {}), woods: vendor?.platform ? null : woods, title: title.trim() || model.title } as CatalogModel);
+      setModel({ ...model, ...(model.status === "draft" && (model.glb_url || replaced) ? { status: "ready" } : {}), furniture_type: kind, listed, main_image_url: mainImage, production_days: Number(days) || null, ...newFile, ...(materials?.fields ?? {}), ...(structural ?? {}), ...(states ? { states } : {}), woods: vendor?.platform ? null : woods, title: title.trim() || model.title } as CatalogModel);
       setReplaced(null);
       if (materials?.thumbnailError) {
         setError(t("Saved, but the model image could not be updated ({error}). The previous image is kept; save again to retry.", { error: materials.thumbnailError }));
@@ -295,6 +359,7 @@ export function ModelDetail({ id }: { id: string }) {
       </Card>
       <Card title={t("Price & variants")} icon={<Tag className="size-4" aria-hidden />}>
         <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />
+        {vendor && <MainImageField value={mainImage} automatic={model.thumbnail_url ?? null} onChange={setMainImage} upload={(file) => uploadPublicFile(vendor.id, file, `${model.id}/main`)} />}
         {/* Changes to variants save immediately (add / remove one / remove all). */}
         <VariantsEditor kind="model" itemId={model.id} vendorId={vendor?.id} />
       </Card>

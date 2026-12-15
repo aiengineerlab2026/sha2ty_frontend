@@ -60,6 +60,8 @@ export interface CatalogModel {
   material_edits?: Record<string, import("./parts").MaterialEdit> | null;
   /** The vendor's original photo; never replaced by a render. */
   source_image_url: string | null;
+  /** The vendor's pick for the lists and the product page (model_main_image.sql); null: the render below. */
+  main_image_url?: string | null;
   /** Render of the saved 3D model (model_thumbnail.sql); shown in listings before the photo. */
   thumbnail_url?: string | null;
   /** Save counter: glb_url and thumbnail_url are written together under one version. */

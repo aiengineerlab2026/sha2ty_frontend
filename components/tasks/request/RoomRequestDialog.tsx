@@ -9,7 +9,7 @@ import { planCost } from "@/lib/plan/pricing";
 import { publishRoomRequest } from "@/lib/tasks";
 import type { PlacedItem, PlanGeometry } from "@/lib/plan/types";
 
-/** "Request offers" for a customer's room: a few words, where, budget and date; then the room is saved and published
+/** "Request offers" for a customer's room: a few words, where and the date; then the room is saved and published
  * as an open request every approved vendor can bid on. `save` stores the room and returns its plan id. */
 export function RoomRequestDialog({ open, onOpenChange, name, geometry, items, save }: {
   open: boolean;
@@ -23,7 +23,6 @@ export function RoomRequestDialog({ open, onOpenChange, name, geometry, items, s
   const router = useRouter();
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
-  const [budget, setBudget] = useState("");
   const [deadline, setDeadline] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +38,7 @@ export function RoomRequestDialog({ open, onOpenChange, name, geometry, items, s
       const cost = planCost(geometry, items);
       const id = await publishRoomRequest({
         planId, title: name, description: description.trim(), location: location.trim(),
-        budget_max: Number(budget) > 0 ? Number(budget) : null, deadline: deadline || null,
+        deadline: deadline || null,
         spec: {
           lines: cost.lines.map(({ name: line, quantity, unit, price, total }) => ({ name: line, quantity, unit, price, total })),
           total: cost.total,
@@ -66,10 +65,8 @@ export function RoomRequestDialog({ open, onOpenChange, name, geometry, items, s
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} placeholder={t("Materials, colours, delivery, installation…")} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-amber focus:ring-2 focus:ring-brand-amber/20" />
           </label>
           <label className="block text-sm text-slate-700">{t("Location")}<input required value={location} maxLength={200} onChange={(e) => setLocation(e.target.value)} placeholder={t("e.g. New Cairo")} className={field} /></label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm text-slate-700">{t("Budget (EGP, optional)")}<input type="number" min="0" step="any" value={budget} onChange={(e) => setBudget(e.target.value)} className={field} /></label>
-            <label className="block text-sm text-slate-700">{t("Needed by (optional)")}<input type="date" min={new Date().toISOString().slice(0, 10)} value={deadline} onChange={(e) => setDeadline(e.target.value)} className={field} /></label>
-          </div>
+          <label className="block text-sm text-slate-700">{t("Needed by (optional)")}<input type="date" min={new Date().toISOString().slice(0, 10)} value={deadline} onChange={(e) => setDeadline(e.target.value)} className={field} /></label>
+          <p className="text-xs text-slate-500">{t("Vendors set the price in their offers. You accept or reject each one.")}</p>
           {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           <button type="submit" disabled={busy || !pieces.length} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-semibold text-white disabled:opacity-60">
             {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />} {t("Publish request")}
