@@ -4,20 +4,19 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronLeft, ChevronRight, Eye, LayoutGrid, List, Menu, PencilRuler, Ruler, Search } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { cm } from "@/lib/designs/resize";
-import { FURNITURE_TYPES, furnitureType } from "@/lib/plan/categories";
+import { BROWSE_TYPES, filterRows, ofType, pieceFacts, type Piece } from "@/lib/collections/browse";
+import { furnitureType } from "@/lib/plan/categories";
 import { formatPrice } from "@/lib/plan/pricing";
-import type { CatalogModel } from "@/lib/plan/types";
 import { RequestCustomLink } from "@/components/tasks/CustomRequest";
 
 type Sort = "default" | "price_up" | "price_down" | "name";
 const PER_PAGE = 12;
 
-/** The models page: search, a filter panel (the kind of furniture) beside the results, sorted and shown as a
+/** The models page (furnished rooms are listed with the models): search, a filter panel (the kind of furniture) beside the results, sorted and shown as a
  * grid or a list; each piece opens in the editor ("Customise") or on its page ("Details"). */
-export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: CatalogModel[]; loaded: boolean; signedIn: boolean | null;
-  /** Edit / remove, over the card's corner, for who may (ManageModel). */
-  manage?: (model: CatalogModel) => ReactNode }) {
+export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Piece[]; loaded: boolean; signedIn: boolean | null;
+  /** Edit / remove, over the card's corner, for who may (ManageModel, ManageRoom). */
+  manage?: (piece: Piece) => ReactNode }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [type, setType] = useState<string | null>(null);
@@ -30,11 +29,11 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
 
   const words = query.trim().toLowerCase();
   // A word naming a kind of furniture finds it in either language ("chair" finds "كرسي …").
-  const wordType = words ? FURNITURE_TYPES.find((option) => option.words.test(words))?.id : undefined;
-  const matches = (m: CatalogModel) => !words || `${m.title} ${m.company ?? ""}`.toLowerCase().includes(words) || (wordType != null && furnitureType(m) === wordType);
-  const listed = models.filter((m) => matches(m) && (!type || furnitureType(m) === type));
+  const wordTypes = words ? BROWSE_TYPES.filter((option) => option.words.test(words)).map((option) => option.id) : [];
+  const matches = (m: Piece) => !words || `${m.title} ${m.company ?? ""} ${m.room?.room_type.replace("_", " ") ?? ""}`.toLowerCase().includes(words) || wordTypes.includes(furnitureType(m) ?? "");
+  const listed = models.filter((m) => matches(m) && (!type || ofType(m, type)));
   // Unpriced pieces (quote on request) go last when sorting by price.
-  const price = (m: CatalogModel, dir: 1 | -1) => (m.price == null ? Infinity : dir * m.price);
+  const price = (m: Piece, dir: 1 | -1) => (m.price == null ? Infinity : dir * m.price);
   const sorted = sort === "default" ? listed : [...listed].sort((a, b) =>
     sort === "name" ? a.title.localeCompare(b.title) : price(a, sort === "price_up" ? 1 : -1) - price(b, sort === "price_up" ? 1 : -1));
   const filtering = Boolean(words || type);
@@ -48,7 +47,6 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
     setPaging({ key, page: n });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const counts = (id: string) => models.filter((m) => furnitureType(m) === id).length;
   const editor = (id: string) => { const target = `/designs/new?model=${encodeURIComponent(id)}`; return signedIn === false ? `/login?next=${encodeURIComponent(target)}` : target; };
 
   return (
@@ -82,11 +80,11 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
               <summary className="flex h-12 cursor-pointer list-none items-center justify-between text-sm font-semibold [&::-webkit-details-marker]:hidden">{t("Category")}<ChevronDown className="size-4 text-slate-400 transition group-open:rotate-180" aria-hidden /></summary>
               <div className="flex flex-col gap-1 pb-3">
               <div role="radiogroup" aria-label={t("Category")}>
-              {[{ id: null as string | null, label: "All" }, ...FURNITURE_TYPES].filter((o) => o.id !== "other").map((o) => (
-                <label key={o.label} className="flex h-10 cursor-pointer items-center gap-2.5 text-[15px]">
+              {[{ id: null as string | null, label: "All", sub: false, n: 0 }, ...filterRows(models)].map((o) => (
+                <label key={o.label} className={`flex cursor-pointer items-center gap-2.5 ${o.sub ? "h-9 ps-7 text-sm text-slate-600" : "h-10 text-[15px]"}`}>
                   <input type="radio" name="category" checked={type === o.id} onChange={() => setType(o.id)} className="size-[18px] accent-brand-navy" />
                   <span className="flex-1">{t(o.label)}</span>
-                  {o.id && counts(o.id) > 0 && <span className="text-[13px] tabular-nums text-slate-500">{counts(o.id)}</span>}
+                  {o.n > 0 && <span className="text-[13px] tabular-nums text-slate-500">{o.n}</span>}
                 </label>
               ))}
               </div>
@@ -97,7 +95,7 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
           <div className="hidden flex-col gap-2.5 rounded-[18px] bg-brand-navy p-5 text-white lg:flex">
             <span className="flex size-11 items-center justify-center rounded-xl bg-brand-amber/15 text-brand-amber"><PencilRuler className="size-5" aria-hidden /></span>
             <span className="text-[17px] font-semibold">{t("Can’t find what you need, or need a different size?")}</span>
-            <RequestCustomLink type={type} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-amber text-[15px] font-semibold text-brand-navy hover:bg-[#e8952a]">
+            <RequestCustomLink type={type?.startsWith("rooms") ? null : type} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-amber text-[15px] font-semibold text-brand-navy hover:bg-[#e8952a]">
               {t("Request a custom piece")}
             </RequestCustomLink>
           </div>
@@ -105,7 +103,7 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
 
         <div className="flex min-w-0 flex-1 flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[15px] text-slate-700">{t("{n} models", { n: sorted.length })}</span>
+            <span className="text-[15px] text-slate-700">{t("{n} pieces", { n: sorted.length })}</span>
             <div className="flex items-center gap-2">
               <label className="relative flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white ps-3.5 pe-9 text-sm">
                 <span className="text-slate-500">{t("Sort:")}</span>
@@ -148,11 +146,9 @@ export function ModelsBrowser({ models, loaded, signedIn, manage }: { models: Ca
 }
 
 /** One piece: its picture, name, kind and size (and price when listed); "Customise" opens it in the editor. */
-function ModelCard({ model, list, customise, manage }: { model: CatalogModel; list: boolean; customise: string; manage?: ReactNode }) {
+function ModelCard({ model, list, customise, manage }: { model: Piece; list: boolean; customise: string; manage?: ReactNode }) {
   const t = useT();
-  const kind = FURNITURE_TYPES.find((o) => o.id === furnitureType(model))?.label;
-  const size = model.width_m && model.height_m ? [model.width_m, model.height_m, model.depth_m].filter(Boolean).map(cm).join(" × ") : null;
-  const details = `/catalog/models/${model.id}`;
+  const { href: details, kind, size, unit } = pieceFacts(model, BROWSE_TYPES.find((o) => o.id === furnitureType(model))?.label);
   const picture = model.thumbnail ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={model.thumbnail} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
@@ -165,11 +161,12 @@ function ModelCard({ model, list, customise, manage }: { model: CatalogModel; li
         <h3 className={`truncate text-base font-semibold text-[#111827] ${list && manage ? "pe-20" : ""}`}><Link href={details} className="hover:underline"><bdi>{model.title}</bdi></Link></h3>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] text-slate-500">
           <span className="truncate">{[kind ? t(kind) : null, model.company].filter(Boolean).join(" · ")}</span>
-          {size && <span className="flex items-center gap-1.5"><Ruler className="size-4" aria-hidden /><bdi dir="ltr" className="tabular-nums">{size}</bdi> {t("cm")}</span>}
+          {size && <span className="flex items-center gap-1.5"><Ruler className="size-4" aria-hidden /><bdi dir="ltr" className="tabular-nums">{size}</bdi> {t(unit)}</span>}
         </div>
         {model.price != null && <p className="text-sm font-semibold tabular-nums text-[#111827]"><bdi>{formatPrice(model.price, model.price_unit ?? "item")}</bdi></p>}
         <div className={`mt-1 flex gap-2 ${list ? "sm:max-w-xs" : ""}`}>
-          <Link href={customise} className="flex h-[42px] flex-1 items-center justify-center rounded-xl bg-brand-navy text-sm font-medium text-white transition hover:bg-brand-navy/90">{t("Customise")}</Link>
+          {/* A room is customised from its page, which makes the customer's own copy. */}
+          {!model.room && <Link href={customise} className="flex h-[42px] flex-1 items-center justify-center rounded-xl bg-brand-navy text-sm font-medium text-white transition hover:bg-brand-navy/90">{t("Customise")}</Link>}
           <Link href={details} className="flex h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 text-sm text-[#111827] transition hover:border-brand-navy/40"><Eye className="size-4" aria-hidden />{t("Details")}</Link>
         </div>
       </div>

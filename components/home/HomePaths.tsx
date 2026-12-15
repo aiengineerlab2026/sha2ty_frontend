@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft, Check, Menu, PencilRuler, Ruler, Sofa, Store, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { cm } from "@/lib/designs/resize";
-import { FURNITURE_TYPES, furnitureType } from "@/lib/plan/categories";
+import { BROWSE_TYPES, filterRows, pieceFacts, type Piece } from "@/lib/collections/browse";
+import { furnitureType } from "@/lib/plan/categories";
 import type { CatalogModel } from "@/lib/plan/types";
 import { RequestCustomLink } from "@/components/tasks/CustomRequest";
 
@@ -100,11 +100,11 @@ export function PathsHero({ pieces }: { pieces: CatalogModel[] }) {
 
 /** The kinds of furniture with how many of each, as a side list (a row of chips on phones), and a way out when the
  * piece is not there: describe it and take offers. */
-export function CategorySidebar({ pieces, type, onType }: { pieces: CatalogModel[]; type: string | null; onType: (type: string | null) => void }) {
+export function CategorySidebar({ pieces, type, onType }: { pieces: Piece[]; type: string | null; onType: (type: string | null) => void }) {
   const t = useT();
-  const types = FURNITURE_TYPES.map((o) => ({ ...o, n: pieces.filter((m) => furnitureType(m) === o.id).length })).filter((o) => o.n > 0);
+  const types = filterRows(pieces).filter((o) => o.n > 0);
   const [open, setOpen] = useState(true); // the list folds away (its heading stays, with the chosen kind)
-  const chosen = type ? FURNITURE_TYPES.find((o) => o.id === type)?.label : null;
+  const chosen = type ? types.find((o) => o.id === type)?.label : null;
   return (
     <aside className="flex min-w-0 flex-col gap-4 lg:w-60 lg:shrink-0">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="home-categories" className="flex items-center justify-between gap-2 text-start">
@@ -119,9 +119,9 @@ export function CategorySidebar({ pieces, type, onType }: { pieces: CatalogModel
       </button>
       <div id="home-categories" className={`flex flex-col gap-4 ${open ? "" : "hidden"}`}>
       <nav aria-label={t("Categories")} className="flex gap-1 overflow-x-auto rounded-[18px] border border-[#e8eaee] bg-white p-2 [scrollbar-width:none] lg:flex-col">
-        {[{ id: null as string | null, label: "All", n: pieces.length }, ...types].map((o) => (
+        {[{ id: null as string | null, label: "All", sub: false, n: pieces.length }, ...types].map((o) => (
           <button key={o.label} type="button" aria-pressed={type === o.id} onClick={() => onType(o.id)}
-            className={`flex h-11 shrink-0 items-center justify-between gap-4 rounded-xl px-3.5 text-[15px] transition ${type === o.id ? "bg-brand-navy font-medium text-white" : "text-[#111827] hover:bg-slate-50"}`}>
+            className={`flex shrink-0 items-center justify-between gap-4 rounded-xl px-3.5 transition ${o.sub ? "h-11 text-sm lg:h-9 lg:ps-7" : "h-11 text-[15px]"} ${type === o.id ? "bg-brand-navy font-medium text-white" : "text-[#111827] hover:bg-slate-50"}`}>
             <span>{t(o.label)}</span>
             <span className={`text-[13px] tabular-nums ${type === o.id ? "text-slate-300" : "text-slate-500"}`}>{o.n}</span>
           </button>
@@ -130,7 +130,7 @@ export function CategorySidebar({ pieces, type, onType }: { pieces: CatalogModel
       <div className="hidden flex-col gap-2.5 rounded-[18px] border border-dashed border-[#d8dce3] bg-white p-[18px] lg:flex">
         <span className="text-[15px] font-semibold">{t("Can’t find what you want?")}</span>
         <span className="text-sm leading-relaxed text-slate-500">{t("Describe the piece and let makers send their offers.")}</span>
-        <RequestCustomLink type={type} className="flex items-center gap-1.5 text-sm font-semibold text-[#B45309] hover:underline">
+        <RequestCustomLink type={type?.startsWith("rooms") ? null : type} className="flex items-center gap-1.5 text-sm font-semibold text-[#B45309] hover:underline">
           {t("Request it custom-made")}
         </RequestCustomLink>
       </div>
@@ -139,13 +139,12 @@ export function CategorySidebar({ pieces, type, onType }: { pieces: CatalogModel
   );
 }
 
-/** A model in the browse grid: the picture with its size on it, the name, its kind and maker, and an arrow. */
-export function ModelTile({ model }: { model: CatalogModel }) {
+/** A model or room in the browse grid: the picture with its size on it, the name, its kind and maker, and an arrow. */
+export function ModelTile({ model }: { model: Piece }) {
   const t = useT();
-  const kind = FURNITURE_TYPES.find((o) => o.id === furnitureType(model))?.label;
-  const size = model.width_m && model.height_m ? [model.width_m, model.height_m, model.depth_m].filter(Boolean).map(cm).join(" × ") : null;
+  const { href, kind, size, unit } = pieceFacts(model, BROWSE_TYPES.find((o) => o.id === furnitureType(model))?.label);
   return (
-    <Link href={`/catalog/models/${model.id}`} className="group flex flex-col overflow-hidden rounded-[18px] border border-[#e8eaee] bg-white text-[#111827] outline-none transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-amber">
+    <Link href={href} className="group flex flex-col overflow-hidden rounded-[18px] border border-[#e8eaee] bg-white text-[#111827] outline-none transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-amber">
       <span className="relative block aspect-[4/3] overflow-hidden bg-[#f4f5f7]">
         {model.thumbnail ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -155,7 +154,7 @@ export function ModelTile({ model }: { model: CatalogModel }) {
         )}
         {size && (
           <span className="absolute bottom-2.5 start-2.5 flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 text-xs text-slate-700">
-            <Ruler className="size-4" aria-hidden /><bdi dir="ltr" className="tabular-nums">{size}</bdi> {t("cm")}
+            <Ruler className="size-4" aria-hidden /><bdi dir="ltr" className="tabular-nums">{size}</bdi> {t(unit)}
           </span>
         )}
       </span>
