@@ -84,6 +84,7 @@ export function FloorPlanViewer({
   panning = false,
   spin = false,
   onSpinStop,
+  zoomButtons,
   editing = false,
   partId = null,
   onPickPart,
@@ -157,6 +158,8 @@ export function FloorPlanViewer({
   /** 3D: a slow 360° turn round the room (the Rotate button) until a hand moves the view. */
   spin?: boolean;
   onSpinStop?: () => void;
+  /** Where the 3D view's zoom buttons go, on every device (OrbitControls' `zoomButtons`). Default: at the side, tablets only. */
+  zoomButtons?: string;
   /** Edit model: clicks select a mesh and do not pick the furniture up or place a new one. */
   editing?: boolean;
   partId?: string | null;
@@ -527,7 +530,7 @@ export function FloorPlanViewer({
             target={[...cam.target]}
             // Free navigation: 360° around, from straight down to just above the floor, panning in screen space
             // (up/down as well as sideways), smooth zoom between a close look and the whole room from afar.
-            // Default buttons: left orbits, right pans, wheel / middle zooms; touch: one finger pans, two turn and pinch.
+            // Default buttons: left orbits, right pans, wheel / middle zooms; touch: one finger pans, two turn and pinch (tablets: two pan or twist to turn, see OrbitControls).
             enableDamping
             dampingFactor={0.08}
             screenSpacePanning
@@ -547,6 +550,7 @@ export function FloorPlanViewer({
             autoRotate={spin}
             autoRotateSpeed={1.2}
             onStart={onSpinStop}
+            zoomButtons={zoomButtons}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
             mouseButtons={panning ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : undefined}
           />

@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
-import { SpinButton } from "@/components/three/SpinButton";
+import { BESIDE_SPIN, SpinButton } from "@/components/three/SpinButton";
 import { Box, LoaderCircle } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { supabase } from "@/lib/supabase/client";
@@ -66,7 +66,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
                   </Bounds>
                 </ZoomLimit>
                 <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
-                <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={() => setSpin(false)} />
+                <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} onStart={() => setSpin(false)} />
               </Canvas>
             </Suspense>
             {process.env.NODE_ENV !== "production" && (
@@ -96,6 +96,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
                 onMove={none}
                 onItemNormalized={none}
                 spin={spin}
+                zoomButtons={BESIDE_SPIN}
                 onSpinStop={() => setSpin(false)}
               />
             </div>
@@ -107,7 +108,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
                 </button>
               ))}
             </div>
-            <p className="pointer-events-none absolute bottom-3 start-3 z-10 rounded-full bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm ring-1 ring-slate-200">
+            <p className="pointer-events-none absolute bottom-3 start-3 z-10 max-w-[calc(100%-11rem)] rounded-2xl bg-white/90 px-3 py-1.5 text-xs text-slate-700 shadow-sm ring-1 ring-slate-200">
               {t("Click a piece, or pick it above, to see it alone.")}
             </p>
           </>

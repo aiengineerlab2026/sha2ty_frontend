@@ -13,7 +13,7 @@ import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, useGLTF } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
-import { SpinButton } from "@/components/three/SpinButton";
+import { BESIDE_SPIN, SpinButton } from "@/components/three/SpinButton";
 import { Shape } from "three";
 import { GALLERY, galleryFloorTexture } from "@/lib/plan/roomMaterials";
 import { assetUrl } from "@/lib/api";
@@ -95,7 +95,7 @@ function Alone({ item, unit, spin, onStop }: { item: SceneItem; unit?: string; s
         </Bounds>
       </ZoomLimit>
       <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
-      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={onStop} />
+      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} onStart={onStop} />
     </Canvas>
   );
 }
@@ -130,7 +130,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         </Suspense>
       ) : null}
       {alone ? (
-        <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-5rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
+        <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-11rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
           <span dir="auto">{alone.title}</span>{sizes && <> · {t("Width")} {Math.round(alone.width_m * 100)} × {t("Depth")} {Math.round(alone.depth_m * 100)} × {t("Height")} {Math.round(alone.height_m * 100)} {t("cm")}</>}
         </p>
       ) : null}
@@ -165,7 +165,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
           </group>
         </Bounds>
         </ZoomLimit>
-        <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={stop} />
+        <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} onStart={stop} />
       </Canvas>
       )}
       <SpinButton on={spin} onToggle={() => setSpin((on) => !on)} className="bottom-3 end-3" />

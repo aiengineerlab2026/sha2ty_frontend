@@ -3,6 +3,9 @@
 import { Rotate3d } from "lucide-react";
 import { useT } from "@/lib/i18n";
 
+/** Where OrbitControls draws its zoom buttons to sit beside a Rotate button at `bottom-3 end-3` (`zoomButtons={BESIDE_SPIN}`). */
+export const BESIDE_SPIN = "bottom-3 end-16";
+
 /** The Rotate toggle over a 3D view: a slow 360° turn (the controls' autoRotate) while on; navy when on. */
 export function SpinButton({ on, onToggle, className = "" }: { on: boolean; onToggle: () => void; className?: string }) {
   const t = useT();

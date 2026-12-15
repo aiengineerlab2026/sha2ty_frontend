@@ -7,6 +7,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
+import { useTablet } from "@/components/three/tablet";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
 import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix3, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
@@ -1740,6 +1741,7 @@ export function ModelViewer({
   // Phones (`fill`): the canvas fills the screen and the panels sit in a bottom sheet: peek (tabs only), half or full.
   const [sheet, setSheet] = useState<"peek" | "half" | "full">("peek");
   const orbit = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const tablet = useTablet(); // a pinch does not zoom there: the 3D view has its own hint
   const [turned, setTurned] = useState(false); // the rotate hint goes after the first drag or turn
   const [spin, setSpin] = useState(false); // the viewer's own Rotate button: a slow 360° turn until a hand touches the model
   // Customers: a short note after each change ("Applied to Seat"), and the first-visit walkthrough.
@@ -2862,7 +2864,7 @@ export function ModelViewer({
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <ZoomLimit of={sizer} />
-        <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
+        <OrbitControls ref={orbit} makeDefault enableDamping zoomButtons={dock ? false : edit || onAutoRotateStop ? undefined : bar || (docked && !studio) ? "bottom-[4.5rem] end-16" : "bottom-3 end-16"} autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
           onStart={() => { setTurned(true); setSpin(false); onAutoRotateStop?.(); }} />
       </Canvas>
       {(placing || moving) && placeTip && (
@@ -2996,10 +2998,10 @@ export function ModelViewer({
         </div>
       )}
       {edit && fill && loadedUrl === url && !shopper && (
-        // Phones: turn the model by hand (a one-finger drag), or 45° at a time with these.
+        // Phones: turn the model by hand (a two-finger drag), or 45° at a time with these.
         <>
-          {!turned && sheet === "peek" && (
-            <p className="pointer-events-none absolute inset-x-0 bottom-16 mx-auto w-fit rounded-full bg-brand-navy/80 px-3 py-1.5 text-xs font-medium text-white backdrop-blur lg:hidden">{t("Drag to rotate · pinch to zoom")}</p>
+          {!turned && !tablet && sheet === "peek" && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-16 mx-auto w-fit rounded-full bg-brand-navy/80 px-3 py-1.5 text-xs font-medium text-white backdrop-blur lg:hidden">{t("Drag to move · two fingers turn and zoom")}</p>
           )}
           {/* Top corner: the size lines and labels live along the bottom of the model. */}
           <div className="absolute end-3 top-3 flex gap-2 lg:hidden">
@@ -3013,8 +3015,8 @@ export function ModelViewer({
       )}
       {shopper && edit && loadedUrl === url && (
         <>
-          {!turned && sheet === "peek" && (
-            <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-brand-navy/75 lg:hidden px-3 py-1.5 text-xs font-medium text-white backdrop-blur">{t("Drag to rotate · pinch or scroll to zoom")}</p>
+          {!turned && !tablet && sheet === "peek" && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-brand-navy/75 lg:hidden px-3 py-1.5 text-xs font-medium text-white backdrop-blur">{t("Drag to move · two fingers turn and zoom")}</p>
           )}
           {flash && (
             <p role="status" className="absolute inset-x-0 top-14 z-10 mx-auto flex w-fit max-w-[85%] items-center gap-3 rounded-full bg-emerald-600 py-1.5 pe-1.5 ps-4 text-center text-xs font-semibold text-white shadow-lg">
@@ -3615,8 +3617,8 @@ export function ModelViewer({
               {actions && <CamButton icon={SlidersHorizontal} label="Dimensions" onClick={() => (view === "size" && tab === "properties" && !partsOpen ? close() : openView("size"))} on={view === "size" && tab === "properties" && !partsOpen} />}
             </span>
             <span className="mx-1 h-6 w-px shrink-0 bg-slate-300/70" aria-hidden />
-            <CamButton icon={ZoomOut} label="Zoom out" hint="Or pinch / scroll" onClick={() => zoom(false)} wide />
-            <CamButton icon={ZoomIn} label="Zoom in" hint="Or pinch / scroll" onClick={() => zoom(true)} wide />
+            <CamButton icon={ZoomOut} label="Zoom out" hint={tablet ? undefined : "Or pinch / scroll"} onClick={() => zoom(false)} wide="md" />
+            <CamButton icon={ZoomIn} label="Zoom in" hint={tablet ? undefined : "Or pinch / scroll"} onClick={() => zoom(true)} wide="md" />
             <CamButton icon={Focus} label="Fit the whole model" hint="Reset the view" onClick={() => setFitKey((k) => k + 1)} />
             <CamButton icon={Rotate3d} label={spin ? "Stop rotating" : "Rotate"} hint="A slow turn all the way round; touch the model to stop" onClick={() => setSpin((on) => !on)} on={spin} />
             <span className="mx-1 hidden h-6 w-px shrink-0 bg-slate-300/70 lg:block" aria-hidden />
@@ -4027,11 +4029,11 @@ function AddableEditor({ value, onChange }: { value: AddablePart[]; onChange: (n
 
 
 /** A camera button over the 3D view: its name in a tooltip (wide screens), large enough for a finger. `wide`: wide
- * screens only (phones pinch to zoom, and have no side panel). */
-function CamButton({ icon: Icon, label, hint, onClick, on = false, off = false, wide = false, mirror = false }: { icon: typeof Undo2; label: string; hint?: string; onClick: () => void; on?: boolean; off?: boolean; wide?: boolean; mirror?: boolean }) {
+ * screens only (phones have no side panel); "md": tablets and up (phones pinch to zoom). */
+function CamButton({ icon: Icon, label, hint, onClick, on = false, off = false, wide = false, mirror = false }: { icon: typeof Undo2; label: string; hint?: string; onClick: () => void; on?: boolean; off?: boolean; wide?: boolean | "md"; mirror?: boolean }) {
   const t = useT();
   return (
-    <button type="button" onClick={onClick} disabled={off} aria-label={t(label)} aria-pressed={on || undefined} className={`group relative size-10 shrink-0 items-center justify-center rounded-full text-[#111827] transition hover:bg-white hover:shadow-[0_1px_2px_rgba(27,34,48,0.08)] active:scale-95 disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none max-[379px]:size-9 max-[359px]:size-8 ${wide ? "hidden xl:flex" : "flex"} ${on ? "bg-white text-[#EA580C] shadow-[0_1px_2px_rgba(27,34,48,0.08)]" : ""}`}>
+    <button type="button" onClick={onClick} disabled={off} aria-label={t(label)} aria-pressed={on || undefined} className={`group relative size-10 shrink-0 items-center justify-center rounded-full text-[#111827] transition hover:bg-white hover:shadow-[0_1px_2px_rgba(27,34,48,0.08)] active:scale-95 disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none max-[379px]:size-9 max-[359px]:size-8 ${wide === "md" ? "hidden md:flex" : wide ? "hidden xl:flex" : "flex"} ${on ? "bg-white text-[#EA580C] shadow-[0_1px_2px_rgba(27,34,48,0.08)]" : ""}`}>
       <Icon className={`size-[18px] ${mirror ? "rtl:-scale-x-100" : ""}`} aria-hidden />
       {/* Under the toolbar: the name, and the gesture that does the same. */}
       <span role="tooltip" className="pointer-events-none absolute left-1/2 top-full z-50 mt-2 hidden w-max max-w-56 -translate-x-1/2 flex-col gap-0.5 rounded-lg bg-brand-navy px-3 py-2 text-start text-xs text-white opacity-0 shadow transition group-hover:opacity-100 group-focus-visible:opacity-100 lg:flex">
