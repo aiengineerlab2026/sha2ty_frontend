@@ -2,7 +2,8 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Bounds, ContactShadows, OrbitControls } from "@react-three/drei";
+import { Bounds, ContactShadows } from "@react-three/drei";
+import { OrbitControls } from "@/components/three/OrbitControls";
 import { Box, LoaderCircle } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { supabase } from "@/lib/supabase/client";

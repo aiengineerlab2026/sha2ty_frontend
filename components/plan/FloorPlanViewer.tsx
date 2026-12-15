@@ -7,7 +7,8 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { zoomLimitDistance } from "@/components/three/ZoomLimit";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, N8AO } from "@react-three/postprocessing";
-import { Grid, Html, Line, MapControls, OrbitControls, OrthographicCamera, useGLTF } from "@react-three/drei";
+import { Grid, Html, Line, MapControls, OrthographicCamera, useGLTF } from "@react-three/drei";
+import { OrbitControls } from "@/components/three/OrbitControls";
 import {
   DoubleSide,
   MOUSE,

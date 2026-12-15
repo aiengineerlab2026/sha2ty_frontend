@@ -3,7 +3,8 @@
 import { Suspense, type ReactNode } from "react";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
-import { Bounds, ContactShadows, OrbitControls } from "@react-three/drei";
+import { Bounds, ContactShadows } from "@react-three/drei";
+import { OrbitControls } from "@/components/three/OrbitControls";
 import { LoaderCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FurnitureObject } from "@/components/plan/FurnitureObject";

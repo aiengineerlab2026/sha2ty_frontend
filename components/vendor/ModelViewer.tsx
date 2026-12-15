@@ -2,13 +2,14 @@
 
 import { useT } from "@/lib/i18n";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
+import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, ChevronRight, CircleHelp, DoorOpen, EyeOff, Trash2, FileText, Lightbulb, Download, Eraser, Layers, Link2, Maximize, Minimize, Move, MousePointerClick, Loader2, Palette, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RotateCcw, RotateCw, Ruler, Focus, SlidersHorizontal, Undo2, X, ZoomIn, ZoomOut, Type, Hand } from "lucide-react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
-import { Bounds, ContactShadows, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
+import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
+import { OrbitControls } from "@/components/three/OrbitControls";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
-import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix3, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, type Material } from "three";
+import { Box3, BufferGeometry, ClampToEdgeWrapping, Color, DirectionalLight, Euler, Group, LinearSRGBColorSpace, Matrix3, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, NeutralToneMapping, NormalBlending, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, RepeatWrapping, Scene, Sphere, SRGBColorSpace, Texture, TOUCH, Vector2, Vector3, WebGLRenderer, type Material } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FILL_POSITION, KEY_POSITION, STUDIO_LIGHT } from "@/lib/vendor/studioLight";
 import { buildText, engrave, fitOnPart, isTextNode, poseGroup, switchLights, textIdOf } from "@/lib/designs/textGeometry";
@@ -1801,7 +1802,7 @@ export function ModelViewer({
   const turn = (dir: 1 | -1) => {
     const controls = orbit.current;
     if (!controls) return;
-    controls.setAzimuthalAngle(controls.getAzimuthalAngle() + (dir * Math.PI) / 4);
+    controls.rotateLeft((-dir * Math.PI) / 4); // a quarter turn, eased by the damping
     controls.update();
     setTurned(true);
   };
@@ -1844,6 +1845,8 @@ export function ModelViewer({
     }
   };
   const [guideUnit, setGuideUnit] = useState<"m" | "cm">(shopper ? "cm" : "m");
+  // Touch screens: one finger moves (pans) the view instead of turning it, for phones where two fingers do not pan.
+  const [panTouch, setPanTouch] = useState(false);
   // Phones: a tall, narrow canvas, so the size lines beside the model need more room to stay on screen.
   const [narrowCanvas] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches);
   const root = useRef<Object3D | null>(null);
@@ -2856,7 +2859,8 @@ export function ModelViewer({
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <ZoomLimit of={sizer} />
-        <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)} />
+        <OrbitControls ref={orbit} makeDefault enableDamping autoRotate={autoRotate} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02} onStart={() => setTurned(true)}
+          touches={panTouch ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }} />
       </Canvas>
       {(placing || moving) && placeTip && (
         <div role="tooltip" className="pointer-events-none absolute z-30 flex max-w-60 items-start gap-2 rounded-xl bg-brand-navy/90 px-3 py-2 text-xs font-medium leading-snug text-white shadow-lg backdrop-blur"
@@ -2864,6 +2868,13 @@ export function ModelViewer({
           <Hand className="mt-px size-4 shrink-0 text-brand-amber" aria-hidden />
           <span>{moving ? t("Click the new place for this text, on a flat wooden surface.") : t("Click exactly where “{text}” should go, on a flat wooden surface.", { text: placing?.text ?? "" })}</span>
         </div>
+      )}
+      {!edit && (
+        // Touch screens only: one finger moves the model (pan) while on; turning goes to two fingers.
+        <button type="button" onClick={() => setPanTouch((v) => !v)} aria-pressed={panTouch} title={t(panTouch ? "One finger moves the model" : "One finger turns the model")}
+          className={`absolute end-3 z-20 hidden size-11 items-center justify-center rounded-full shadow-md ring-1 transition pointer-coarse:flex ${bar || (docked && !studio) ? "bottom-[4.5rem]" : "bottom-3"} ${panTouch ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200"}`}>
+          <Move className="size-5" aria-hidden /><span className="sr-only">{t("Move the model with one finger")}</span>
+        </button>
       )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
