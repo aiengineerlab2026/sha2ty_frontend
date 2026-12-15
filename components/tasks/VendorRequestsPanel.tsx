@@ -102,7 +102,7 @@ export function VendorRequestsPanel() {
                   <span className="block truncate text-sm font-semibold text-brand-navy">{task.title}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                     {design && <span className="inline-flex items-center gap-1"><Package className="size-3" aria-hidden />{t("{n} pieces", { n: task.spec.quantity ?? 1 })}</span>}
-                    <span className="inline-flex items-center gap-1"><Wallet className="size-3" aria-hidden />{task.budget_max != null ? t("up to {price}", { price: formatPrice(task.budget_max) }) : t("Open budget")}</span>
+                    {task.budget_max != null && <span className="inline-flex items-center gap-1"><Wallet className="size-3" aria-hidden />{t("up to {price}", { price: formatPrice(task.budget_max) })}</span>}
                     <span className="inline-flex items-center gap-1"><CalendarDays className="size-3" aria-hidden />{task.deadline ? new Date(task.deadline).toLocaleDateString() : t("Flexible")}</span>
                     {task.audience === "vendor_exclusive" && <span className="rounded-full bg-amber-50 px-1.5 text-amber-800">{t("Only for you")}</span>}
                   </span>

@@ -129,7 +129,7 @@ export function RequestList({ as }: { as: "customer" | "vendor" }) {
             const brief = task.spec.brief;
             const picture = design?.thumbnail_url ?? brief?.images[0] ?? null;
             const near = as === "vendor" && inServiceArea(task.location, areas);
-            const count = bids.filter((b) => b.task_id === task.id && b.status !== "withdrawn").length;
+            const count = bids.filter((b) => b.task_id === task.id && b.status !== "withdrawn" && (task.status !== "published" || b.status !== "rejected")).length;
             const mine = bids.find((b) => b.task_id === task.id && b.vendor_id === me);
             const sum = sums[task.id];
             const now = sum ? stage(sum, as) : null;

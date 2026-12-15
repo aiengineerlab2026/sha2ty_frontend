@@ -58,6 +58,7 @@ export function VendorBid({ task, bid, vendorId, busy, act }: { task: TaskRow; b
   }
   // Closed (a vendor chosen, cancelled…): no new or changed bids.
   if (!open) return <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-500">{t(bid?.status === "rejected" ? "The customer chose another vendor." : "This request is closed: it no longer takes bids.")}</p>;
+  if (bid?.status === "rejected") return <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-500">{t("The customer rejected your offer.")}</p>;
   const withdrawn = bid?.status === "withdrawn";
   const amount = Number(price);
   const quantity = terms.quantity ?? requested;

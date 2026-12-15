@@ -942,19 +942,18 @@ export function DimensionFields({
   );
 }
 
-/** What the customer adds to the model for vendors: what they want, where, budget and date. */
+/** What the customer adds to the model for vendors: what they want, where and the date. */
 function RequestDialog({ busy, stage, title, intro, summary, draftTitle, estimate, onClose, onSubmit }: { busy: boolean; stage: string | null; title: string; intro?: string; summary: { label: string; value: string }[];
   /** The price guide per piece (lib/designs/api priceGuide): shown × the pieces asked, as an estimate. */
   estimate?: PriceGuide | null;
   /** A draft: its name is asked here (prefilled with the listing's), null when it has one. */
   draftTitle: string | null;
-  onClose: () => void; onSubmit: (body: { name?: string; description: string; location: string; budget_max: number | null; deadline: string | null; quantity: number }) => void }) {
+  onClose: () => void; onSubmit: (body: { name?: string; description: string; location: string; deadline: string | null; quantity: number }) => void }) {
   const t = useT();
   const [name, setName] = useState(draftTitle ?? "");
   const [description, setDescription] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [location, setLocation] = useState("");
-  const [budget, setBudget] = useState("");
   const [deadline, setDeadline] = useState("");
   const today = new Date().toISOString().slice(0, 10);
   return (
@@ -964,7 +963,7 @@ function RequestDialog({ busy, stage, title, intro, summary, draftTitle, estimat
           onSubmit={(e) => {
             e.preventDefault();
             if (draftTitle !== null && !name.trim()) return;
-            onSubmit({ ...(draftTitle !== null ? { name: name.trim() } : {}), description: description.trim(), location: location.trim(), budget_max: budget ? Number(budget) : null, deadline: deadline || null, quantity: Math.max(1, Math.round(Number(quantity) || 1)) });
+            onSubmit({ ...(draftTitle !== null ? { name: name.trim() } : {}), description: description.trim(), location: location.trim(), deadline: deadline || null, quantity: Math.max(1, Math.round(Number(quantity) || 1)) });
           }}
           className="space-y-3"
         >
@@ -983,16 +982,10 @@ function RequestDialog({ busy, stage, title, intro, summary, draftTitle, estimat
             {t("What should the vendor know?")}
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={4000} placeholder={t("Materials you prefer, delivery, installation…")} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5" />
           </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-sm">
-              {t("City / area")}
-              <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={200} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5" />
-            </label>
-            <label className="block text-sm">
-              {t("Budget up to (EGP)")}
-              <input type="number" min="0" value={budget} onChange={(e) => setBudget(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5" />
-            </label>
-          </div>
+          <label className="block text-sm">
+            {t("City / area")}
+            <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={200} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+          </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm">
               {t("Number of pieces")}
@@ -1016,7 +1009,6 @@ function RequestDialog({ busy, stage, title, intro, summary, draftTitle, estimat
                     ? t("{low} – {high} for {n} pieces (estimate; vendors set the price)", { low: formatPrice(estimate.low * Math.max(1, Math.round(Number(quantity) || 1))), high: formatPrice(estimate.high * Math.max(1, Math.round(Number(quantity) || 1))), n: Math.max(1, Math.round(Number(quantity) || 1)) })
                     : t("Price determined by vendor bids"),
                 },
-                { label: "Budget", value: budget ? t("up to {price}", { price: formatPrice(Number(budget)) }) : t("Open") },
                 { label: "Location", value: location.trim() || "—" },
                 { label: "Wanted by", value: deadline ? new Date(deadline).toLocaleDateString() : t("Flexible") },
               ].map((row) => (

@@ -2,6 +2,7 @@
 
 import { VendorRequestsPanel } from "@/components/tasks/VendorRequestsPanel";
 import { CARPETS_ENABLED } from "@/lib/features";
+import { apiFetch } from "@/lib/api";
 import { authSession } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import {
@@ -30,6 +31,8 @@ import { DesignThumb } from "@/components/designs/DesignThumb";
 import { ROOM_TYPE_LABEL, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
 import { Header } from "@/components/shatably/Header";
 import { CategorySidebar, ModelTile, PathsHero } from "./HomePaths";
+import { ManageRoom } from "@/components/collections/ManageRoom";
+import { ManageModel } from "./ManageModel";
 import { ModelsBrowser, Pagination } from "./ModelsBrowser";
 import { fetchCatalog } from "@/lib/plan/api";
 import { furnitureType, shopperReady } from "@/lib/plan/categories";
@@ -59,6 +62,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const t = useT();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [vendor, setVendor] = useState<VendorProfile | null>(null);
+  const [admin, setAdmin] = useState(false);
   // Who is signed in, for the welcome: the studio name for vendors, else the name given at sign-up (or the email).
   const [userName, setUserName] = useState<string | null>(null);
   const [ownModels, setOwnModels] = useState<number | null>(null);
@@ -67,6 +71,10 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const [windows, setWindows] = useState<WindowItem[]>([]);
   const [rooms, setRooms] = useState<Collection[]>([]);
   const [loaded, setLoaded] = useState(false); // catalogue fetched: until then rows show placeholders, not "none yet"
+
+  useEffect(() => {
+    void apiFetch("/api/auth/admin-me").then((r) => r.json()).then((body) => setAdmin(Boolean(body?.admin))).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!supabaseConfigured()) return;
@@ -146,6 +154,8 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     setPaging({ signature, page: n });
     document.getElementById("models")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const changed = (id: string) => (next: CatalogModel | null) => setModels((list) => list.flatMap((m) => (m.id !== id ? [m] : next ? [next] : [])));
+  const manage = admin || vendor ? (m: CatalogModel) => <ManageModel model={m} me={vendor?.id ?? null} admin={admin} onChange={changed(m.id)} /> : undefined;
   const metrics: [string, number | null, string][] = [
     ["Your models", ownModels, "/vendor"],
     ["Catalogue models", models.length, "#models"],
@@ -156,7 +166,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
       <Header vendor={vendor} />
       <main className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6">
         {only === "models" ? (
-          <ModelsBrowser models={ready} loaded={loaded} signedIn={signedIn} />
+          <ModelsBrowser models={ready} loaded={loaded} signedIn={signedIn} manage={manage} />
         ) : only ? (
           <div>
             <h1 className="text-3xl font-semibold tracking-tight text-brand-navy">
@@ -269,7 +279,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                       {Array.from({ length: perPage }, (_, i) => <div key={i} className="aspect-[4/3.9] animate-pulse rounded-[18px] bg-slate-200/60" />)}
                     </div>
                   ) : listed.length ? (
-                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{pageItems.map((m) => <ModelTile key={m.id} model={m} />)}</div>
+                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{pageItems.map((m) => <div key={m.id} className="relative grid">{manage?.(m)}<ModelTile model={m} /></div>)}</div>
                   ) : (
                     <p className="rounded-[18px] border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{t("No ready models yet.")}</p>
                   )}
@@ -288,8 +298,9 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                 href="/collections"
               >
                 {rooms.map((room) => (
+                  <div key={room.id} className="relative grid snap-start">
+                  {admin && <ManageRoom room={room} onRemoved={() => setRooms((list) => list.filter((r) => r.id !== room.id))} />}
                   <Card
-                    key={room.id}
                     href={`/collections/${room.id}`}
                     price={null}
                     tag={t(ROOM_TYPE_LABEL[room.room_type as RoomType] ?? "Room collection")}
@@ -303,6 +314,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                       <div className="flex size-full items-center justify-center"><LayoutGrid className="size-10 text-slate-300" aria-hidden /></div>
                     )}
                   </Card>
+                  </div>
                 ))}
               </Carousel>
             )}

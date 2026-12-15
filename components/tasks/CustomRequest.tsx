@@ -19,9 +19,9 @@ const KINDS = [...FURNITURE_TYPES.map(({ id, label }) => ({ id, label })), { id:
 const MAX_IMAGES = 8;
 const MAX_BYTES = 10 * 1024 * 1024;
 
-type Field = "title" | "furniture_type" | "width" | "height" | "depth" | "quantity" | "material" | "location" | "budget" | "deadline" | "images";
+type Field = "title" | "furniture_type" | "width" | "height" | "depth" | "quantity" | "material" | "location" | "deadline" | "images";
 
-/** "Request a custom piece": what to make, its size, materials, budget, where it goes and pictures, sent to every
+/** "Request a custom piece": what to make, its size, materials, where it goes and pictures, sent to every
  * approved vendor (POST /api/requests). A piece already designed in 3D is requested from its editor instead. */
 export function CustomRequestForm() {
   const t = useT();
@@ -40,7 +40,6 @@ export function CustomRequestForm() {
     finish: "",
     description: "",
     location: "",
-    budget: "",
     deadline: "",
   }));
   const [images, setImages] = useState<string[]>([]);
@@ -138,7 +137,6 @@ export function CustomRequestForm() {
     if (!Number.isInteger(q) || q < 1 || q > 1000) found.quantity = t("Enter how many pieces (1–1000).");
     if (form.material.trim().length < 2) found.material = t("Say the main material, e.g. beech wood or MDF with veneer.");
     if (form.location.trim().length < 2) found.location = t("Enter the delivery area, e.g. Nasr City, Cairo.");
-    if (form.budget && !(Number(form.budget) >= 0)) found.budget = t("Enter the budget as a number, or leave it empty.");
     if (form.deadline && form.deadline < new Date().toISOString().slice(0, 10)) found.deadline = t("Pick a date from today on.");
     return found;
   };
@@ -167,7 +165,6 @@ export function CustomRequestForm() {
         finish: form.finish.trim(),
         description: form.description.trim(),
         location: form.location.trim(),
-        budget_max: form.budget ? Number(form.budget) : null,
         deadline: form.deadline || null,
         images,
         glb_url: glb,
@@ -290,14 +287,11 @@ export function CustomRequestForm() {
             )}
           </Group>
 
-          <Group title={t("Delivery and budget")}>
+          <Group title={t("Delivery")}>
             <Labelled id="f-location" label={t("Delivery area")} error={errors.location}>
               <input id="f-location" value={form.location} onChange={(e) => set({ location: e.target.value })} maxLength={200} placeholder={t("e.g. Nasr City, Cairo")} autoComplete="address-level2" className={input("location")} aria-invalid={Boolean(errors.location)} aria-describedby="e-location" />
             </Labelled>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Labelled id="f-budget" label={t("Budget up to (EGP, optional)")} error={errors.budget}>
-                <input id="f-budget" inputMode="numeric" type="number" min={0} value={form.budget} onChange={(e) => set({ budget: e.target.value })} placeholder={t("Leave empty if open")} className={input("budget")} aria-invalid={Boolean(errors.budget)} aria-describedby="e-budget" />
-              </Labelled>
               <Labelled id="f-deadline" label={t("Wanted by (optional)")} error={errors.deadline}>
                 <input id="f-deadline" type="date" min={new Date().toISOString().slice(0, 10)} value={form.deadline} onChange={(e) => set({ deadline: e.target.value })} className={input("deadline")} aria-invalid={Boolean(errors.deadline)} aria-describedby="e-deadline" />
               </Labelled>

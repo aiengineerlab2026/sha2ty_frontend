@@ -71,6 +71,9 @@ export function Dashboard() {
     setModels((current) => current.filter((model) => model.id !== id));
   };
 
+  // Sha2ty's finished models without any picture are kept out of the list (Admin → All models → No image manages them).
+  const shown = models.filter((m) => !vendor?.platform || m.status !== "ready" || m.main_image_url || m.thumbnail_url || m.model_variants[0]?.image_url || m.source_image_url);
+
   if (vendor?.status && vendor.status !== "approved") return <AwaitingApproval vendor={vendor} />;
 
   return (
@@ -102,7 +105,7 @@ export function Dashboard() {
         {error && <p className="mb-4 text-sm text-red-700">{error}</p>}
         {loading ? (
           <p className="text-sm text-slate-500">{t("Loading…")}</p>
-        ) : models.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <p className="text-slate-600">{t("No models yet.")}</p>
             <Button className="mt-4" asChild>
@@ -111,13 +114,13 @@ export function Dashboard() {
           </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {models.map((model) => (
+            {shown.map((model) => (
               <li key={model.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="aspect-4/3 bg-slate-100">
-                  {model.thumbnail_url || model.model_variants[0]?.image_url || model.source_image_url ? (
+                  {model.main_image_url || model.thumbnail_url || model.model_variants[0]?.image_url || model.source_image_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={model.thumbnail_url || model.model_variants[0]?.image_url || model.source_image_url || ""}
+                      src={model.main_image_url || model.thumbnail_url || model.model_variants[0]?.image_url || model.source_image_url || ""}
                       alt=""
                       className="size-full object-cover"
                     />

@@ -58,6 +58,7 @@ export function FloorPlanViewer({
   onDrop,
   onResize,
   compactGuide = false,
+  overlapOk = false,
   onItemNormalized,
   paintSurface = null,
   onPaintWall,
@@ -113,6 +114,8 @@ export function FloorPlanViewer({
   onResize?: (id: string, size: { width_m: number; height_m: number; depth_m: number }) => void;
   /** The item panel holds the turn buttons (design D): the canvas only shows a small hint for the selected piece. */
   compactGuide?: boolean;
+  /** Admins building rooms: a piece may be placed over another one. */
+  overlapOk?: boolean;
   onItemNormalized: (id: string, report: NormalizationReport) => void;
   /** Paint brush surface: clicking a wall face calls onPaintWall(`${wallId}:L|R`), a floor onPaintFloor(areaId). */
   paintSurface?: "wall" | "floor" | "any" | null;
@@ -307,7 +310,7 @@ export function FloorPlanViewer({
     if (!placing) return null;
     const candidate = previewItem(x, z, rotation);
     if (!candidate) return t("Loading model…");
-    return localWarnings(candidate, geometry, items)[0] ?? null;
+    return localWarnings(candidate, geometry, overlapOk ? [] : items)[0] ?? null;
   };
 
   useEffect(() => {

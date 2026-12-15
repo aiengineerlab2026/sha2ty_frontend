@@ -15,6 +15,7 @@ import { uploadPublicFile } from "@/lib/vendor/storage";
 import { RoomPhotos } from "@/components/collections/RoomPhotos";
 import { Header } from "@/components/shatably/Header";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api";
 import { API, PlanValidationError, createRoomFromDimensions, createRoomFromImage, listPlans, loadPlan, rebuildFromGeometry, savePlan } from "@/lib/plan/api";
 import { downloadBlob } from "@/lib/plan/exportPlan";
 import { exportApartmentGlb } from "@/lib/plan/sceneExport";
@@ -398,11 +399,30 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const allWarnings = useMemo(() => items.flatMap((item) => item.warnings), [items]);
   const selectedItem = items.find((item) => item.instanceId === selectedId) ?? null;
 
+  // Admins building rooms may let pieces overlap: only the piece-against-piece check is off (walls, doors and height
+  // still count). Until the server answers it is off too, so a saved room's pieces are never nudged apart on opening.
+  const [admin, setAdmin] = useState<boolean | null>(null);
+  const overlapOk = useRef(true);
+  useEffect(() => {
+    const known = (is: boolean) => { overlapOk.current = is; setAdmin(is); };
+    void apiFetch("/api/auth/admin-me").then((r) => r.json()).then((body) => known(Boolean(body?.admin))).catch(() => known(false));
+  }, []);
+
   // Every furniture change passes through here: TVs re-seat on the table under them, then warnings refresh.
   const applyWarnings = useCallback((input: PlacedItem[], geom: PlanGeometry | null) => {
     const list = restOnSurfaces(input);
-    return list.map((item) => ({ ...item, warnings: geom ? localWarnings(item, geom, list) : item.warnings }));
+    return list.map((item) => ({ ...item, warnings: geom ? localWarnings(item, geom, overlapOk.current ? [] : list) : item.warnings }));
   }, []);
+
+  // Not an admin: what loaded before the answer gets the full check.
+  useEffect(() => {
+    if (admin !== false || !geometry || !items.length) return;
+    // eslint-disable-next-line react-hooks/immutability -- a ref flag read by the history effect, never rendered
+    quiet.current = true; // a check, not an undo step
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setItems((list) => applyWarnings(list, geometry));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer arrives
+  }, [admin]);
 
   /** Customize a piece (its meshes and materials): Apply keeps the edits, Cancel puts the piece back as it was. */
   const startCustomize = (item: PlacedItem | undefined) => {
@@ -433,7 +453,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
       for (const id of ids) {
         const item = next.find((i) => i.instanceId === id);
         if (!item) continue;
-        const spot = nearestValidSpot(item, geom, next);
+        const spot = nearestValidSpot(item, geom, overlapOk.current ? [] : next);
         if (spot && (spot.x !== item.x || spot.z !== item.z)) next = next.map((i) => (i.instanceId === id ? { ...i, ...spot } : i));
       }
       return applyWarnings(next, geom);
@@ -1425,6 +1445,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
                 onMeasurePoint={(p) => setMeasurePoints((m) => (!m ? m : m.length >= 2 ? [p] : [...m, p]))}
                 onRotate={rotateItem}
                 compactGuide={Boolean(collectionId)}
+                overlapOk={admin === true}
                 onMove={(id, x, z) => {
                   if (!geometry) return;
                   setItems((list) => applyWarnings(list.map((item) => (item.instanceId === id ? { ...item, x, z } : item)), geometry));
