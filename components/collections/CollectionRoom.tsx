@@ -13,6 +13,7 @@ import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, useGLTF } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
+import { SpinButton } from "@/components/three/SpinButton";
 import { Shape } from "three";
 import { GALLERY, galleryFloorTexture } from "@/lib/plan/roomMaterials";
 import { assetUrl } from "@/lib/api";
@@ -44,7 +45,7 @@ function Piece({ item, onPick }: { item: SceneItem; onPick: () => void }) {
   }, [object, edits.materialEdits, edits.partPoses, edits.partDocument, edits.removedParts]);
   return (
     <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}
-      onClick={(e) => { e.stopPropagation(); onPick(); }}
+      onClick={(e) => { e.stopPropagation(); if (e.delta <= 5) onPick(); }} // a drag that ends on a piece turns the view, it picks nothing
       onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }}
       onPointerOut={() => { document.body.style.cursor = ""; }}>
       <primitive object={object} />
@@ -82,7 +83,7 @@ function Placeholder({ item }: { item: SceneItem }) {
 const none = () => undefined;
 
 /** One piece alone, at the origin, its sizes on it (cm). */
-function Alone({ item, unit }: { item: SceneItem; unit?: string }) {
+function Alone({ item, unit, spin, onStop }: { item: SceneItem; unit?: string; spin: boolean; onStop: () => void }) {
   const placed = { ...item, title: item.title ?? "", company: "", x: 0, y: 0, z: 0, rotation_y: 0, warnings: [] } as unknown as PlacedItem;
   return (
     <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
@@ -94,14 +95,20 @@ function Alone({ item, unit }: { item: SceneItem; unit?: string }) {
         </Bounds>
       </ZoomLimit>
       <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
-      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} />
+      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={onStop} />
     </Canvas>
   );
 }
 
-export function CollectionRoom({ geometry, items, selected, onSelect }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect?: (id: string | null) => void }) {
+export function CollectionRoom({ geometry, items, selected: shown, onSelect: pickShown }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect?: (id: string | null) => void }) {
   const t = useT();
+  // The page's choice when it keeps one (so its furniture list can pick too), this view's own otherwise.
+  const [own, setOwn] = useState<string | null>(null);
+  const selected = pickShown ? shown : own;
+  const onSelect = pickShown ?? setOwn;
   const alone = items.find((i) => i.instanceId === selected && i.glbUrl) ?? null;
+  const [spin, setSpin] = useState(false); // Rotate: a slow turn until a hand moves the view
+  const stop = () => setSpin(false);
   const chip = (on: boolean) => `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold shadow-sm transition ${on ? "bg-brand-navy text-white" : "bg-white/95 text-slate-700 ring-1 ring-slate-200 hover:bg-white"}`;
   const [top, setTop] = useState(false);
   const [sizes, setSizes] = useState(false); // the piece alone: its width, depth and height on it, when ticked
@@ -119,11 +126,11 @@ export function CollectionRoom({ geometry, items, selected, onSelect }: { geomet
       <div className="relative min-h-0 flex-1">
       {alone ? (
         <Suspense fallback={<LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-slate-400" aria-label={t("Loading…")} />}>
-          <Alone item={alone} unit={sizes ? t("cm") : undefined} />
+          <Alone item={alone} unit={sizes ? t("cm") : undefined} spin={spin} onStop={stop} />
         </Suspense>
       ) : null}
       {alone ? (
-        <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-1.5rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
+        <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-5rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
           <span dir="auto">{alone.title}</span>{sizes && <> · {t("Width")} {Math.round(alone.width_m * 100)} × {t("Depth")} {Math.round(alone.depth_m * 100)} × {t("Height")} {Math.round(alone.height_m * 100)} {t("cm")}</>}
         </p>
       ) : null}
@@ -158,9 +165,10 @@ export function CollectionRoom({ geometry, items, selected, onSelect }: { geomet
           </group>
         </Bounds>
         </ZoomLimit>
-        <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} />
+        <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={stop} />
       </Canvas>
       )}
+      <SpinButton on={spin} onToggle={() => setSpin((on) => !on)} className="bottom-3 end-3" />
       </div>
       {!alone && <div className="absolute end-3 top-3 flex rounded-full bg-white/90 p-1 text-xs font-semibold shadow-sm ring-1 ring-slate-200">
         {[false, true].map((v) => (
@@ -169,7 +177,7 @@ export function CollectionRoom({ geometry, items, selected, onSelect }: { geomet
         ))}
       </div>}
       {/* The whole room, or one piece alone with its sizes. */}
-      {onSelect && <div className="flex shrink-0 gap-2 overflow-x-auto border-t border-black/5 bg-white/70 p-2.5 [scrollbar-width:thin]">
+      {items.some((i) => i.glbUrl) && <div className="flex shrink-0 gap-2 overflow-x-auto border-t border-black/5 bg-white/70 p-2.5 [scrollbar-width:thin]">
         <button type="button" aria-pressed={!alone} onClick={() => onSelect(null)} className={chip(!alone)}>
           <Box className="size-4" aria-hidden /> {t("Whole room")}
         </button>

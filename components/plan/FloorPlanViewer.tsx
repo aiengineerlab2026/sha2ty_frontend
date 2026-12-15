@@ -82,6 +82,8 @@ export function FloorPlanViewer({
   measurePoints = null,
   onMeasurePoint,
   panning = false,
+  spin = false,
+  onSpinStop,
   editing = false,
   partId = null,
   onPickPart,
@@ -152,6 +154,9 @@ export function FloorPlanViewer({
   onMeasurePoint?: (point: Vec3) => void;
   /** Pan tool: start-drag pans the view; nothing in the scene reacts to clicks. */
   panning?: boolean;
+  /** 3D: a slow 360° turn round the room (the Rotate button) until a hand moves the view. */
+  spin?: boolean;
+  onSpinStop?: () => void;
   /** Edit model: clicks select a mesh and do not pick the furniture up or place a new one. */
   editing?: boolean;
   partId?: string | null;
@@ -539,6 +544,9 @@ export function FloorPlanViewer({
               if (controls.object.position.y < 0.05) controls.object.position.y = 0.05;
             }}
             enabled={!carrying && !resizing && !placing && !rugDraft}
+            autoRotate={spin}
+            autoRotateSpeed={1.2}
+            onStart={onSpinStop}
             // Pan tool: the left button pans instead of orbiting (right-drag still orbits).
             mouseButtons={panning ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : undefined}
           />

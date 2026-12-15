@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, createElement, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Direction } from "radix-ui";
 import { AR } from "./ar";
 
@@ -50,6 +50,14 @@ export function setLocale(locale: Locale) {
   document.documentElement.lang = locale;
   document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
   applyLocale(locale);
+}
+
+/** The mobile app's browser views (/app-model, /app-room): the app's language, from `?lang=`. */
+export function useAppLocale() {
+  useEffect(() => {
+    const lang = new URLSearchParams(window.location.search).get("lang");
+    if ((lang === "ar" || lang === "en") && lang !== document.documentElement.lang) setLocale(lang);
+  }, []);
 }
 
 export function useLocale(): Locale {

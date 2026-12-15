@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
+import { SpinButton } from "@/components/three/SpinButton";
 import { Box, LoaderCircle } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { supabase } from "@/lib/supabase/client";
@@ -25,6 +26,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
   const alone = shown !== undefined ? shown : own;
   const setAlone = onAlone ?? setOwn;
   const [view, setView] = useState<CameraView>("iso");
+  const [spin, setSpin] = useState(false); // Rotate: a slow turn until a hand moves the view
   const [boxes, setBoxes] = useState(false); // dimension boxes on the piece alone (development only, as in the planner)
   useEffect(() => {
     let live = true;
@@ -64,7 +66,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
                   </Bounds>
                 </ZoomLimit>
                 <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
-                <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} />
+                <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} autoRotate={spin} autoRotateSpeed={1.2} onStart={() => setSpin(false)} />
               </Canvas>
             </Suspense>
             {process.env.NODE_ENV !== "production" && (
@@ -93,6 +95,8 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
                 onCancelPlacing={none}
                 onMove={none}
                 onItemNormalized={none}
+                spin={spin}
+                onSpinStop={() => setSpin(false)}
               />
             </div>
             <div className="absolute start-3 top-3 z-10 flex rounded-xl bg-white/90 p-1 shadow-sm ring-1 ring-slate-200">
@@ -108,6 +112,7 @@ export function RequestRoom({ planId, className = "", alone: shown, onAlone }: {
             </p>
           </>
         )}
+        {plan && (piece || view !== "2d") && <SpinButton on={spin} onToggle={() => setSpin((on) => !on)} className="bottom-3 end-3" />}
       </div>
     </section>
   );
