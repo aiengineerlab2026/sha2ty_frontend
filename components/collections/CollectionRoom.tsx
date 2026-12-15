@@ -2,10 +2,13 @@
 
 /** A collection's furnished room, read-only: its floor and walls (cut away so the furniture shows) and every piece at
  * its saved place, real size (the planner's normalizeModel: bottom-centre on the floor, one scale factor). The camera
- * frames the whole arrangement; Top view looks straight down. Pieces are not picked here: the furniture list highlights
- * one, and customising (or, for the owner, the planner) is where they are moved and changed. */
+ * frames the whole arrangement; Top view looks straight down. A piece clicked here (or picked in the row under the room
+ * or in the furniture list) is shown alone with its width, depth and height on it; customising (or, for the owner, the
+ * planner) is where pieces are moved and changed. */
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { Box, LoaderCircle } from "lucide-react";
+import { FurnitureObject } from "@/components/plan/FurnitureObject";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows, OrbitControls, useGLTF } from "@react-three/drei";
@@ -22,7 +25,7 @@ import { useT } from "@/lib/i18n";
 
 type Geometry = { rooms?: { polygon?: [number, number][] }[]; walls?: { start: [number, number]; end: [number, number]; thickness?: number; height?: number; elevation?: number }[]; height?: number; rugs?: PlacedRug[] };
 
-function Piece({ item, selected }: { item: SceneItem; selected: boolean }) {
+function Piece({ item, onPick }: { item: SceneItem; onPick: () => void }) {
   const { scene } = useGLTF(assetUrl(item.glbUrl));
   const object = useMemo(() => normalizeModel(scene, { width: item.width_m, height: item.height_m, depth: item.depth_m }, item.modelId, Boolean(item.stretch)).object,
     [scene, item.width_m, item.height_m, item.depth_m, item.modelId, item.stretch]);
@@ -39,14 +42,11 @@ function Piece({ item, selected }: { item: SceneItem; selected: boolean }) {
     });
   }, [object, edits.materialEdits, edits.partPoses, edits.partDocument, edits.removedParts]);
   return (
-    <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}>
+    <group position={[item.x, item.y ?? 0, item.z]} rotation={[0, (item.rotation_y * Math.PI) / 180, 0]}
+      onClick={(e) => { e.stopPropagation(); onPick(); }}
+      onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }}
+      onPointerOut={() => { document.body.style.cursor = ""; }}>
       <primitive object={object} />
-      {selected && (
-        <mesh position={[0, item.height_m / 2, 0]}>
-          <boxGeometry args={[item.width_m + 0.04, item.height_m + 0.04, item.depth_m + 0.04]} />
-          <meshBasicMaterial color="#f2a33a" wireframe />
-        </mesh>
-      )}
     </group>
   );
 }
@@ -78,9 +78,32 @@ function Placeholder({ item }: { item: SceneItem }) {
   );
 }
 
-export function CollectionRoom({ geometry, items, selected }: { geometry: Geometry; items: SceneItem[]; selected: string | null }) {
+const none = () => undefined;
+
+/** One piece alone, at the origin, its sizes on it (cm). */
+function Alone({ item, unit }: { item: SceneItem; unit?: string }) {
+  const placed = { ...item, title: item.title ?? "", company: "", x: 0, y: 0, z: 0, rotation_y: 0, warnings: [] } as unknown as PlacedItem;
+  return (
+    <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
+      <hemisphereLight args={["#ffffff", GALLERY.floor, 0.6 * Math.PI]} />
+      <directionalLight position={[4, 6, 3]} intensity={0.8 * Math.PI} castShadow />
+      <ZoomLimit>
+        <Bounds fit clip observe margin={2}>
+          <FurnitureObject key={item.instanceId} item={placed} selected={false} sizesIn={unit} onSelect={none} />
+        </Bounds>
+      </ZoomLimit>
+      <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
+      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2 - 0.05} />
+    </Canvas>
+  );
+}
+
+export function CollectionRoom({ geometry, items, selected, onSelect }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect?: (id: string | null) => void }) {
   const t = useT();
+  const alone = items.find((i) => i.instanceId === selected && i.glbUrl) ?? null;
+  const chip = (on: boolean) => `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold shadow-sm transition ${on ? "bg-brand-navy text-white" : "bg-white/95 text-slate-700 ring-1 ring-slate-200 hover:bg-white"}`;
   const [top, setTop] = useState(false);
+  const [sizes, setSizes] = useState(false); // the piece alone: its width, depth and height on it, when ticked
   const floors = useMemo(() => (geometry.rooms ?? []).filter((r) => (r.polygon?.length ?? 0) >= 3).map((r) => new Shape(r.polygon!.map(([x, z]) => ({ x, y: z }) as never))), [geometry]);
   // The plan's centre and size: which side each wall faces, and where the furniture's shadows fall.
   const { center, size } = useMemo(() => {
@@ -91,7 +114,23 @@ export function CollectionRoom({ geometry, items, selected }: { geometry: Geomet
   }, [geometry]);
   const span = Math.max(4, ...items.map((i) => Math.hypot(i.x, i.z) + i.width_m));
   return (
-    <div className="relative h-full min-h-[22rem] w-full overflow-hidden rounded-2xl" style={{ background: GALLERY.bg }}>
+    <div className="relative flex h-full min-h-[22rem] w-full flex-col overflow-hidden rounded-2xl" style={{ background: GALLERY.bg }}>
+      <div className="relative min-h-0 flex-1">
+      {alone ? (
+        <Suspense fallback={<LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-slate-400" aria-label={t("Loading…")} />}>
+          <Alone item={alone} unit={sizes ? t("cm") : undefined} />
+        </Suspense>
+      ) : null}
+      {alone ? (
+        <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-1.5rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
+          <span dir="auto">{alone.title}</span>{sizes && <> · {t("Width")} {Math.round(alone.width_m * 100)} × {t("Depth")} {Math.round(alone.depth_m * 100)} × {t("Height")} {Math.round(alone.height_m * 100)} {t("cm")}</>}
+        </p>
+      ) : null}
+      {alone ? (
+        <label className="absolute end-3 top-3 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white/95 px-3 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
+          <input type="checkbox" checked={sizes} onChange={(e) => setSizes(e.target.checked)} className="size-4 accent-brand-navy" /> {t("Show dimensions")}
+        </label>
+      ) : (
       <Canvas key={top ? "top" : "orbit"} shadows dpr={[1, 2]} camera={{ fov: 40, position: top ? [0, span * 2, 0.001] : [span, span * 0.9, span] }}>
         <hemisphereLight args={["#ffffff", GALLERY.floor, 0.55 * Math.PI]} />
         <directionalLight position={[center[0] + 6, 10, center[1] + 4]} intensity={0.75 * Math.PI} castShadow />
@@ -112,7 +151,7 @@ export function CollectionRoom({ geometry, items, selected }: { geometry: Geomet
             {(geometry.rugs ?? []).map((rug) => <Rug key={rug.id} rug={rug} />)}
             {items.map((item) => item.glbUrl ? (
               <Suspense key={item.instanceId} fallback={<Placeholder item={item} />}>
-                <Piece item={item} selected={selected === item.instanceId} />
+                <Piece item={item} onPick={() => onSelect?.(item.instanceId)} />
               </Suspense>
             ) : <Placeholder key={item.instanceId} item={item} />)}
           </group>
@@ -120,12 +159,25 @@ export function CollectionRoom({ geometry, items, selected }: { geometry: Geomet
         </ZoomLimit>
         <OrbitControls makeDefault enableDamping maxPolarAngle={top ? 0.01 : Math.PI / 2.05} />
       </Canvas>
-      <div className="absolute end-3 top-3 flex rounded-full bg-white/90 p-1 text-xs font-semibold shadow-sm ring-1 ring-slate-200">
+      )}
+      </div>
+      {!alone && <div className="absolute end-3 top-3 flex rounded-full bg-white/90 p-1 text-xs font-semibold shadow-sm ring-1 ring-slate-200">
         {[false, true].map((v) => (
           <button key={String(v)} type="button" onClick={() => setTop(v)} aria-pressed={top === v}
             className={`rounded-full px-3 py-1.5 ${top === v ? "bg-brand-navy text-white" : "text-slate-600"}`}>{t(v ? "Top view" : "3D view")}</button>
         ))}
-      </div>
+      </div>}
+      {/* The whole room, or one piece alone with its sizes. */}
+      {onSelect && <div className="flex shrink-0 gap-2 overflow-x-auto border-t border-black/5 bg-white/70 p-2.5 [scrollbar-width:thin]">
+        <button type="button" aria-pressed={!alone} onClick={() => onSelect(null)} className={chip(!alone)}>
+          <Box className="size-4" aria-hidden /> {t("Whole room")}
+        </button>
+        {items.filter((i) => i.glbUrl).map((i) => (
+          <button key={i.instanceId} type="button" aria-pressed={i.instanceId === alone?.instanceId} onClick={() => onSelect(i.instanceId)} className={chip(i.instanceId === alone?.instanceId)}>
+            <span dir="auto" className="max-w-40 truncate">{i.title ?? t("Piece")}</span>
+          </button>
+        ))}
+      </div>}
     </div>
   );
 }

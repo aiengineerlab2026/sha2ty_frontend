@@ -17,6 +17,7 @@ export function FurnitureObject({
   item,
   selected,
   showDimensions,
+  sizesIn,
   onSelect,
   onNormalized,
   onParts,
@@ -34,6 +35,8 @@ export function FurnitureObject({
   item: PlacedItem;
   selected: boolean;
   showDimensions?: boolean;
+  /** For anyone (not only development): width, depth and height on the model, in cm, with this unit word (cm, سم). */
+  sizesIn?: string;
   onSelect: () => void;
   onNormalized?: (report: NormalizationReport) => void;
   onParts?: (id: string, parts: PartInfo[], separated: boolean) => void;
@@ -205,7 +208,7 @@ export function FurnitureObject({
         {selected && (!picked || item.warnings.length > 0) ? (
           <SelectionFrame size={item.size ?? size} problem={item.warnings.length > 0} />
         ) : null}
-        {(editing || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} />}
+        {(editing || sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} />}
       </group>
     </group>
   );
@@ -217,7 +220,8 @@ type P3 = [number, number, number];
 /** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
  * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
  * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), near-black. */
-function DimensionLabels({ size }: { size: Dimensions }) {
+function DimensionLabels({ size, cm }: { size: Dimensions; cm?: string }) {
+  const say = (m: number) => (cm ? `${Math.round(m * 100)} ${cm}` : `${m.toFixed(2)} m`);
   const { width: w, height: h, depth: d } = size;
   const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
   const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap;
@@ -232,13 +236,13 @@ function DimensionLabels({ size }: { size: Dimensions }) {
     ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
     [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
   ];
-  const tag = "whitespace-nowrap rounded-md bg-[#111827] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white shadow";
+  const tag = `whitespace-nowrap rounded-md bg-[#111827] font-semibold tabular-nums text-white shadow ${cm ? "px-2 py-1 text-[13px]" : "px-1.5 py-0.5 text-[11px]"}`;
   return (
     <>
       <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} />
-      <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]}><span className={tag}>{w.toFixed(2)} m</span></Html>
-      <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]}><span className={tag}>{d.toFixed(2)} m</span></Html>
-      <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]}><span className={tag}>{h.toFixed(2)} m</span></Html>
+      <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(w)}</span></Html>
+      <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(d)}</span></Html>
+      <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(h)}</span></Html>
     </>
   );
 }

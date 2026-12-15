@@ -88,7 +88,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
       <div className="relative h-[60vh] min-h-[22rem] lg:h-auto lg:min-h-[540px] lg:flex-1">
         {view === "3d" ? (
           items.length || rugs.length ? (
-            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} />
+            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
           ) : (
             <div className="flex h-full items-center justify-center rounded-3xl bg-[#eceef2] p-6 text-center text-sm text-slate-500">
               {c.can_edit ? t("No furniture yet: add furniture, then save the room to the collection.") : t("No furniture yet.")}
