@@ -17,7 +17,6 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Eye,
-  LayoutGrid,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -28,14 +27,15 @@ import {
 } from "lucide-react";
 import { customisedModels, deleteDesign } from "@/lib/designs/api";
 import { DesignThumb } from "@/components/designs/DesignThumb";
-import { ROOM_TYPE_LABEL, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
+import { publicCollections, type Collection } from "@/lib/collections/api";
+import { ofType, roomPiece, type Piece } from "@/lib/collections/browse";
 import { Header } from "@/components/shatably/Header";
 import { CategorySidebar, ModelTile, PathsHero } from "./HomePaths";
 import { ManageRoom } from "@/components/collections/ManageRoom";
 import { ManageModel } from "./ManageModel";
 import { ModelsBrowser, Pagination } from "./ModelsBrowser";
 import { fetchCatalog } from "@/lib/plan/api";
-import { furnitureType, shopperReady } from "@/lib/plan/categories";
+import { shopperReady } from "@/lib/plan/categories";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { CatalogModel } from "@/lib/plan/types";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
@@ -142,9 +142,11 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const [type, setType] = useState<string | null>(null);
   // Shoppers see ready listings only (vendors see everything, their own drafts included).
   const ready = models.filter((m) => vendor || shopperReady(m));
-  const listed = ready.filter((m) => !type || furnitureType(m) === type);
-  // Pages instead of a sliding row: 6 pieces on home (two rows of three), 12 on the models page; a new filter starts at page 1.
-  const perPage = 6;
+  // Furnished rooms are in the same list, under their own filter.
+  const browse: Piece[] = [...ready, ...rooms.map(roomPiece)];
+  const listed = browse.filter((m) => !type || ofType(m, type));
+  // Pages instead of a sliding row: 12 pieces, as on the models page; a new filter starts at page 1.
+  const perPage = 12;
   const signature = type ?? "";
   const [paging, setPaging] = useState({ signature, page: 0 });
   const pages = Math.max(1, Math.ceil(listed.length / perPage));
@@ -155,7 +157,9 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
     document.getElementById("models")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const changed = (id: string) => (next: CatalogModel | null) => setModels((list) => list.flatMap((m) => (m.id !== id ? [m] : next ? [next] : [])));
-  const manage = admin || vendor ? (m: CatalogModel) => <ManageModel model={m} me={vendor?.id ?? null} admin={admin} onChange={changed(m.id)} /> : undefined;
+  const manage = (p: Piece) => p.room
+    ? admin && <ManageRoom room={p.room} onRemoved={() => setRooms((list) => list.filter((r) => r.id !== p.id))} />
+    : (admin || vendor) && <ManageModel model={p} me={vendor?.id ?? null} admin={admin} onChange={changed(p.id)} />;
   const metrics: [string, number | null, string][] = [
     ["Your models", ownModels, "/vendor"],
     ["Catalogue models", models.length, "#models"],
@@ -166,7 +170,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
       <Header vendor={vendor} />
       <main className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6">
         {only === "models" ? (
-          <ModelsBrowser models={ready} loaded={loaded} signedIn={signedIn} manage={manage} />
+          <ModelsBrowser models={browse} loaded={loaded} signedIn={signedIn} manage={manage} />
         ) : only ? (
           <div>
             <h1 className="text-3xl font-semibold tracking-tight text-brand-navy">
@@ -266,7 +270,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
             {!only && (
               // Browse: the kinds of furniture at the side, the pieces of the chosen kind beside them.
               <section id="models" aria-label={t("Models")} className="flex scroll-mt-20 flex-col gap-6 lg:flex-row lg:items-start">
-                <CategorySidebar pieces={ready} type={type} onType={setType} />
+                <CategorySidebar pieces={browse} type={type} onType={setType} />
                 <div className="min-w-0 flex-1 space-y-5">
                   <div className="flex h-9 items-center justify-between">
                     <span className="text-[15px] text-slate-500">{t("{n} pieces", { n: listed.length })}</span>
@@ -279,44 +283,13 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                       {Array.from({ length: perPage }, (_, i) => <div key={i} className="aspect-[4/3.9] animate-pulse rounded-[18px] bg-slate-200/60" />)}
                     </div>
                   ) : listed.length ? (
-                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{pageItems.map((m) => <div key={m.id} className="relative grid">{manage?.(m)}<ModelTile model={m} /></div>)}</div>
+                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{pageItems.map((m) => <div key={m.id} className="relative grid">{manage(m)}<ModelTile model={m} /></div>)}</div>
                   ) : (
                     <p className="rounded-[18px] border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{t("No ready models yet.")}</p>
                   )}
                   {loaded && pages > 1 && <Pagination page={page} pages={pages} onPage={goTo} />}
                 </div>
               </section>
-            )}
-            {(!only || only === "models") && (
-              <Carousel
-                loading={!loaded}
-                grid={false}
-                title={t("Room collections")}
-                subtitle={t("Complete furnished rooms: every piece customisable on its own.")}
-                count={rooms.length}
-                empty={t("No room collections here yet.")}
-                href="/collections"
-              >
-                {rooms.map((room) => (
-                  <div key={room.id} className="relative grid snap-start">
-                  {admin && <ManageRoom room={room} onRemoved={() => setRooms((list) => list.filter((r) => r.id !== room.id))} />}
-                  <Card
-                    href={`/collections/${room.id}`}
-                    price={null}
-                    tag={t(ROOM_TYPE_LABEL[room.room_type as RoomType] ?? "Room collection")}
-                    title={room.name}
-                    meta={room.room?.width && room.room?.depth ? `${room.room.width} × ${room.room.depth} m` : "—"}
-                  >
-                    {room.thumbnail_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={room.thumbnail_url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
-                    ) : (
-                      <div className="flex size-full items-center justify-center"><LayoutGrid className="size-10 text-slate-300" aria-hidden /></div>
-                    )}
-                  </Card>
-                  </div>
-                ))}
-              </Carousel>
             )}
             {CARPETS_ENABLED && show("carpets") && (
               <Carousel
