@@ -1,5 +1,6 @@
 "use client";
 
+import { ViewImage } from "@/components/ui/view-image";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Ban, Banknote, Check, ChevronDown, CircleDot, ClipboardCopy, FileText, Flag, Hammer, History, Landmark, Loader2, Package, Paperclip,
@@ -578,10 +579,10 @@ function Attachments({ ctx, type, id, role }: { ctx: Ctx; type: string; id: stri
       {files.map((f) => (
         <li key={f.id}>
           {f.content_type.startsWith("image/") ? (
-            <a href={fileHref(f)} target="_blank" rel="noreferrer" className="block">
+            <ViewImage src={fileHref(f)} alt={f.filename} className="block">
               {/* eslint-disable-next-line @next/next/no-img-element -- a private, signed file */}
               <img src={fileHref(f)} alt={f.filename} className="size-20 rounded-lg border border-slate-200 bg-slate-50 object-cover" loading="lazy" />
-            </a>
+            </ViewImage>
           ) : f.content_type.startsWith("video/") ? (
             <video src={fileHref(f)} controls preload="metadata" className="h-28 rounded-lg border border-slate-200 bg-black" />
           ) : (

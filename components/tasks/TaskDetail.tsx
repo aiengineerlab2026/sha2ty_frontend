@@ -110,7 +110,12 @@ export function TaskDetail({ id }: { id: string }) {
     setProfiles(Object.fromEntries(ids.map((v, i) => [v, loaded[i]])));
   }, [id]);
 
+  // One first load per request: React runs effects twice in development, and a second load replaced the request with
+  // a copy, so the model was painted again (the page "loaded twice"). The ref outlives that second run.
+  const firstLoad = useRef<string | null>(null);
   useEffect(() => {
+    if (firstLoad.current === id) return;
+    firstLoad.current = id;
     void authSession().then(async ({ data }) => {
       const uid = data.session?.user.id ?? null;
       setMe(uid);
@@ -120,7 +125,7 @@ export function TaskDetail({ id }: { id: string }) {
       }
       reload().catch((e: Error) => setError(e.message));
     });
-  }, [reload]);
+  }, [id, reload]);
 
   // Live: messages of this task arrive as they are sent (each user only receives what they may read).
   useEffect(() => onMessages(id, (m) => setMessages((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]))), [id]);
@@ -480,7 +485,7 @@ export function TaskDetail({ id }: { id: string }) {
             {/* The vendor's bid form. */}
             {vendor && !mine && open && (
               <Dialog open={bidOpen} onOpenChange={setBidOpen}>
-                <DialogContent className="max-h-[92dvh] overflow-y-auto p-0 sm:max-w-lg">
+                <DialogContent className="max-h-[92dvh] overflow-y-auto p-0 sm:max-w-lg md:max-w-3xl">
                   <DialogTitle className="sr-only">{myBid ? t("Your bid") : t("Place a bid")}</DialogTitle>
                   {error && <p role="alert" className="m-4 mb-0 rounded-xl bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
                   <VendorBid task={task} bid={myBid} vendorId={vendor.id} busy={busy} act={async (work) => { if (await act(work)) setBidOpen(false); return true; }} />

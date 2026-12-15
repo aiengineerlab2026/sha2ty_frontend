@@ -1,5 +1,6 @@
 "use client";
 
+import { ViewImage } from "@/components/ui/view-image";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -381,10 +382,10 @@ export function BriefView({ brief, quantity, bare = false }: { brief: NonNullabl
           <ul className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {brief.images.map((url) => (
               <li key={url}>
-                <a href={url} target="_blank" rel="noreferrer" className="block aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                <ViewImage src={url} className="block aspect-square w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={url} alt="" className="size-full object-cover" />
-                </a>
+                </ViewImage>
               </li>
             ))}
           </ul>

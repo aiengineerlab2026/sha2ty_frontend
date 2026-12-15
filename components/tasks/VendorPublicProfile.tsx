@@ -1,5 +1,6 @@
 "use client";
 
+import { ViewImage } from "@/components/ui/view-image";
 import { useT } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -97,8 +98,10 @@ export function VendorPublicProfile({ id }: { id: string }) {
                 <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {data.vendor.portfolio!.map((p) => (
                     <li key={p.url} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={p.url} alt={p.caption} className="aspect-square w-full object-cover" loading="lazy" />
+                      <ViewImage src={p.url} alt={p.caption} className="block w-full">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={p.url} alt={p.caption} className="aspect-square w-full object-cover" loading="lazy" />
+                      </ViewImage>
                       {p.caption && <p className="truncate p-2 text-xs text-slate-600">{p.caption}</p>}
                     </li>
                   ))}

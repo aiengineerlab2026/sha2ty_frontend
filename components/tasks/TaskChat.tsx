@@ -1,5 +1,6 @@
 "use client";
 
+import { ViewImage } from "@/components/ui/view-image";
 import { useT } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Paperclip, Send } from "lucide-react";
@@ -67,10 +68,10 @@ export function TaskChat({
                 {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
                 {m.attachment_url && (
                   /\.(png|jpe?g|webp|gif)(\?|$)/i.test(m.attachment_url) ? (
-                    <a href={m.attachment_url} target="_blank" rel="noreferrer">
+                    <ViewImage src={m.attachment_url} className="block">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={m.attachment_url} alt="" className="mt-1 max-h-48 rounded-lg" />
-                    </a>
+                    </ViewImage>
                   ) : (
                     <a href={m.attachment_url} target="_blank" rel="noreferrer" className="underline">{t("Attachment")}</a>
                   )

@@ -1,5 +1,6 @@
 "use client";
 
+import { ViewImage } from "@/components/ui/view-image";
 import { useLocale, useT, type T } from "@/lib/i18n";
 import { ViewInCamera } from "./ViewInCamera";
 import { Box, Download, Focus, Layers, Lock, Maximize2, Ruler, Undo2, X } from "lucide-react";
@@ -137,7 +138,7 @@ export function DesignSpecView({ spec, quantity, download = false, camera = fals
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] text-slate-500">
                     {used}
-                    {mat?.mapUrl && !isWood && <> · <a href={mat.mapUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="text-brand-navy underline">{t("Image")}</a></>}
+                    {mat?.mapUrl && !isWood && <> · <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><ViewImage src={mat.mapUrl} alt={t("Image")} className="text-brand-navy underline">{t("Image")}</ViewImage></span></>}
                   </span>
                   {part.variant && <span className="mt-1 inline-block rounded-md bg-brand-navy/5 px-1.5 py-0.5 text-[11px] font-semibold text-brand-navy">{t("Style: {style}", { style: t(part.variant.name) })}</span>}
                   {/* A part the customer added (one the vendor offers for this model): optional, priced in the bid. */}
