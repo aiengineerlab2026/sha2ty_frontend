@@ -712,6 +712,7 @@ export function FloorPlanViewer({
             editing={editing && selectedId === item.instanceId}
             partId={partId}
             alsoParts={selectedId === item.instanceId ? alsoParts : undefined}
+            showPartSizes={editing && selectedId === item.instanceId && dimensionLines}
             onPickPart={onPickPart}
             onParts={onParts}
             onMeasured={onMeasured}
@@ -853,6 +854,7 @@ function FurnitureDraggable({
   editing,
   alsoParts,
   partId,
+  showPartSizes,
   onPickPart,
   onParts,
   onMeasured,
@@ -871,6 +873,7 @@ function FurnitureDraggable({
   interactive: boolean;
   editing?: boolean;
   partId?: string | null;
+  showPartSizes?: boolean;
   onPickPart?: (id: string, add?: boolean) => void;
   onParts?: (id: string, parts: import("@/lib/vendor/parts").PartInfo[], separated: boolean) => void;
   onMeasured?: (id: string, size: Dimensions, areas: Record<string, number>) => void;
@@ -890,6 +893,7 @@ function FurnitureDraggable({
       editing={editing}
       alsoParts={alsoParts}
       partId={partId}
+      showPartSizes={showPartSizes}
       onPickPart={onPickPart}
       onParts={onParts}
       onMeasured={onMeasured}

@@ -4,10 +4,10 @@ import { assetUrl } from "@/lib/api";
 import { tilted } from "@/lib/plan/placementValidation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box3, Group, Mesh, Vector3, type Object3D } from "three";
+import { choosePart } from "@/lib/vendor/parts3d";
 import { Edges, useGLTF } from "@react-three/drei";
 import { DimensionLabels, MeshDimensions } from "@/components/three/MeshDimensions";
 import { dragged } from "@/components/three/OrbitControls";
-import { useT } from "@/lib/i18n";
 import { meshByKey, meshKey } from "@/lib/plan/meshDimensions";
 import { alignLike, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { PlacedItem } from "@/lib/plan/types";
@@ -16,6 +16,31 @@ import { Animator, applyPoses, assembliesOf, movableParts, DRAG, hoverHit, partB
 import { enabledAnimations, type AnimationConfig } from "@/lib/vendor/animation";
 
 const DEV = process.env.NODE_ENV !== "production";
+
+type Hit = {
+  stopPropagation: () => void;
+  object: Object3D;
+  delta: number;
+  face?: { materialIndex?: number } | null;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  intersections?: { object: Object3D; distance: number; face?: { materialIndex?: number } | null }[];
+};
+
+/** The part under the pointer: everything in the ray, by priority (added parts, through open fronts); else the nearest. */
+function partAt(slots: Slot[], event: Hit): string | null {
+  let node: Object3D | null = event.object;
+  while (node && !(node as Mesh).isMesh) node = node.parent;
+  const mesh = node as Mesh | null;
+  const hits = event.intersections?.length ? event.intersections : mesh ? [{ object: mesh, distance: 0, face: event.face }] : [];
+  const parts = hits.flatMap((h) => {
+    const m = h.object as Mesh;
+    if (!m.isMesh) return [];
+    const slot = slotHit(slots, m, Array.isArray(m.material) ? h.face?.materialIndex ?? 0 : 0);
+    return slot ? [{ id: slot.id, distance: h.distance, added: false, open: false, visible: m.visible }] : [];
+  });
+  return choosePart(parts, 0.003) ?? (mesh ? slotHit(slots, mesh, Array.isArray(mesh.material) ? event.face?.materialIndex ?? 0 : 0)?.id ?? null : null);
+}
 
 export function FurnitureObject({
   item,
@@ -31,6 +56,7 @@ export function FurnitureObject({
   editing = false,
   alsoParts,
   partId = null,
+  showPartSizes = false,
   onPickPart,
   interactive = true,
   onMovable,
@@ -57,6 +83,8 @@ export function FurnitureObject({
   /** Meshes selected besides `partId`, outlined as well. */
   alsoParts?: string[];
   partId?: string | null;
+  /** Edit mode: width and height of the selected mesh only. Off: no size lines on the piece. */
+  showPartSizes?: boolean;
   /** `add`: shift / ctrl / ⌘ held (add the mesh to the selection, or take it out). */
   onPickPart?: (id: string, add?: boolean) => void;
   /** false while another tool owns the pointer (panning, placing, drawing): clicks pass through. */
@@ -96,7 +124,7 @@ export function FurnitureObject({
   const movable = open ? null : item.partDocument?.animation ?? null;
   const animated = !open && (enabledAnimations(item.partDocument?.animation).length > 0 || (item.partDocument?.components?.length ?? 0) > 1);
   const custom = editing || animated || Boolean(item.materialEdits && Object.keys(item.materialEdits).length) || Boolean(item.partPoses && Object.keys(item.partPoses).length) || Boolean(item.removedParts?.length);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!custom) return;
     if (prepared.current !== object) {
       const next = prepare(object, item.partDocument ?? null); // a customised model keeps its design's part ids
@@ -174,7 +202,6 @@ export function FurnitureObject({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- told when it changes, not when the callback does
   }, [Boolean(clicked)]);
 
-  const t = useT();
   const size = report.finalSize;
   return (
     <group
@@ -221,14 +248,11 @@ export function FurnitureObject({
           object={object}
           onClick={
             editing
-              ? (event: { stopPropagation: () => void; object: Object3D; delta: number; face?: { materialIndex?: number } | null; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
+              ? (event: Hit) => {
                   if (event.delta > DRAG) return; // turning the view is not a click
                   event.stopPropagation();
-                  const mesh = event.object as Mesh;
-                  if (!mesh.isMesh) return;
-                  const materialIndex = Array.isArray(mesh.material) ? event.face?.materialIndex ?? 0 : 0;
-                  const hit = slotHit(slots.current, mesh, materialIndex);
-                  if (hit) onPickPart?.(hit.id, Boolean(event.ctrlKey || event.metaKey)); // only Ctrl / ⌘ adds a part
+                  const hit = partAt(slots.current, event);
+                  if (hit) onPickPart?.(hit, Boolean(event.ctrlKey || event.metaKey)); // only Ctrl / ⌘ adds a part
                 }
               : undefined
           }
@@ -240,9 +264,9 @@ export function FurnitureObject({
           <SelectionFrame size={item.size ?? size} problem={item.warnings.length > 0} />
         ) : null}
         {/* One mesh's size, or the whole model's: never both. */}
-        {sizedMesh
-          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} />
-          : (editing || sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn ?? (editing ? t("cm") : undefined)} />}
+        {sizedMesh && (editing ? showPartSizes : true)
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} depth={!editing} />
+          : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} />}
       </group>
     </group>
   );

@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
+import { Ruler } from "lucide-react";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows } from "@react-three/drei";
@@ -30,6 +31,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
   children: ReactNode;
 }) {
   const t = useT();
+  const [partSizes, setPartSizes] = useState(false);
   if (!open) return <>{children}</>;
   const count = partId ? 1 + alsoParts.filter((id) => id !== partId).length : 0;
   // The piece at the origin, facing the camera: its own size, edits and parts, never its place in the room.
@@ -46,9 +48,19 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                 ? t("{n} parts selected: fabric and colour go to all of them.", { n: count })
                 : t("Click a part to select it. Hold Ctrl (⌘ on Mac) and click to select more than one part.")}
             </p>
+            <button
+              type="button"
+              className={`pointer-events-auto ms-auto flex size-9 items-center justify-center rounded-full shadow-sm ring-1 transition ${partSizes ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/90 text-brand-navy ring-slate-200"}`}
+              aria-pressed={partSizes}
+              aria-label={t(partSizes ? "Hide dimensions" : "Show dimensions")}
+              title={t(partSizes ? "Hide dimensions" : "Show dimensions")}
+              onClick={() => setPartSizes((on) => !on)}
+            >
+              <Ruler className="size-4" aria-hidden />
+            </button>
           </div>
           <Suspense fallback={<LoadingModel />}>
-            <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
+            <Canvas flat shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
               <hemisphereLight args={["#ffffff", GALLERY.floor, 0.6 * Math.PI]} />
               <directionalLight position={[4, 6, 3]} intensity={0.8 * Math.PI} castShadow />
               <ZoomLimit>
@@ -59,6 +71,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                   editing
                   partId={partId}
                   alsoParts={alsoParts}
+                  showPartSizes={partSizes}
                   onPickPart={onPickPart}
                   onParts={onParts}
                   onSelect={() => undefined}

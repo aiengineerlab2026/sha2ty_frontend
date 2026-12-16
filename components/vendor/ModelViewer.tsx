@@ -114,7 +114,18 @@ export function paint(mat: Material, edit: MaterialEdit) {
     std.map = null;
     std.roughnessMap = null;
     std.metalnessMap = null;
+    std.emissiveMap = null;
     std.vertexColors = false;
+    std.emissive.set(0);
+    std.emissiveIntensity = 0;
+    std.metalness = 0;
+    // A gold or glass part keeps looking metal/glass until these physical coats are taken off.
+    const coat = std as MeshStandardMaterial & { sheen?: number; clearcoat?: number; transmission?: number; specularIntensity?: number; iridescence?: number };
+    if (coat.sheen != null) coat.sheen = 0;
+    if (coat.clearcoat != null) coat.clearcoat = 0;
+    if (coat.transmission != null) coat.transmission = 0;
+    if (coat.specularIntensity != null) coat.specularIntensity = 0;
+    if (coat.iridescence != null) coat.iridescence = 0;
   }
   if (edit.color) std.color.set(edit.color);
   // The file's own coat (clearcoat on lacquered legs, sheen on fabric) stays only on what it suits: a wood or paint
