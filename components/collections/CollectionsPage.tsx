@@ -3,16 +3,16 @@
 /** Room Collections (أطقم الغرف): published furnished rooms by room type, the signed-in user's own collections, and
  * Add Room Collection (a name, a room type and the room's size; furniture is then added in the planner). */
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, LayoutGrid, Loader2, Plus } from "lucide-react";
 import { CARD_ICON, ManageRoom } from "./ManageRoom";
 import { AddFurniture } from "./AddFurniture";
-import { ADD_ROOM, Header } from "@/components/shatably/Header";
+import { Header } from "@/components/shatably/Header";
 import { useT } from "@/lib/i18n";
-import { authSession } from "@/lib/auth/client";
-import { apiFetch } from "@/lib/api";
+import { authSession, isAdmin, openStudio } from "@/lib/auth/client";
+import { takeAddLink } from "@/lib/collections/addRoom";
 import { ROOM_TYPES, ROOM_TYPE_LABEL, myCollections, publicCollections, type Collection, type RoomType } from "@/lib/collections/api";
 
 export function CollectionsPage() {
@@ -33,45 +33,53 @@ export function CollectionsPage() {
     return () => { live = false; };
   }, [type]);
   useEffect(() => {
-    void apiFetch("/api/auth/admin-me").then((r) => (r.ok ? r.json() : null)).then((body) => setAdmin(Boolean(body?.admin))).catch(() => setAdmin(false));
-  }, []);
-  useEffect(() => {
+    let live = true;
+    void isAdmin().then((yes) => live && setAdmin(yes));
     void authSession().then(({ data }) => {
+      if (!live) return;
       setSignedIn(Boolean(data.session));
-      if (!data.session) return;
-      setSignedIn(true);
-      myCollections().then(setMine, () => undefined);
+      if (data.session) myCollections().then((list) => live && setMine(list), () => undefined);
     });
+    return () => { live = false; };
   }, []);
+  // The page is kept, hidden, when another one opens (cacheComponents): its dialog is closed then, so coming back
+  // never shows it again.
+  useLayoutEffect(() => () => setAdding(false), []);
 
-  const addParam = useSearchParams().get("add") === "1";
-  // A room belongs to an account: an admin signed in only to the console adds it as the Sha2ty catalogue account (a
-  // full load, so every page reads that session). Sending them to /login would end the admin session.
+  const asked = useSearchParams().get("add") === "1";
+  // A room belongs to an account: an admin signed in only to the console works as the Sha2ty catalogue account, whose
+  // session is opened here (sending them to /login would end the admin session). One request at a time.
+  const opening = useRef<Promise<boolean> | null>(null);
+  const studio = () => (opening.current ??= openStudio().then(async (ok) => {
+    if (ok) {
+      setSignedIn(true);
+      setMine(await myCollections().catch(() => []));
+    } else setError("Could not open the Sha2ty catalogue.");
+    return ok;
+  }).finally(() => { opening.current = null; }));
   const startAdding = async () => {
     if (signedIn) return setAdding(true);
     if (!admin) return router.push("/login?next=/collections");
-    const res = await apiFetch("/api/auth/admin-studio", { method: "POST" }).catch(() => null);
-    if (res?.ok) window.location.assign(ADD_ROOM);
-    else setError("Could not open the Sha2ty catalogue.");
+    if (await studio()) setAdding(true);
   };
-  // An admin signed in only to the console: the rooms they made belong to the Sha2ty catalogue account, so that
-  // session is opened (as Add room does) and the page reloads with "My room collections" filled. Once only: a refusal
-  // leaves the page as it is, with the error.
+  // The header's Add room link (?add=1) opens the dialog once the session is known, and leaves the address at once (in
+  // place: no navigation, and Back never finds it again).
+  const taken = useRef(false);
   useEffect(() => {
-    if (!admin || signedIn !== false || addParam || sessionStorage.getItem("sha2ty.studioTried")) return;
-    sessionStorage.setItem("sha2ty.studioTried", "1"); // one try per tab: never a reload loop
-    void apiFetch("/api/auth/admin-studio", { method: "POST" })
-      .then((res) => (res.ok ? window.location.reload() : setError("Could not open the Sha2ty catalogue.")))
-      .catch(() => setError("Could not open the Sha2ty catalogue."));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [admin, signedIn]);
-  // The header's Add room link (?add=1) opens the dialog once the session is known.
-  useEffect(() => {
-    if (!addParam || !admin || signedIn === null) return;
-    router.replace("/collections");
+    if (!takeAddLink(taken, { asked, admin, signedIn })) return;
+    window.history.replaceState(null, "", "/collections");
     void Promise.resolve().then(startAdding); // after this render, not inside the effect
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [addParam, admin, signedIn]);
+  }, [asked, admin, signedIn]);
+  // The rooms such an admin made are that account's: its session fills "My room collections". Once only: a refusal
+  // leaves the page as it is, with the error.
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!admin || signedIn !== false || asked || tried.current) return;
+    tried.current = true;
+    void studio();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [admin, signedIn, asked]);
 
   const removed = admin ? (id: string) => {
     setMine((list) => list.filter((x) => x.id !== id));

@@ -13,5 +13,5 @@ export default function ProposePage({ params }: { params: Params }) {
 
 async function Propose({ params }: { params: Params }) {
   const { id } = await params;
-  return <ProposalEditor taskId={id} />;
+  return <ProposalEditor key={id} taskId={id} />;
 }

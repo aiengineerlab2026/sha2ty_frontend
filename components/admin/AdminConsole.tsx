@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import { isAdmin } from "@/lib/auth/client";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Box, Check, Clock, Eye, LoaderCircle, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
@@ -53,10 +54,7 @@ export function AdminRequests() {
   // Admins only: the page opens once the backend confirms a valid admin session; anyone else goes to the admin sign-in.
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
-    void apiFetch("/api/auth/admin-me", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((body) => (body?.admin ? setAllowed(true) : router.replace(ADMIN_LOGIN)))
-      .catch(() => router.replace(ADMIN_LOGIN));
+    void isAdmin(true).then((yes) => (yes ? setAllowed(true) : router.replace(ADMIN_LOGIN)));
   }, [router]);
 
   useEffect(() => {

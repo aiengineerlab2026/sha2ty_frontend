@@ -10,9 +10,11 @@ import { uploadPublicFile } from "@/lib/vendor/storage";
 import { ReplaceGlb } from "./ReplaceGlb";
 import { customizedModelFields, type MaterialEdit, type PartDocument, type PartEditorApi } from "@/lib/vendor/parts";
 
+import { LoadingModel } from "@/components/three/LoadingModel";
+
 const ModelViewer = dynamic(() => import("@/components/vendor/ModelViewer").then((mod) => mod.ModelViewer), {
   ssr: false,
-  loading: () => <div className="h-dvh bg-[#e4eaee]" />,
+  loading: () => <LoadingModel className="h-dvh bg-[#e4eaee]" />,
 });
 
 type Row = { id: string; title: string; glb_url: string | null; source_glb_url: string | null; components: PartDocument | null; material_edits: Record<string, MaterialEdit> | null; version: number | null };
@@ -83,6 +85,7 @@ export function AppModelEditor({ table, id }: { table: "models" | "user_models";
       </div>
       {replaced && <p role="status" className="m-3 mb-0 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{t("New 3D file loaded. Save to keep it.")}</p>}
       {error && <p className="m-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {!row && !error && <LoadingModel className="flex-1" />}
       {row && (
         <div className="flex min-h-0 flex-1 flex-col lg:p-3">
         <ModelViewer

@@ -176,11 +176,9 @@ export function ViewportToolbar({
       <ToolButton label={showGrid ? t("Hide grid") : t("Show grid")} active={showGrid} onClick={onToggleGrid}>
         <Grid3x3 />
       </ToolButton>
-      {view === "2d" && (
-        <ToolButton label={dimensions ? t("Hide dimensions") : t("Show dimensions")} active={dimensions} onClick={onToggleDimensions}>
-          <Ruler />
-        </ToolButton>
-      )}
+      <ToolButton label={dimensions ? t("Hide dimensions") : t("Show dimensions")} active={dimensions} onClick={onToggleDimensions}>
+        <Ruler />
+      </ToolButton>
       {onTogglePan && (
         <ToolButton label={panning ? t("Stop panning (H)") : t("Pan the view (H) — cancels the current action")} active={panning} onClick={onTogglePan}>
           <Hand />

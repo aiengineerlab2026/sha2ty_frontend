@@ -1,6 +1,7 @@
 "use client";
 
 import { abortRequests, apiFetch } from "@/lib/api";
+import { forgetRequests } from "@/lib/sharedRequest";
 /**
  * Browser auth. The session is two httpOnly cookies set by the backend's /api/auth (access JWT + refresh token),
  * so nothing here can read a token: it asks the server who is signed in, and every Supabase /
@@ -14,9 +15,14 @@ export interface AuthUser {
 
 const listeners = new Set<(user: AuthUser | null) => void>();
 let current: Promise<AuthUser | null> | null = null;
+let admin: Promise<boolean> | null = null;
 
 /** The signed-in user (one request per page, shared by every caller). */
 export function getUser(force = false): Promise<AuthUser | null> {
+  if (force) {
+    admin = null; // another session: asked again too
+    forgetRequests();
+  }
   if (!current || force) {
     current = apiFetch("/api/auth/me", { cache: "no-store" })
       .then((r) => r.json())
@@ -24,6 +30,29 @@ export function getUser(force = false): Promise<AuthUser | null> {
       .catch(() => null);
   }
   return current;
+}
+
+/** Is this an admin's session? One request per page load, shared by every caller, asked again when the session changes.
+ * Only for what is shown: the server checks every admin action itself. */
+export function isAdmin(force = false): Promise<boolean> {
+  if (!admin || force) {
+    const asked: Promise<boolean> = apiFetch("/api/auth/admin-me", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => Boolean(j?.admin))
+      .catch(() => {
+        if (admin === asked) admin = null; // no answer: the next caller asks again
+        return false;
+      });
+    admin = asked;
+  }
+  return admin;
+}
+
+/** An admin signed in only to the console also signs in as the Sha2ty catalogue account. Every open page hears of the
+ * new session (onAuthChange): nothing is reloaded. */
+export async function openStudio(): Promise<boolean> {
+  const res = await apiFetch("/api/auth/admin-studio", { method: "POST" }).catch(() => null);
+  return Boolean(res?.ok && (await changed()));
 }
 
 /** Drop-in for the old `supabase().auth.getSession()` shape: `{ data: { session: { user } | null } }`. */
@@ -73,6 +102,7 @@ export async function logout() {
     // blocked storage: nothing was saved there
   }
   current = null;
+  admin = null;
   window.location.replace("/");
 }
 

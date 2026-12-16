@@ -2,8 +2,7 @@
 
 import { VendorRequestsPanel } from "@/components/tasks/VendorRequestsPanel";
 import { CARPETS_ENABLED } from "@/lib/features";
-import { apiFetch } from "@/lib/api";
-import { authSession } from "@/lib/auth/client";
+import { authSession, isAdmin } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import {
   useCallback,
@@ -73,7 +72,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
   const [loaded, setLoaded] = useState(false); // catalogue fetched: until then rows show placeholders, not "none yet"
 
   useEffect(() => {
-    void apiFetch("/api/auth/admin-me").then((r) => r.json()).then((body) => setAdmin(Boolean(body?.admin))).catch(() => undefined);
+    void isAdmin().then(setAdmin);
   }, []);
 
   useEffect(() => {

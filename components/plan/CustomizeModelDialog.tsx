@@ -5,7 +5,7 @@ import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas } from "@react-three/fiber";
 import { Bounds, ContactShadows } from "@react-three/drei";
 import { OrbitControls } from "@/components/three/OrbitControls";
-import { LoaderCircle } from "lucide-react";
+import { LoadingModel } from "@/components/three/LoadingModel";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FurnitureObject } from "@/components/plan/FurnitureObject";
 import { GALLERY } from "@/lib/plan/roomMaterials";
@@ -47,7 +47,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                 : t("Click a part to select it. Hold Ctrl (⌘ on Mac) and click to select more than one part.")}
             </p>
           </div>
-          <Suspense fallback={<LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-slate-400" aria-hidden />}>
+          <Suspense fallback={<LoadingModel />}>
             <Canvas shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
               <hemisphereLight args={["#ffffff", GALLERY.floor, 0.6 * Math.PI]} />
               <directionalLight position={[4, 6, 3]} intensity={0.8 * Math.PI} castShadow />

@@ -14,5 +14,5 @@ export default function ModelPage({ params }: { params: Params }) {
 
 async function Model({ params }: { params: Params }) {
   const { id } = await params;
-  return <ModelDetail id={id} />;
+  return <ModelDetail key={id} id={id} />;
 }

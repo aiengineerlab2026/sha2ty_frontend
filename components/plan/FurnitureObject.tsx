@@ -4,11 +4,15 @@ import { assetUrl } from "@/lib/api";
 import { tilted } from "@/lib/plan/placementValidation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box3, Group, Mesh, Vector3, type Object3D } from "three";
-import { Edges, Html, Line, useGLTF } from "@react-three/drei";
+import { Edges, useGLTF } from "@react-three/drei";
+import { DimensionLabels, MeshDimensions } from "@/components/three/MeshDimensions";
+import { dragged } from "@/components/three/OrbitControls";
+import { useT } from "@/lib/i18n";
+import { meshByKey, meshKey } from "@/lib/plan/meshDimensions";
 import { alignLike, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { PlacedItem } from "@/lib/plan/types";
 import type { PartInfo } from "@/lib/vendor/parts";
-import { Animator, applyPoses, assembliesOf, movableParts, DRAG, hoverHit, partBox, prepare, replayEdits, reseat, SelectionOutline, slotHit, toggleHit, type Slot } from "@/components/vendor/ModelViewer";
+import { Animator, applyPoses, assembliesOf, movableParts, DRAG, hoverHit, partBox, prepare, replayEdits, reseat, restOf, SelectionOutline, slotHit, toggleHit, type Slot } from "@/components/vendor/ModelViewer";
 import { enabledAnimations, type AnimationConfig } from "@/lib/vendor/animation";
 
 const DEV = process.env.NODE_ENV !== "production";
@@ -18,6 +22,8 @@ export function FurnitureObject({
   selected,
   showDimensions,
   sizesIn,
+  measure = false,
+  onMeasuredMesh,
   onSelect,
   onNormalized,
   onParts,
@@ -37,6 +43,11 @@ export function FurnitureObject({
   showDimensions?: boolean;
   /** For anyone (not only development): width, depth and height on the model, in cm, with this unit word (cm, سم). */
   sizesIn?: string;
+  /** A click on one mesh of the model lights it and shows its own size instead; on it again, or off it, the whole
+   * model's size is back. (In edit mode the selected part's size shows without it.) */
+  measure?: boolean;
+  /** Whether one mesh's size is shown now. */
+  onMeasuredMesh?: (on: boolean) => void;
   onSelect: () => void;
   onNormalized?: (report: NormalizationReport) => void;
   onParts?: (id: string, parts: PartInfo[], separated: boolean) => void;
@@ -60,6 +71,7 @@ export function FurnitureObject({
   const [slotRev, setSlotRev] = useState(0);
   const [animSlots, setAnimSlots] = useState<Slot[]>([]); // slots.current, for the animation player
   const lit = useRef<Mesh[]>([]);
+  const [meshAt, setMeshAt] = useState<string | null>(null); // the mesh measured (meshKey)
 
   // Normalisation depends only on the source and the catalogue size — never on the item's
   // position, rotation, the room or the camera — so dragging/rotating cannot change scale.
@@ -152,6 +164,17 @@ export function FurnitureObject({
     });
   }, [report, item.modelId, item.rotation_y]);
 
+  // Sizes off, or another piece selected: the next time starts from the whole model.
+  useEffect(() => (sizesIn ? () => setMeshAt(null) : undefined), [sizesIn]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- slotRev: preparing the model may add meshes to it
+  const clicked = useMemo(() => (measure && !editing && meshAt ? meshByKey(object, meshAt) : null), [measure, editing, meshAt, object, slotRev]);
+  const sizedMesh = editing ? picked : clicked;
+  useEffect(() => {
+    onMeasuredMesh?.(Boolean(clicked));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- told when it changes, not when the callback does
+  }, [Boolean(clicked)]);
+
+  const t = useT();
   const size = report.finalSize;
   return (
     <group
@@ -167,6 +190,13 @@ export function FurnitureObject({
           ? (event) => {
               // Panning or turning the view across a model is not a click: it never selects it.
               if (event.delta > DRAG) return;
+              const key = measure ? meshKey(object, event.object as Mesh) : null;
+              if (key) {
+                event.stopPropagation();
+                setMeshAt(key === meshAt ? null : key);
+                if (!selected) onSelect();
+                return;
+              }
               // The selected item: a click on a door, drawer or its handle opens / closes it instead.
               if (selected && toggleHit(animSlots, movable, event, (id) => onMovable?.({ toggle: id }))) return;
               event.stopPropagation();
@@ -174,6 +204,7 @@ export function FurnitureObject({
             }
           : undefined
       }
+      onPointerMissed={measure ? (event) => { if (!dragged(event)) setMeshAt(null); } : undefined}
       // Only the selected model is moved by dragging it; a drag that starts on any other model pans / turns the view.
       onPointerDown={interactive && !editing && onPress && selected ? (event) => {
         if (event.button !== 0) return; // only the left button moves furniture
@@ -208,59 +239,13 @@ export function FurnitureObject({
         {selected && (!picked || item.warnings.length > 0) ? (
           <SelectionFrame size={item.size ?? size} problem={item.warnings.length > 0} />
         ) : null}
-        {(editing || sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} />}
+        {/* One mesh's size, or the whole model's: never both. */}
+        {sizedMesh
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} />
+          : (editing || sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn ?? (editing ? t("cm") : undefined)} />}
       </group>
     </group>
   );
-}
-
-const INK = "#111827";
-type P3 = [number, number, number];
-
-/** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
- * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
- * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), near-black. */
-function DimensionLabels({ size, cm }: { size: Dimensions; cm?: string }) {
-  const say = (m: number) => (cm ? `${Math.round(m * 100)} ${cm}` : `${m.toFixed(2)} m`);
-  const { width: w, height: h, depth: d } = size;
-  const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
-  const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap;
-  const segments: P3[] = [
-    // width: along the front, at the floor
-    ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
-    [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
-    // depth: along the right side, at the floor
-    ...dimension([xo, 0, z], [xo, 0, -z], [1, 0, 0], gap),
-    [x, 0, -z], [xo + gap * 0.4, 0, -z], [x, 0, z], [xo + gap * 0.4, 0, z],
-    // height: up the front-right corner, out from it
-    ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
-    [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
-  ];
-  const tag = `whitespace-nowrap rounded-md bg-[#111827] font-semibold tabular-nums text-white shadow ${cm ? "px-2 py-1 text-[13px]" : "px-1.5 py-0.5 text-[11px]"}`;
-  return (
-    <>
-      <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} />
-      <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(w)}</span></Html>
-      <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(d)}</span></Html>
-      <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]}><span className={tag} dir="ltr">{say(h)}</span></Html>
-    </>
-  );
-}
-
-/** A dimension line from `a` to `b` with an arrowhead at each end, as segment pairs; `side` is the direction the
- * arrowheads open towards (away from the model). */
-function dimension(a: P3, b: P3, side: P3, gap: number): P3[] {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
-  const dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len, (b[2] - a[2]) / len];
-  const sl = Math.hypot(...side) || 1;
-  const n = side.map((v) => v / sl);
-  const head = Math.min(gap * 0.7, len / 4);
-  const wing = (p: P3, back: number, out: number): P3 => [p[0] + dir[0] * back + n[0] * out, p[1] + dir[1] * back + n[1] * out, p[2] + dir[2] * back + n[2] * out];
-  return [
-    a, b,
-    a, wing(a, head, head * 0.35), a, wing(a, head, -head * 0.35),
-    b, wing(b, -head, head * 0.35), b, wing(b, -head, -head * 0.35),
-  ];
 }
 
 /**

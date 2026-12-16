@@ -5,7 +5,7 @@
  * the furniture in the room. Its owner also manages the photos (add, cover, remove), adds furniture, edits the room
  * in the planner and publishes. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Box, Camera, FilePenLine, Globe2, Images, Loader2, Pencil, Smartphone, Sofa, X } from "lucide-react";
@@ -21,6 +21,7 @@ import type { SceneItem } from "@/lib/collections/scene";
 import type { PlacedRug } from "@/lib/plan/types";
 import { CollectionRoom } from "./CollectionRoom";
 import { AddFurniture } from "./AddFurniture";
+import { keepVersion } from "@/lib/sharedRequest";
 import { RoomPhotos } from "./RoomPhotos";
 
 const cm = (m: number) => Math.round(m * 100);
@@ -33,6 +34,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const viewer = useRef<HTMLDivElement>(null); // the pictures / 3D room: a piece picked in the list is shown there
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -41,13 +43,21 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [open, setOpen] = useState<{ id: string; status: string } | null>(null);
 
   useEffect(() => {
+    let live = true;
     getCollection(id).then((got) => {
-      setC(got);
-      if (got.can_edit) collectionJobs(id).then((jobs) => setOpen(jobs.find((j) => j.status === "review" || j.status === "generating") ?? null), () => undefined);
-    }, (e: Error) => setError(e.message));
+      if (!live) return;
+      setC((shown) => keepVersion(shown, got));
+      if (got.can_edit) collectionJobs(id).then((jobs) => live && setOpen(jobs.find((j) => j.status === "review" || j.status === "generating") ?? null), () => undefined);
+    }, (e: Error) => live && setError(e.message));
+    return () => { live = false; };
   }, [id]);
-  const items = useMemo(() => ((c?.version?.scene.items ?? []) as unknown as SceneItem[]), [c]);
-  const rugs = useMemo(() => (((c?.version?.scene.geometry ?? {}) as { rugs?: PlacedRug[] }).rugs ?? []), [c]);
+  // The page is kept, hidden, when another one opens: its dialogs are closed then, so Back never shows them again.
+  useLayoutEffect(() => () => { setAdding(false); setEditing(false); }, []);
+  // By the saved version, not by `c`: a change of name or photos gives the 3D room nothing new to draw.
+  const scene = c?.version?.scene;
+  const items = useMemo(() => ((scene?.items ?? []) as unknown as SceneItem[]), [scene]);
+  const geometry = useMemo(() => (scene?.geometry ?? {}) as { rugs?: PlacedRug[] }, [scene]);
+  const rugs = useMemo(() => geometry.rugs ?? [], [geometry]);
   const photos = useMemo(() => [...new Set([c?.thumbnail_url, ...(c?.reference_images ?? [])].filter((u): u is string => Boolean(u)))], [c]);
   const view = shown ?? (photos.length ? 0 : "3d");
   const picked = items.find((i) => i.instanceId === selected) ?? null;
@@ -74,7 +84,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
   });
   const publish = () => act("publish", async () => {
     await publishCollection(id, c?.status === "published" ? "private" : "public");
-    setC(await getCollection(id));
+    const got = await getCollection(id);
+    setC((shown) => keepVersion(shown, got));
   });
 
   if (error && !c) return (<><Header /><p className="mx-auto mt-16 max-w-md text-center text-sm text-red-700">{t(error)}</p></>);
@@ -85,10 +96,10 @@ export function CollectionDetailPage({ id }: { id: string }) {
 
   const media = (
     <div className="flex h-full flex-col gap-3">
-      <div className="relative h-[60vh] min-h-[22rem] lg:h-auto lg:min-h-[540px] lg:flex-1">
+      <div ref={viewer} className="relative h-[60vh] min-h-[22rem] scroll-mt-24 lg:h-auto lg:min-h-[540px] lg:flex-1">
         {view === "3d" ? (
           items.length || rugs.length ? (
-            <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
+            <CollectionRoom geometry={geometry as never} items={items} selected={selected} onSelect={setSelected} />
           ) : (
             <div className="flex h-full items-center justify-center rounded-3xl bg-[#eceef2] p-6 text-center text-sm text-slate-500">
               {c.can_edit ? t("No furniture yet: add furniture, then save the room to the collection.") : t("No furniture yet.")}
@@ -132,7 +143,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
       <ul className="space-y-1">
         {c.inventory.map((r) => (
           <li key={r.instances[0]}>
-            <button type="button" onClick={() => { setSelected(r.instances[0]); setShown("3d"); }}
+            <button type="button" onClick={() => { setSelected(r.instances[0]); setShown("3d"); viewer.current?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }}
               className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2 text-start hover:bg-slate-50">
               <span className="min-w-0">
                 <span className="block truncate text-[15px] font-semibold text-brand-navy">{r.title}</span>

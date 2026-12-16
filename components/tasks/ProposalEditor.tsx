@@ -16,9 +16,11 @@ import { physicalDimensions } from "@/lib/plan/modelNormalization";
 import type { Dimensions, ItemDesign } from "@/lib/designs/schema";
 import type { PartEditorApi } from "@/lib/vendor/parts";
 
+import { LoadingModel } from "@/components/three/LoadingModel";
+
 const ModelViewer = dynamic(() => import("@/components/vendor/ModelViewer").then((mod) => mod.ModelViewer), {
   ssr: false,
-  loading: () => <div className="h-[min(70vh,640px)] rounded-2xl border border-slate-200 bg-[#e4eaee]" />,
+  loading: () => <LoadingModel className="h-[min(70vh,640px)] rounded-2xl border border-slate-200 bg-[#e4eaee]" />,
 });
 
 const sizeOf = (item: ItemDesign): Dimensions | null =>

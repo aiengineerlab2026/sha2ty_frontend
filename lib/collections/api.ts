@@ -1,5 +1,6 @@
 /** Room Collections (backend app/api/collections.py, requirements.md). The scene is the planner's PlanSnapshot. */
 import { apiFetch } from "@/lib/api";
+import { forgetRequests, shareRequest } from "@/lib/sharedRequest";
 import type { PlanSnapshot } from "@/lib/designs/schema";
 
 export const ROOM_TYPES = ["living_room", "salon", "bedroom", "dining_room", "kids_room", "office", "other"] as const;
@@ -53,7 +54,14 @@ export interface CollectionDetail extends Collection {
   my_copy?: { plan_id: string; design_id: string } | null;
 }
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Reads asked at the same moment share one request; a change ends that, so what is read after it is never older. */
+function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!init.method) return shareRequest(`collections${path}`, () => send<T>(path, init));
+  forgetRequests();
+  return send<T>(path, init).finally(forgetRequests);
+}
+
+async function send<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await apiFetch(`/api/collections${path}`, { ...init, headers: init.body ? { "Content-Type": "application/json" } : undefined });
@@ -127,8 +135,9 @@ export interface RoomJob {
 
 async function form<T>(path: string, body: FormData, method = "POST"): Promise<T> {
   let response: Response;
+  forgetRequests();
   try {
-    response = await apiFetch(`/api/collections${path}`, { method, body });
+    response = await apiFetch(`/api/collections${path}`, { method, body }).finally(forgetRequests);
   } catch {
     throw new Error("Cannot reach the server. Check your connection and try again.");
   }

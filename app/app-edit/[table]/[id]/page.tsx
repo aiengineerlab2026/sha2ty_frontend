@@ -16,5 +16,5 @@ export default function AppEditPage({ params }: { params: Params }) {
 async function Editor({ params }: { params: Params }) {
   const { table, id } = await params;
   if (table !== "models" && table !== "user_models") notFound();
-  return <AppModelEditor table={table} id={id} />;
+  return <AppModelEditor key={id} table={table} id={id} />;
 }

@@ -4,6 +4,7 @@ import { Paintbrush, RotateCcw, RotateCw, Scan } from "lucide-react";
 import { assetUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LoadingModel, Waiting } from "@/components/three/LoadingModel";
 import { zoomLimitDistance } from "@/components/three/ZoomLimit";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, N8AO } from "@react-three/postprocessing";
@@ -220,6 +221,7 @@ export function FloorPlanViewer({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCarrying(null);
   }, [panning, carrying, onMove]);
+  const [waiting, setWaiting] = useState(0); // models still loading
   const justPicked = useRef(false);
   const is2d = view === "2d";
   const pressAt = useRef<{ x: number; y: number } | null>(null);
@@ -699,11 +701,14 @@ export function FloorPlanViewer({
           );
         })()}
         {items.map((item) => (
+          // Its own boundary: a model still loading leaves the room and the other pieces on screen.
+          <Suspense key={item.instanceId} fallback={<Waiting count={setWaiting} />}>
           <FurnitureDraggable
-            key={item.instanceId}
             item={item}
             selected={selectedId === item.instanceId}
             showDimensions={showDimensions}
+            sizesIn={dimensionLines && !is2d && selectedId === item.instanceId ? t("cm") : undefined}
+            measure={dimensionLines && !is2d && !measurePoints}
             editing={editing && selectedId === item.instanceId}
             partId={partId}
             alsoParts={selectedId === item.instanceId ? alsoParts : undefined}
@@ -717,6 +722,7 @@ export function FloorPlanViewer({
             interactive={!panning && !placing && !rugDraft && !windowDraft && !doorDraft && !painting && (!carrying || carrying.id === item.instanceId)}
             onNormalized={(report) => onItemNormalized(item.instanceId, report)}
           />
+          </Suspense>
         ))}
         {onResize && !carrying && !placing && (() => {
           const item = items.find((i) => i.instanceId === selectedId);
@@ -756,6 +762,7 @@ export function FloorPlanViewer({
           </Suspense>
         )}
       </Canvas>
+      {waiting > 0 && <LoadingModel />}
       {placing && <PlacementGuide action={t("Click the floor to place {name}", { name: placing.title })} problem={previewProblem} />}
       {rugDraft && <PlacementGuide action={t("Click the floor to lay {name}", { name: rugDraft.name })} problem={previewProblem} />}
       {measurePoints && (
@@ -840,6 +847,8 @@ function FurnitureDraggable({
   onPick,
   onNormalized,
   showDimensions,
+  sizesIn,
+  measure,
   interactive,
   editing,
   alsoParts,
@@ -854,6 +863,8 @@ function FurnitureDraggable({
   item: PlacedItem;
   selected: boolean;
   showDimensions: boolean;
+  sizesIn?: string;
+  measure?: boolean;
   onPick: () => void;
   onPress: () => void;
   onNormalized: (report: NormalizationReport) => void;
@@ -872,6 +883,8 @@ function FurnitureDraggable({
       selected={selected}
       onSelect={onPick}
       showDimensions={showDimensions}
+      sizesIn={sizesIn}
+      measure={measure}
       onNormalized={onNormalized}
       interactive={interactive}
       editing={editing}
