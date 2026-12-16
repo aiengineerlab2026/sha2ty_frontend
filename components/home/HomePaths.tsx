@@ -68,7 +68,7 @@ export function PathsHero({ pieces }: { pieces: CatalogModel[] }) {
           <div className="flex flex-col gap-[18px] sm:h-[320px] sm:flex-row sm:items-stretch">
             <div className="relative h-56 shrink-0 overflow-hidden rounded-[22px] sm:h-auto sm:basis-[46%]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/home/request.jpg" alt={t("Bright living room with a grey corner sofa")} loading="lazy" decoding="async" className="size-full object-cover object-center" />
+              <img src="/home/request.jpg" alt={t("Sculpted walnut coffee table with a glass inset")} loading="lazy" decoding="async" className="size-full object-cover object-center" />
               <span className="absolute bottom-3 start-3 rounded-full bg-white/95 px-2.5 py-1 text-xs text-[#1f2937]">{t("A picture of what you have in mind")}</span>
             </div>
           <ol className="flex flex-1 flex-col justify-center gap-[18px]">

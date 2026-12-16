@@ -1974,6 +1974,7 @@ export const AR: Record<string, string> = {
   "Smoked glass · warm light": "زجاج مدخّن · إضاءة دافئة",
   "Walk-in wardrobe with glass doors": "غرفة ملابس بأبواب زجاجية",
   "Bright living room with a grey corner sofa": "غرفة معيشة مضيئة بكنبة ركنية رمادية",
+  "Sculpted walnut coffee table with a glass inset": "طاولة قهوة من الجوز المنحوت مع سطح زجاجي",
   "A picture of what you have in mind": "صورة لما تتخيله",
   "Change size, wood and fabric in 3D": "غيّر المقاس والخشب والقماش بالـ 3D",
   "Nothing is ordered until you pick": "لا يُطلب شيء حتى تختار",
