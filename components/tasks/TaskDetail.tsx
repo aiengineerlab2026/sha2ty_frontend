@@ -464,7 +464,7 @@ export function TaskDetail({ id }: { id: string }) {
                   {current === "implementation" && agreed && party && hired && (
                     <Implementation api={implApi} vendorName={name(hired.vendor_id)} onChanged={() => void reload().catch(() => undefined)} />
                   )}
-                  {current !== "implementation" && current !== "overview" && me && live && (mine || myBid || hiredMe) && (
+                  {current !== "implementation" && me && live && (mine || myBid || hiredMe) && (
                     <RaiseComplaint taskId={task.id} canRaise />
                   )}
                 </div>
