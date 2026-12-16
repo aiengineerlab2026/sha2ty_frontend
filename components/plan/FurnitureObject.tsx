@@ -268,8 +268,8 @@ export function FurnitureObject({
         ) : null}
         {/* One mesh's size, or the whole model's: never both. */}
         {sizedMesh && (editing ? showPartSizes : true)
-          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={editing ? sizeAxes : undefined} />
-          : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} />}
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={sizeAxes} />
+          : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} axes={sizeAxes} />}
       </group>
     </group>
   );

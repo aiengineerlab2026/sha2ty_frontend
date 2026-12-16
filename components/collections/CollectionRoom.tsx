@@ -9,6 +9,7 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box } from "lucide-react";
 import { FurnitureObject } from "@/components/plan/FurnitureObject";
+import { ALL_AXES, type SizeAxes } from "@/components/three/MeshDimensions";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
@@ -102,15 +103,21 @@ function View({ from, top = false }: { from: [number, number, number]; top?: boo
   return null;
 }
 
+const AXIS: { id: keyof SizeAxes; label: string }[] = [
+  { id: "width", label: "Width" },
+  { id: "depth", label: "Depth" },
+  { id: "height", label: "Height" },
+];
+
 /** One piece alone, at the origin, its sizes on it (cm). */
-function Alone({ item, unit, onPart }: { item: SceneItem; unit?: string; onPart: (on: boolean) => void }) {
+function Alone({ item, unit, axes, onPart }: { item: SceneItem; unit?: string; axes?: SizeAxes; onPart: (on: boolean) => void }) {
   const placed = useMemo(() => ({ ...item, title: item.title ?? "", company: "", x: 0, y: 0, z: 0, rotation_y: 0, warnings: [] }) as unknown as PlacedItem, [item]);
   return (
     <>
       <ZoomLimit>
         <Bounds fit clip observe margin={2}>
           <View from={[2.6, 1.9, 2.6]} />
-          <FurnitureObject item={placed} selected={false} sizesIn={unit} measure={Boolean(unit)} onMeasuredMesh={onPart} onSelect={none} />
+          <FurnitureObject item={placed} selected={false} sizesIn={unit} measure={Boolean(unit)} sizeAxes={axes} onMeasuredMesh={onPart} onSelect={none} />
         </Bounds>
       </ZoomLimit>
       <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
@@ -130,6 +137,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
   const chip = (on: boolean) => `inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold shadow-sm transition ${on ? "bg-brand-navy text-white" : "bg-white/95 text-slate-700 ring-1 ring-slate-200 hover:bg-white"}`;
   const [top, setTop] = useState(false);
   const [sizes, setSizes] = useState(false); // the piece alone: its width, depth and height on it, when ticked
+  const [axes, setAxes] = useState<SizeAxes>(ALL_AXES);
   const [part, setPart] = useState(false); // ... or one of its parts', when one was clicked
   const floors = useMemo(() => (geometry.rooms ?? []).filter((r) => (r.polygon?.length ?? 0) >= 3).map((r) => new Shape(r.polygon!.map(([x, z]) => ({ x, y: z }) as never))), [geometry]);
   // The plan's centre and size: which side each wall faces, and where the furniture's shadows fall.
@@ -149,12 +157,32 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         </p>
       ) : null}
       {alone && (
-        <label className="absolute end-3 top-[4.5rem] z-10 sm:top-3 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white/95 px-3 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
-          <input type="checkbox" checked={sizes} onChange={(e) => setSizes(e.target.checked)} className="size-4 accent-brand-navy" /> {t("Show dimensions")}
-        </label>
-      )}
-      {alone && sizes && !part && (
-        <p className="pointer-events-none absolute end-3 top-[7.25rem] z-10 rounded-full sm:top-14 bg-white/90 px-3 py-1 text-xs font-medium text-slate-600 shadow-sm">{t("Tap a part to see its own size")}</p>
+        <div className="absolute end-3 top-[4.5rem] z-10 flex max-w-[min(100%-1.5rem,22rem)] flex-col items-end gap-1.5 sm:top-3">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {sizes && (
+              <div role="group" aria-label={t("Show dimensions")} className="flex gap-0.5 rounded-full bg-white/95 p-0.5 shadow-sm ring-1 ring-slate-200">
+                {AXIS.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={axes[id]}
+                    title={t(axes[id] ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
+                    onClick={() => setAxes((now) => ({ ...now, [id]: !now[id] }))}
+                    className={`h-8 rounded-full px-2.5 text-[11px] font-semibold transition ${axes[id] ? "bg-brand-navy text-white" : "text-slate-500 hover:text-brand-navy"}`}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white/95 px-3 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
+              <input type="checkbox" checked={sizes} onChange={(e) => setSizes(e.target.checked)} className="size-4 accent-brand-navy" /> {t("Show dimensions")}
+            </label>
+          </div>
+          <p className="rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium leading-snug text-slate-600 shadow-sm ring-1 ring-slate-200">
+            {t("Select any mesh to see its dimensions.")}
+          </p>
+        </div>
       )}
       {/* One canvas for the room, the top view and a piece: a new one would start a new WebGL context and send every
           model to the graphics card again. */}
@@ -163,7 +191,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         <directionalLight position={alone ? [4, 6, 3] : [center[0] + 6, 10, center[1] + 4]} intensity={(alone ? 0.8 : 0.75) * Math.PI} castShadow />
         {alone ? (
           <Suspense key={alone.instanceId} fallback={<Placeholder item={{ ...alone, x: 0, y: 0, z: 0, rotation_y: 0 }} />}>
-            <Alone item={alone} unit={sizes ? t("cm") : undefined} onPart={setPart} />
+            <Alone item={alone} unit={sizes ? t("cm") : undefined} axes={axes} onPart={setPart} />
           </Suspense>
         ) : (
         <ZoomLimit key="room">

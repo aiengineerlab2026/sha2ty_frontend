@@ -3453,6 +3453,7 @@ export const AR: Record<string, string> = {
   "Delete {title}": "حذف {title}",
   "Could not delete the model.": "تعذّر حذف الموديل.",
   "Tap a part to see its own size": "اضغط على أي جزء لعرض مقاسه",
+  "Select any mesh to see its dimensions.": "اختر أي جزء من القطعة لمعرفة مقاساته.",
   "Paint finish": "لمعة الدهان",
   "Search a colour or a code…": "ابحث عن لون أو كود…",
   "Search paint colours": "البحث في ألوان الدهان",
