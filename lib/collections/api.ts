@@ -133,12 +133,15 @@ export interface RoomJob {
   progress: number;
 }
 
-async function form<T>(path: string, body: FormData, method = "POST"): Promise<T> {
+async function form<T>(path: string, body: FormData, method = "POST", extra: RequestInit = {}): Promise<T> {
   let response: Response;
   forgetRequests();
   try {
-    response = await apiFetch(`/api/collections${path}`, { method, body }).finally(forgetRequests);
-  } catch {
+    response = await apiFetch(`/api/collections${path}`, { method, body, ...extra }).finally(forgetRequests);
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new Error("The upload took too long. Try again on a faster connection.");
+    }
     throw new Error("Cannot reach the server. Check your connection and try again.");
   }
   const json = await response.json().catch(() => ({}));
@@ -168,7 +171,7 @@ export const addGlb = (collectionId: string, file: File, title: string, place = 
   return form<{
     model: { id: string; title: string; glb_url: string; width_m: number; height_m: number; depth_m: number; category?: string };
     check: { ok: boolean; errors: string[]; warnings: string[] };
-  }>(`/${collectionId}/glb`, body);
+  }>(`/${collectionId}/glb`, body, "POST", { signal: AbortSignal.timeout(300_000) });
 };
 export const collectionJobs = (collectionId: string) => call<{ jobs: { id: string; method: string; status: RoomJob["status"]; created_at: string }[] }>(`/${collectionId}/jobs`).then((r) => r.jobs);
 export const getJob = (jobId: string) => call<RoomJob>(`/jobs/${jobId}`);

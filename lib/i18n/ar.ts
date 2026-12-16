@@ -1670,6 +1670,7 @@ export const AR: Record<string, string> = {
   "Only for you": "لك فقط",
   "Upload a .glb file.": "ارفع ملف ‎.glb.",
   "Upload a .glb file (binary glTF) of at most 200 MB.": "ارفع ملف ‎.glb (‏glTF ثنائي) بحجم 200 ميجابايت كحد أقصى.",
+  "The upload took too long. Try again on a faster connection.": "استغرق الرفع وقتًا طويلًا. أعد المحاولة على اتصال أسرع.",
   "The model file is larger than 50 MB.": "ملف الموديل أكبر من 50 ميجابايت.",
   "Your new version is loaded. Edit it here if needed, then send it.": "تم تحميل نسختك الجديدة. عدّلها هنا إن لزم ثم أرسلها.",
   "Rework the model in your 3D tool: download it, then upload the new version.": "عدّل الموديل في برنامجك ثلاثي الأبعاد: نزّله ثم ارفع النسخة الجديدة.",
