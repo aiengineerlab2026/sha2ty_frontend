@@ -179,9 +179,11 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
               <input type="checkbox" checked={sizes} onChange={(e) => setSizes(e.target.checked)} className="size-4 accent-brand-navy" /> {t("Show dimensions")}
             </label>
           </div>
-          <p className="rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium leading-snug text-slate-600 shadow-sm ring-1 ring-slate-200">
-            {t("Select any mesh to see its dimensions.")}
-          </p>
+          {sizes && (
+            <p className="rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium leading-snug text-slate-600 shadow-sm ring-1 ring-slate-200">
+              {t("Select any mesh to see its dimensions.")}
+            </p>
+          )}
         </div>
       )}
       {/* One canvas for the room, the top view and a piece: a new one would start a new WebGL context and send every

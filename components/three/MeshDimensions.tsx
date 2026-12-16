@@ -65,7 +65,7 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
   );
 }
 
-const INK = "#111827";
+const INK = "#f2a33a";
 type P3 = [number, number, number];
 const noRaycast = () => undefined;
 /** Labels never take a click or a drag from the view under them. */
@@ -73,8 +73,9 @@ const THROUGH = { pointerEvents: "none" } as const;
 
 /** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
  * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
- * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), near-black. */
+ * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), in brand amber. */
 export function DimensionLabels({ size, cm, fine = false, depth = true, axes, per = 1 }: { depth?: boolean; axes?: SizeAxes; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
+  const t = useT();
   const say = (m: number) => (cm ? `${fine ? meshCm(m * per) : Math.round(m * per * 100)} ${cm}` : `${(m * per).toFixed(2)} m`);
   const { width: w, height: h, depth: d } = size;
   const on = axes ?? { width: true, height: true, depth };
@@ -98,13 +99,18 @@ export function DimensionLabels({ size, cm, fine = false, depth = true, axes, pe
       [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
     ] as P3[] : []),
   ];
-  const tag = `whitespace-nowrap rounded-md bg-[#111827] font-semibold tabular-nums text-white shadow ${cm ? "px-2 py-1 text-[13px]" : "px-1.5 py-0.5 text-[11px]"}`;
+  const tag = (axis: string, value: string) => (
+    <span className={`flex flex-col items-center rounded-lg bg-white/95 font-semibold shadow-md ring-1 ring-brand-amber/50 ${cm ? "px-2 py-1" : "px-1.5 py-0.5"}`}>
+      <span className="text-[10px] font-bold uppercase tracking-wide text-brand-amber">{axis}</span>
+      <span className={`tabular-nums text-brand-navy ${cm ? "text-[13px]" : "text-[11px]"}`} dir="ltr">{value}</span>
+    </span>
+  );
   return (
     <>
-      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} raycast={noRaycast} />}
-      {on.width && <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(w)}</span></Html>}
-      {on.depth && <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(d)}</span></Html>}
-      {on.height && <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(h)}</span></Html>}
+      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={2} depthTest={false} renderOrder={20} raycast={noRaycast} />}
+      {on.width && <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Width"), say(w))}</Html>}
+      {on.depth && <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Depth"), say(d))}</Html>}
+      {on.height && <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Height"), say(h))}</Html>}
     </>
   );
 }
