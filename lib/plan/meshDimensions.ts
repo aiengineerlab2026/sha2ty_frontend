@@ -1,4 +1,5 @@
 import { Box3, Matrix4, Vector3, type Mesh, type Object3D, type Quaternion } from "three";
+import type { Dimensions } from "./modelNormalization";
 
 /** One mesh of a model, named so it is found again when the model is rebuilt (resized, customised): the part id saved in
  * the file, else its name, and which one of that name it is. */
@@ -47,3 +48,8 @@ export function meshBox(mesh: Mesh, still: Matrix4): Box3 {
 
 /** Metres as centimetres, to the millimetre: 0.018 → "1.8", 0.4 → "40". */
 export const meshCm = (metres: number) => String(Math.round(metres * 1000) / 10);
+
+/** Width along X, height along Y (up), depth along Z. Y is never depth: that line would sit on height. */
+export function sizeAsFurniture(size: { x: number; y: number; z: number }): Dimensions {
+  return { width: Math.abs(size.x), height: Math.abs(size.y), depth: Math.abs(size.z) };
+}

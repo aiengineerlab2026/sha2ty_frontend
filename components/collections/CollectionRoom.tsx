@@ -117,7 +117,7 @@ function Alone({ item, unit, axes, onPart }: { item: SceneItem; unit?: string; a
       <ZoomLimit>
         <Bounds fit clip observe margin={2}>
           <View from={[2.6, 1.9, 2.6]} />
-          <FurnitureObject item={placed} selected={false} sizesIn={unit} measure={Boolean(unit)} sizeAxes={axes} onMeasuredMesh={onPart} onSelect={none} />
+          <FurnitureObject item={placed} selected={false} sizesIn={unit} measure={Boolean(unit)} measureTint="#e11d48" sizeAxes={axes} onMeasuredMesh={onPart} onSelect={none} />
         </Bounds>
       </ZoomLimit>
       <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />

@@ -58,6 +58,7 @@ export function FurnitureObject({
   partId = null,
   showPartSizes = false,
   sizeAxes,
+  measureTint,
   onPickPart,
   interactive = true,
   onMovable,
@@ -88,6 +89,8 @@ export function FurnitureObject({
   showPartSizes?: boolean;
   /** Which of width, depth and height to draw (all of them when unset). */
   sizeAxes?: SizeAxes;
+  /** Overlay on a mesh picked for its size (collection: a red wash). */
+  measureTint?: string;
   /** `add`: shift / ctrl / ⌘ held (add the mesh to the selection, or take it out). */
   onPickPart?: (id: string, add?: boolean) => void;
   /** false while another tool owns the pointer (panning, placing, drawing): clicks pass through. */
@@ -268,7 +271,7 @@ export function FurnitureObject({
         ) : null}
         {/* One mesh's size, or the whole model's: never both. */}
         {sizedMesh && (editing ? showPartSizes : true)
-          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={sizeAxes} />
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={sizeAxes} tint={measureTint} />
           : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} axes={sizeAxes} />}
       </group>
     </group>

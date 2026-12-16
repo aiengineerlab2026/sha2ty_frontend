@@ -1,15 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import { MeshBasicMaterial, Vector3, type Group, type Mesh } from "three";
 import { useT } from "@/lib/i18n";
-import { meshBox, meshCm, meshPlace, type Rest } from "@/lib/plan/meshDimensions";
+import { meshBox, meshCm, meshPlace, sizeAsFurniture, type Rest } from "@/lib/plan/meshDimensions";
 import { separateScreenLabels } from "@/lib/plan/labelOverlap";
 import type { Dimensions } from "@/lib/plan/modelNormalization";
-
-const COVER = new MeshBasicMaterial({ color: "#f2a33a", transparent: true, opacity: 0.4, depthTest: false, depthWrite: false });
 
 /** One mesh of a model, lit up with its own width, height and depth (cm) on it. Put it beside the model, in a space in
  * metres. It follows the mesh: resized, restyled or swung open, the lines stay on it; nothing of the model is touched
@@ -17,7 +15,7 @@ const COVER = new MeshBasicMaterial({ color: "#f2a33a", transparent: true, opaci
 export type SizeAxes = { width: boolean; height: boolean; depth: boolean };
 export const ALL_AXES: SizeAxes = { width: true, height: true, depth: true };
 
-export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axes, per = 1 }: {
+export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axes, per = 1, tint = "#f2a33a" }: {
   mesh: Mesh;
   /** The mesh as it stands shut (a door measures the same open). */
   rest?: Rest | null;
@@ -29,12 +27,19 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
   axes?: SizeAxes;
   /** Metres per unit of that space: 0.01 for a model whose catalogue size was saved in centimetres. */
   per?: number;
+  /** Overlay colour on the measured mesh (transparent). */
+  tint?: string;
 }) {
   const t = useT();
   const own = useRef<Group>(null);
   const cover = useRef<Mesh>(null);
   const measured = useRef("");
   const [box, setBox] = useState<{ size: Dimensions; at: [number, number, number] } | null>(null);
+  const paint = useMemo(
+    () => new MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.4, depthTest: false, depthWrite: false }),
+    [tint],
+  );
+  useEffect(() => () => paint.dispose(), [paint]);
   useFrame(() => {
     const group = own.current;
     if (!group?.parent) return;
@@ -56,11 +61,11 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
     if (b.isEmpty()) return setBox(null);
     const size = b.getSize(new Vector3());
     const mid = b.getCenter(new Vector3());
-    setBox({ size: { width: size.x, height: size.y, depth: size.z }, at: [mid.x, b.min.y, mid.z] });
+    setBox({ size: sizeAsFurniture(size), at: [mid.x, b.min.y, mid.z] });
   });
   return (
     <group ref={own} matrixAutoUpdate={false} dispose={null}>
-      {highlight && <mesh ref={cover} geometry={mesh.geometry} material={COVER} matrixAutoUpdate={false} renderOrder={15} raycast={noRaycast} />}
+      {highlight && <mesh ref={cover} geometry={mesh.geometry} material={paint} matrixAutoUpdate={false} renderOrder={15} raycast={noRaycast} />}
       {box && <group position={box.at}><DimensionLabels size={box.size} cm={t("cm")} fine depth={depth} axes={axes} per={per} /></group>}
     </group>
   );
@@ -73,8 +78,8 @@ const noRaycast = () => undefined;
 const THROUGH = { pointerEvents: "none" } as const;
 
 /** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
- * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
- * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), in brand amber. */
+ * the front, depth along the right side on the floor, height up the **left**-front corner. Height stays on Y; depth
+ * stays on the floor (Z) so the two never share a vertical edge (from a ¾ view that looked like depth on Y). */
 export function DimensionLabels({ size, cm, fine = false, depth = true, axes, per = 1 }: { depth?: boolean; axes?: SizeAxes; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
   const t = useT();
   const say = (m: number) => (cm ? `${fine ? meshCm(m * per) : Math.round(m * per * 100)} ${cm}` : `${(m * per).toFixed(2)} m`);
@@ -82,28 +87,28 @@ export function DimensionLabels({ size, cm, fine = false, depth = true, axes, pe
   const on = axes ?? { width: true, height: true, depth };
   if (!on.width && !on.height && !on.depth) return null;
   const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
-  const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap;
+  const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap, xl = -x - gap;
   const segments: P3[] = [
     // width: along the front, at the floor
     ...(on.width ? [
       ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
       [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
     ] as P3[] : []),
-    // depth: along the right side, at the floor
+    // depth: along the right side, at the floor (never up Y)
     ...(on.depth ? [
       ...dimension([xo, 0, z], [xo, 0, -z], [1, 0, 0], gap),
       [x, 0, -z], [xo + gap * 0.4, 0, -z], [x, 0, z], [xo + gap * 0.4, 0, z],
     ] as P3[] : []),
-    // height: up the front-right corner, out from it
+    // height: up the front-left corner, opposite depth's right side
     ...(on.height ? [
-      ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
-      [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
+      ...dimension([xl, 0, zo], [xl, h, zo], [-1, 0, 1], gap),
+      [-x, 0, z], [xl - gap * 0.3, 0, zo + gap * 0.3], [-x, h, z], [xl - gap * 0.3, h, zo + gap * 0.3],
     ] as P3[] : []),
   ];
   const tags = [
     ...(on.width ? [{ id: "width" as const, pos: [0, 0, zo + gap * 0.9] as P3, axis: t("Width"), value: say(w) }] : []),
     ...(on.depth ? [{ id: "depth" as const, pos: [xo + gap * 0.9, 0, 0] as P3, axis: t("Depth"), value: say(d) }] : []),
-    ...(on.height ? [{ id: "height" as const, pos: [xo + gap * 1.05, h / 2, zo + gap * 1.05] as P3, axis: t("Height"), value: say(h) }] : []),
+    ...(on.height ? [{ id: "height" as const, pos: [xl - gap * 0.4, h / 2, zo + gap * 0.4] as P3, axis: t("Height"), value: say(h) }] : []),
   ];
   return (
     <>

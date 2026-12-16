@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BoxGeometry, Group, Matrix4, Mesh, Vector3 } from "three";
-import { meshBox, meshByKey, meshCm, meshKey, meshPlace } from "../meshDimensions";
+import { meshBox, meshByKey, meshCm, meshKey, meshPlace, sizeAsFurniture } from "../meshDimensions";
 
 const cm = (mesh: Mesh, frame: Matrix4, rest?: Parameters<typeof meshPlace>[2]) =>
   meshBox(mesh, meshPlace(mesh, frame, rest).still).getSize(new Vector3()).toArray().map(meshCm);
@@ -47,6 +47,13 @@ test("an open door measures the same as shut", () => {
   // and the lines swing with it: still, then moved, is where it is now
   const { still, moved } = meshPlace(board, ID, rest);
   moved.multiply(still).elements.forEach((v, i) => assert.ok(Math.abs(v - board.matrixWorld.elements[i]) < 1e-9));
+});
+
+test("height stays on Y so depth is never the up axis", () => {
+  const s = sizeAsFurniture({ x: 2.17, y: 1.34, z: 0.87 });
+  assert.equal(s.width, 2.17);
+  assert.equal(s.height, 1.34);
+  assert.equal(s.depth, 0.87);
 });
 
 test("the selected mesh is found again in a rebuilt copy, also among meshes of one name", () => {
