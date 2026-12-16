@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ReportButton } from "@/components/tasks/ReportButton";
 import { AdminTaskDetail } from "./AdminTaskDetail";
 import { CATEGORY, COMPLAINT_STATUS } from "@/components/tasks/Implementation";
+import { fileHref, type Complaint, type ComplaintStatus } from "@/lib/implementation";
 import { Logo } from "@/components/shatably/Logo";
 import { Header } from "@/components/shatably/Header";
 import { useT } from "@/lib/i18n";
@@ -63,6 +64,111 @@ export function AdminRequests() {
 /** Customers' implementation requests: whether a vendor applied, and who (header: Requests). */
 export function AdminCustomerRequests() {
   return <AdminGate>{(call) => <AdminTasks call={call} />}</AdminGate>;
+}
+
+/** Complaints from customers and vendors at any request step (header: Complaints). */
+export function AdminComplaintsPage() {
+  return <AdminGate>{(call) => <AdminComplaintsList call={call} />}</AdminGate>;
+}
+
+function AdminComplaintsList({ call }: { call: AdminCall }) {
+  const t = useT();
+  const [rows, setRows] = useState<Complaint[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Complaint | null>(null);
+  const [taskOpened, setTaskOpened] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [status, setStatus] = useState<ComplaintStatus | "">("");
+  const [busy, setBusy] = useState(false);
+  const load = () => {
+    call("/complaints").then(
+      (body) => body && setRows(body.complaints as Complaint[]),
+      (caught: Error) => setError(caught.message),
+    );
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async () => {
+    if (!opened || !note.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await call(`/complaints/${opened.id}/responses`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: note.trim(), status: status || undefined }) });
+      setNote("");
+      setStatus("");
+      setOpened(null);
+      load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h1 className="text-2xl font-bold text-brand-navy">{t("Complaints")}</h1>
+      <p className="mt-1 text-sm text-slate-500">{t("Customers and vendors can raise a complaint at any request step. Reply here and open the request if you need the full brief.")}</p>
+      {error && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+      {!rows && !error && <p className="mt-3 text-sm text-slate-500">{t("Loading…")}</p>}
+      {rows && !rows.length && <p className="mt-3 text-sm text-slate-500">{t("No complaints yet.")}</p>}
+      {rows && rows.length > 0 && (
+        <ul className="mt-4 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+          {rows.map((c) => (
+            <li key={c.id}>
+              <button type="button" onClick={() => { setOpened(c); setNote(""); setStatus(""); }} className="flex w-full flex-wrap items-start justify-between gap-3 px-4 py-3 text-start hover:bg-slate-50">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-brand-navy">{c.task?.title ?? t("Request")}</span>
+                  <span className="mt-0.5 line-clamp-2 text-sm text-slate-600">{c.description}</span>
+                  <span className="mt-1 block text-xs text-slate-500">{[t(CATEGORY[c.category]), t(c.raised_role === "customer" ? "Customer" : "Vendor"), new Date(c.updated_at).toLocaleString(), (c.files?.length ?? 0) ? t("{n} attachments", { n: c.files!.length }) : null].filter(Boolean).join(" · ")}</span>
+                </span>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${c.status === "resolved" || c.status === "closed" ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-red-50 text-red-700 ring-1 ring-red-200"}`}>{t(COMPLAINT_STATUS[c.status])}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {taskOpened && <AdminTaskDetail id={taskOpened} call={call} onClose={() => setTaskOpened(null)} />}
+      {opened && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+            <p className="text-lg font-bold text-brand-navy">{opened.task?.title ?? t("Complaint")}</p>
+            <p className="mt-1 text-xs text-slate-500">{[t(CATEGORY[opened.category]), t(opened.raised_role === "customer" ? "Customer" : "Vendor"), t(COMPLAINT_STATUS[opened.status])].join(" · ")}</p>
+            <p dir="auto" className="mt-3 whitespace-pre-wrap text-sm text-slate-800">{opened.description}</p>
+            {(opened.files ?? []).length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {opened.files!.map((f) => (
+                  <li key={f.id}><a href={fileHref(f)} target="_blank" rel="noreferrer" className="text-sm font-medium text-brand-navy underline">{f.filename}</a></li>
+                ))}
+              </ul>
+            )}
+            {(opened.responses ?? []).length > 0 && (
+              <ol className="mt-3 space-y-2 border-s-2 border-slate-100 ps-3 text-sm">
+                {opened.responses.map((r) => (
+                  <li key={r.id}>
+                    <p className="text-xs text-slate-500">{t(r.author_role === "admin" ? "Sha2ty admin" : r.author_role === "customer" ? "Customer" : "Vendor")} · {new Date(r.created_at).toLocaleString()}</p>
+                    <p dir="auto" className="whitespace-pre-wrap text-slate-700">{r.body}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {opened.status !== "closed" && (
+              <div className="mt-4 space-y-2">
+                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={t("Your note or decision (kept with the complaint)")} className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm" />
+                <select value={status} onChange={(e) => setStatus(e.target.value as ComplaintStatus | "")} aria-label={t("Status")} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs">
+                  <option value="">{t("Keep the status")}</option>
+                  {(Object.keys(COMPLAINT_STATUS) as ComplaintStatus[]).map((s) => <option key={s} value={s}>{t(COMPLAINT_STATUS[s])}</option>)}
+                </select>
+                <button type="button" disabled={busy || !note.trim()} onClick={() => void send()} className="h-10 rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white disabled:opacity-50">{t("Send")}</button>
+              </div>
+            )}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" onClick={() => { setTaskOpened(opened.task_id ?? null); setOpened(null); }} className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-brand-navy hover:bg-slate-50">{t("Open request")}</button>
+              <button type="button" onClick={() => setOpened(null)} className="h-9 rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">{t("Close")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
 
 type VisionOption = { id: string; label: string; configured: boolean };
@@ -159,15 +265,6 @@ function AdminTasks({ call }: { call: AdminCall }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null); // the request whose details are open
-  // Complaints still being handled, and the console's unread notifications (new complaints and their updates).
-  type ComplaintRow = { id: string; task_id: string; category: string; status: string; raised_role: string; milestone: number; updated_at: string; task?: { title: string } };
-  const [complaints, setComplaints] = useState<ComplaintRow[]>([]);
-  const [unread, setUnread] = useState(0);
-  useEffect(() => {
-    call("/complaints").then((body) => body && setComplaints(body.complaints as ComplaintRow[]), () => undefined);
-    call("/notifications").then((body) => body && setUnread((body.notifications as unknown[]).length), () => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened]);
   const [deleting, setDeleting] = useState<string | null>(null);
   // Deleted from the database with its bids, chat, proposals and review (backend DELETE /api/admin/tasks/{id}).
   const remove = async (r: Row) => {
@@ -202,31 +299,6 @@ function AdminTasks({ call }: { call: AdminCall }) {
       <h1 className="text-2xl font-bold text-brand-navy">{t("Requests")}</h1>
       <p className="mt-1 text-sm text-slate-500">{t("Track whether a vendor applied on each customer request. Open one for the customer's brief and every vendor's offer.")}</p>
       {opened && <AdminTaskDetail id={opened} call={call} onClose={() => setOpened(null)} />}
-      {(complaints.length > 0 || unread > 0) && (
-        <div className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-red-800">{t("Complaints to handle ({n})", { n: complaints.length })}</h3>
-            {unread > 0 && (
-              <button type="button" onClick={() => void call("/notifications/read", { method: "POST" }).then(() => setUnread(0))} className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-semibold text-white">
-                {t("{n} new · mark read", { n: unread })}
-              </button>
-            )}
-          </div>
-          <ul className="divide-y divide-red-100">
-            {complaints.map((c) => (
-              <li key={c.id}>
-                <button type="button" onClick={() => setOpened(c.task_id)} className="flex w-full flex-wrap items-center justify-between gap-2 py-2 text-start text-sm hover:bg-white/60">
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-brand-navy">{c.task?.title ?? t("Request")}</span>
-                    <span className="block text-xs text-slate-500">{[t(CATEGORY[c.category as keyof typeof CATEGORY] ?? c.category), t("Milestone {n}", { n: c.milestone }), t(c.raised_role === "customer" ? "Customer" : "Vendor"), new Date(c.updated_at).toLocaleString()].join(" · ")}</span>
-                  </span>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">{t(COMPLAINT_STATUS[c.status as keyof typeof COMPLAINT_STATUS] ?? c.status)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
       {error && <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
       {!rows && !error && <p className="mt-3 text-sm text-slate-500">{t("Loading…")}</p>}
       {rows && !rows.length && <p className="mt-3 text-sm text-slate-500">{t("No requests yet.")}</p>}

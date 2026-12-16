@@ -47,10 +47,23 @@ export interface ImplFile { id: string; uploader_role: Party | "admin"; filename
 export interface Payment { id: string; kind: "initial" | "remaining"; amount: number; method: PaymentMethod; reference: string; note: string; status: "submitted" | "confirmed" | "disputed" | "voided"; submitted_at: string; decided_role: "vendor" | "admin" | null; decision_note: string; decided_at: string | null }
 export interface Record_ { id: string; kind?: string; note: string; created_at: string; progress?: number; delivery_date?: string | null; arrangements?: string; tracking?: string }
 export interface ReviewAttempt { id: string; attempt: number; status: "awaiting_submission" | "pending" | "approved" | "corrections"; vendor_note: string; submitted_at: string | null; customer_note: string; decided_at: string | null; created_at: string }
-export interface ComplaintResponse { id: string; author_role: Party | "admin"; body: string; status_change: ComplaintStatus | null; created_at: string }
+export interface ComplaintResponse { id: string; author_role: Party | "admin"; body: string; status_change: ComplaintStatus | null; created_at: string; files?: ImplFile[] }
 export type ComplaintStatus = "open" | "under_review" | "awaiting_response" | "resolved" | "closed";
 export type ComplaintCategory = "payment" | "materials" | "delay" | "quality" | "delivery" | "other";
-export interface Complaint { id: string; milestone: MilestoneNo; category: ComplaintCategory; description: string; raised_role: Party; status: ComplaintStatus; created_at: string; updated_at: string; responses: ComplaintResponse[]; task?: { title: string }; task_id?: string }
+export interface Complaint {
+  id: string;
+  milestone: number;
+  category: ComplaintCategory;
+  description: string;
+  raised_role: Party;
+  status: ComplaintStatus;
+  created_at: string;
+  updated_at: string;
+  responses: ComplaintResponse[];
+  files?: ImplFile[];
+  task?: { title: string; status?: string };
+  task_id?: string;
+}
 export interface ImplEvent { id: number; actor_role: Party | "admin" | "system"; action: string; milestone: number | null; data: Record<string, unknown>; created_at: string }
 
 export interface Agreement {
@@ -134,6 +147,8 @@ export async function uploadEvidence(taskId: string, file: File): Promise<ImplFi
   body.append("file", file);
   return call<ImplFile>(`/api/tasks/${taskId}/implementation/files`, { method: "POST", body });
 }
+
+export const listTaskComplaints = (taskId: string) => call<{ complaints: Complaint[] }>(`/api/tasks/${taskId}/complaints`);
 
 export const raiseComplaint = (taskId: string, category: ComplaintCategory, description: string, files: string[], key: string) =>
   call<{ complaint: string }>(`/api/tasks/${taskId}/complaints`, { method: "POST", body: JSON.stringify({ category, description, files, key }) });

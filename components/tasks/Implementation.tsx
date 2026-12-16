@@ -739,7 +739,7 @@ function Complaints({ ctx }: { ctx: Ctx }) {
       {ctx.role !== "admin" && api.complain && (
         <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3">
           <p className="text-sm font-semibold text-red-800">{t("Raise a complaint")}</p>
-          <p className="text-xs text-slate-600">{t("About milestone {n}. An admin is notified and can review the whole request.", { n: data.workflow.milestone })}</p>
+          <p className="text-xs text-slate-600">{t("Describe the problem (required). Attachments are optional. An admin is notified.")}</p>
           <select value={category} onChange={(e) => setCategory(e.target.value as ComplaintCategory)} aria-label={t("Category")} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm">
             {(Object.keys(CATEGORY) as ComplaintCategory[]).map((c) => <option key={c} value={c}>{t(CATEGORY[c])}</option>)}
           </select>
@@ -779,7 +779,7 @@ function ComplaintCard({ ctx, complaint: c }: { ctx: Ctx; complaint: Complaint }
   return (
     <li className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm">
       <p className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-brand-navy">{t(CATEGORY[c.category])} · {t("Milestone {n}", { n: c.milestone })}</span>
+        <span className="font-semibold text-brand-navy">{t(CATEGORY[c.category])}{c.milestone ? ` · ${t("Milestone {n}", { n: c.milestone })}` : ""}</span>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.status === "resolved" || c.status === "closed" ? "bg-emerald-100 text-emerald-800" : c.status === "awaiting_response" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"}`}>{t(COMPLAINT_STATUS[c.status])}</span>
       </p>
       <p className="text-xs text-slate-500">{t("By the {who} · {date}", { who: who(c.raised_role).toLowerCase(), date: date(c.created_at) })}</p>

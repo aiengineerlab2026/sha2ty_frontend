@@ -21,6 +21,7 @@ import { ReportButton } from "./ReportButton";
 import { AcceptDialog, AcceptSummary, BidComparison } from "./BidComparison";
 import { implAction, loadImplementation, MILESTONE_TITLE, mySummaries, NEXT_SHORT, raiseComplaint, respondToComplaint, uploadEvidence, type Summary } from "@/lib/implementation";
 import { Implementation, NEXT, type ImplApi } from "./Implementation";
+import { RaiseComplaint } from "./RaiseComplaint";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RequestHeader, type MenuItem, type TabItem } from "./request/Header";
 import { Offers } from "./request/Offers";
@@ -446,6 +447,7 @@ export function TaskDetail({ id }: { id: string }) {
                 )}
                 {mine && completed && hired && review === null && <div id="review"><ReviewForm onSubmit={(rating, comment) => act(() => reviewVendor(task.id, hired.vendor_id, rating, comment))} name={name(hired.vendor_id)} busy={busy} /></div>}
                 <Proposals proposals={proposals} mine={mine} open={Boolean(open)} busy={busy} name={name} act={act} />
+                {me && live && (mine || myBid || hiredMe) && <RaiseComplaint taskId={task.id} canRaise />}
               </div>
             ) : (
               <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]">
@@ -461,6 +463,9 @@ export function TaskDetail({ id }: { id: string }) {
                   )}
                   {current === "implementation" && agreed && party && hired && (
                     <Implementation api={implApi} vendorName={name(hired.vendor_id)} onChanged={() => void reload().catch(() => undefined)} />
+                  )}
+                  {current !== "implementation" && current !== "overview" && me && live && (mine || myBid || hiredMe) && (
+                    <RaiseComplaint taskId={task.id} canRaise />
                   )}
                 </div>
 
