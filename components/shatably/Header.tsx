@@ -44,6 +44,8 @@ const VENDOR_NAV: NavItem[] = [
 /** Admins: one bar on every page (the console included), with adding a room a click away. */
 const ADMIN_NAV: NavItem[] = [
   { href: "/admin", label: "Admin" },
+  { href: "/admin/requests", label: "Requests" },
+  { href: "/admin/vendors/new", label: "Add vendor" },
   { href: "/catalog/models", label: "Models" },
   { href: "/collections", label: "Room collections" },
   { href: ADD_ROOM, label: "Add room" },
