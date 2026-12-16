@@ -33,7 +33,7 @@ export function AppRoom({ id }: { id: string }) {
   if (!c) return <Loader2 className="mx-auto mt-24 size-6 animate-spin text-slate-400" aria-label={t("Loading…")} />;
   return (
     <div className="h-dvh">
-      <CollectionRoom geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
+      <CollectionRoom compact geometry={(c.version?.scene.geometry ?? {}) as never} items={items} selected={selected} onSelect={setSelected} />
     </div>
   );
 }

@@ -47,6 +47,7 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/admin/requests", label: "Requests" },
   { href: "/admin/complaints", label: "Complains" },
   { href: "/admin/vendors/new", label: "Add vendor" },
+  { href: "/admin/fabrics", label: "Fabrics" },
   { href: "/catalog/models", label: "Models" },
   { href: "/collections", label: "Room collections" },
   { href: ADD_ROOM, label: "Add room" },

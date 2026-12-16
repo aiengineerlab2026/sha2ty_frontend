@@ -348,12 +348,14 @@ function forgetTexture(url: string): MaterialEdit[] {
   return next;
 }
 
-export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }: {
+export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview, quiet = false }: {
   edit: MaterialEdit | null;
   onApply: (patch: MaterialEdit) => void;
   onTile?: (metres: number) => void;
   onPreview?: (patch: MaterialEdit) => void;
   onEndPreview?: (putBack: boolean) => void;
+  /** After the catalogue: a quieter dropzone, not the first action. */
+  quiet?: boolean;
 }) {
   const t = useT();
   const [photo, setPhoto] = useState<File | null>(null);
@@ -410,12 +412,12 @@ export function CustomTexture({ edit, onApply, onTile, onPreview, onEndPreview }
   return (
     <div className="space-y-3">
       {/* The obvious way in: a big target for a photo of any fabric or pattern; paste works too. */}
-      <label className="group flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed border-brand-amber/50 bg-brand-amber-soft/30 p-3 transition hover:border-brand-amber hover:bg-brand-amber-soft/60">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-amber text-brand-navy shadow-[0_4px_12px_rgba(242,163,58,0.35)]" aria-hidden>
+      <label className={`group flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed p-3 transition ${quiet ? "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white" : "border-brand-amber/50 bg-brand-amber-soft/30 hover:border-brand-amber hover:bg-brand-amber-soft/60"}`}>
+        <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${quiet ? "bg-white text-brand-navy ring-1 ring-slate-200" : "bg-brand-amber text-brand-navy shadow-[0_4px_12px_rgba(242,163,58,0.35)]"}`} aria-hidden>
           <ImageUp className="size-5" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-bold text-brand-navy">{t(custom ? "Upload another texture" : "Upload your own texture")}</span>
+          <span className="block text-[14px] font-bold text-brand-navy">{t(custom ? "Upload another texture" : "Upload a photo of your fabric")}</span>
           <span className="block text-xs text-slate-600">{t("A photo of any fabric or pattern · PNG, JPG or WEBP")}</span>
         </span>
         <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] ?? null); event.target.value = ""; }} />
@@ -569,17 +571,21 @@ export function PartControls({
             </button>
           )}
         </div>
-        <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
-        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
-          <details className="group rounded-xl border border-slate-200">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
-              {t("Advanced settings")}
-              <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
-            </summary>
-            <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
-          </details>
-        )}
-        <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
+        <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset}
+          upload={
+            <div className="space-y-3">
+              <CustomTexture quiet edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
+              {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
+                <details className="group rounded-xl border border-slate-200">
+                  <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                    {t("Advanced settings")}
+                    <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+                  </summary>
+                  <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
+                </details>
+              )}
+            </div>
+          } />
         {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
         {edited && (
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-brand-navy">
@@ -614,17 +620,21 @@ export function PartControls({
       )}
       {name && (
         <>
-          <CustomTexture edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
-        {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
-          <details className="group rounded-xl border border-slate-200">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
-              {t("Advanced settings")}
-              <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
-            </summary>
-            <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
-          </details>
-        )}
-          <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset} />
+          <MaterialPicker mode="fabric" edit={edit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onReset}
+            upload={
+              <div className="space-y-3">
+                <CustomTexture quiet edit={edit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={onEndPreview} />
+                {onPattern && edit?.mapUrl && edit.fit !== "stretch" && edit.material?.kind !== "wood" && edit.material?.kind !== "paint" && (
+                  <details className="group rounded-xl border border-slate-200">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-2 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">
+                      {t("Advanced settings")}
+                      <ChevronDown className="size-3.5 transition group-open:rotate-180" aria-hidden />
+                    </summary>
+                    <div className="px-2.5 pb-2.5"><PatternPlacement edit={edit} onPattern={onPattern} /></div>
+                  </details>
+                )}
+              </div>
+            } />
           {onPaint && <MaterialPicker mode="paint" edit={edit} area={area} onPick={onPaint} onUnpaint={onUnpaint} />}
           <button type="button" onClick={onReset} className="inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-brand-navy">
             <RotateCcw className="size-3.5" aria-hidden /> {t("Reset material")}

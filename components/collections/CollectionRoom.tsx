@@ -125,7 +125,7 @@ function Alone({ item, unit, axes, onPart }: { item: SceneItem; unit?: string; a
   );
 }
 
-export function CollectionRoom({ geometry, items, selected: shown, onSelect: pickShown }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect?: (id: string | null) => void }) {
+export function CollectionRoom({ geometry, items, selected: shown, onSelect: pickShown, compact = false }: { geometry: Geometry; items: SceneItem[]; selected: string | null; onSelect?: (id: string | null) => void; /** The mobile app's 3D pane: dimension tools sit at the top, not under the web page's photo/3D tabs. */ compact?: boolean }) {
   const t = useT();
   // The page's choice when it keeps one (so its furniture list can pick too), this view's own otherwise.
   const [own, setOwn] = useState<string | null>(null);
@@ -157,7 +157,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         </p>
       ) : null}
       {alone && (
-        <div className="absolute end-3 top-[4.5rem] z-10 flex max-w-[min(100%-1.5rem,22rem)] flex-col items-end gap-1.5 sm:top-3">
+        <div className={`absolute end-3 z-10 flex max-w-[min(100%-1.5rem,22rem)] flex-col items-end gap-1.5 ${compact ? "top-3" : "top-[4.5rem] sm:top-3"}`}>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             {sizes && (
               <div role="group" aria-label={t("Show dimensions")} className="flex gap-0.5 rounded-full bg-white/95 p-0.5 shadow-sm ring-1 ring-slate-200">

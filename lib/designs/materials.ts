@@ -48,7 +48,9 @@ export interface PartMaterialOption {
   sheet?: [number, number] | null;
   normal_url?: string | null;
   roughness?: number | null;
-  vendor?: { name: string; logo_url: string | null } | null;
+  vendor?: { name: string; logo_url: string | null; platform?: boolean } | null;
+  /** Shop URL for a catalogue fabric. */
+  product_url?: string | null;
   /** Paint: its palette colour and the m² one unit (kg / litre) covers per coat. */
   color?: { id: string; name: string; hex: string } | null;
   coverage_m2?: number | null;
@@ -93,6 +95,8 @@ export interface PartMaterial {
   color_name?: string;
   coverage_m2?: number;
   coats?: number;
+  /** Catalogue fabric: where to buy it. */
+  product_url?: string;
 }
 
 /** The paint a part shows: its own (a painted-only part) or the coat over its board. */

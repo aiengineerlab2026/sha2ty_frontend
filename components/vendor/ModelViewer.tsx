@@ -8,7 +8,7 @@ import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
 import { dragged, OrbitControls } from "@/components/three/OrbitControls";
 import { LoadingModel } from "@/components/three/LoadingModel";
-import { DimensionLabels, MeshDimensions } from "@/components/three/MeshDimensions";
+import { ALL_AXES, DimensionLabels, MeshDimensions, type SizeAxes } from "@/components/three/MeshDimensions";
 import { useTablet } from "@/components/three/tablet";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
@@ -1883,6 +1883,7 @@ export function ModelViewer({
   };
   // Sizes on the model where it has no size editor of its own: the whole model's, or the clicked part's alone.
   const [sizesOn, setSizesOn] = useState(false);
+  const [sizeAxes, setSizeAxes] = useState<SizeAxes>(ALL_AXES);
   const [clicked, setClicked] = useState<Mesh | null>(null);
   const [guideUnit, setGuideUnit] = useState<"m" | "cm">(shopper ? "cm" : "m");
   // Phones: a tall, narrow canvas, so the size lines beside the model need more room to stay on screen.
@@ -2906,7 +2907,7 @@ export function ModelViewer({
           })()}
           {partSizes && <PartSizes target={sizer} names={partSizes.names} show={partSizes.show} onSizes={(rows) => { sizedKeys.current = new Set(rows.map((r) => r.key)); partSizes.onSizes?.(rows); }} lit={partSizes.lit} onLit={partSizes.onLit} signal={`${url}|${factor}`} />}
           {/* One part's size, or the whole model's: never both. */}
-          {measured ? <MeshDimensions mesh={measured} rest={restOf(measured)} highlight={!edit} depth={false} per={per} /> : ownSizes && sizesOn && size && <DimensionLabels size={size} cm={t("cm")} per={per} />}
+          {measured ? <MeshDimensions mesh={measured} rest={restOf(measured)} highlight={!edit} axes={sizeAxes} tint={!edit ? "#e11d48" : "#f2a33a"} per={per} /> : ownSizes && sizesOn && size && <DimensionLabels size={size} cm={t("cm")} axes={sizeAxes} per={per} />}
           {edit && guides && designSize && onDesignSize && base && (
             <ResizeGizmo target={sizer} size={designSize} proportional={proportional} guides={guides && !measured} unit={guideUnit} onSize={onDesignSize} onDrag={() => undefined} draggable={!shopper} />
           )}
@@ -2947,6 +2948,22 @@ export function ModelViewer({
             className={`flex size-11 shrink-0 items-center justify-center rounded-full shadow-md ring-1 transition active:scale-95 ${sizesOn ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200 hover:bg-white"}`}>
             <Ruler className="size-5" aria-hidden />
           </button>
+          {sizesOn && (
+            <div role="group" aria-label={t("Show dimensions")} className="mt-1.5 flex gap-0.5 rounded-full bg-white/95 p-0.5 shadow-md ring-1 ring-slate-200">
+              {([{ id: "width" as const, label: "Width" }, { id: "depth" as const, label: "Depth" }, { id: "height" as const, label: "Height" }]).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={sizeAxes[id]}
+                  title={t(sizeAxes[id] ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
+                  onClick={() => setSizeAxes((now) => ({ ...now, [id]: !now[id] }))}
+                  className={`h-8 rounded-full px-2.5 text-[11px] font-semibold transition ${sizeAxes[id] ? "bg-brand-navy text-white" : "text-slate-500"}`}
+                >
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+          )}
           {sizesOn && !measured && <p className="pointer-events-none absolute bottom-full start-0 mb-2 whitespace-nowrap rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
         </div>
       )}
@@ -3578,7 +3595,7 @@ export function ModelViewer({
         <MaterialPicker plain mode="fabric" edit={partEdit} area={area} onPick={(next) => onLibrary(next.mapUrl!, next.tile ?? 0.3, next)} onClear={onResetPart}
           upload={
             <div className="space-y-3">
-              <CustomTexture edit={partEdit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={endPreview} />
+              <CustomTexture quiet edit={partEdit} onApply={(patch) => onLibrary(patch.mapUrl!, patch.tile ?? 0.3, patch)} onTile={onTile} onPreview={onPreview} onEndPreview={endPreview} />
               {ownImage && partEdit?.fit === "tile" && (
                 <details className="group rounded-xl border border-slate-200">
                   <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">

@@ -2,12 +2,12 @@
 
 import { useT } from "@/lib/i18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Eraser, Search } from "lucide-react";
+import { Check, Eraser, ExternalLink, Search } from "lucide-react";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { vendorBrands } from "@/lib/tasks";
 import { formatPrice } from "@/lib/plan/pricing";
 import { PAINT_COATS, paintOf, quote, UNIT_LABEL, woodType, type PartMaterial, type PartMaterialOption } from "@/lib/designs/materials";
-import { ROLL_WIDTH_M } from "@/lib/designs/fabric";
+import { fabricQuote, ROLL_WIDTH_M, shopUrl } from "@/lib/designs/fabric";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 import { Section } from "./PartEditor";
 import { ColorPicker } from "./ColorPicker";
@@ -18,7 +18,8 @@ type Row = {
   id: string; kind: "fabric" | "wood" | "paint"; name: string; texture_url: string | null; paint_color_id?: string | null; coverage_m2?: number | null; tile_m: number; price_per_m: number | null; price: number | null; price_unit: PartMaterialOption["unit"];
   wood_type: string | null; description: string | null; thicknesses_mm: number[] | null; sheet_w_m: number | null; sheet_h_m: number | null; normal_url: string | null; roughness: number | null;
   vendor_id: string;
-  vendors: { name: string; logo_url: string | null } | null;
+  product_url?: string | null;
+  vendors: { name: string; logo_url: string | null; platform?: boolean } | null;
 };
 
 export type PaintColor = { id: string; name: string; hex: string };
@@ -41,6 +42,7 @@ const option = (row: Row, colors: Map<string, PaintColor>): PartMaterialOption =
   normal_url: row.normal_url,
   roughness: row.roughness == null ? null : Number(row.roughness),
   vendor: row.vendors ?? null,
+  product_url: shopUrl(row.product_url || row.description),
 });
 
 /** The look a material choice gives a part: the finish's pattern when there is one (MDF shows its veneer), with its
@@ -153,6 +155,17 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   const offered = useMemo(() => (byVendor && modelWoods ? new Set([...modelWoods].filter((id) => byVendor.has(id))) : modelWoods ?? byVendor), [byVendor, modelWoods]);
 
   const chosen = edit?.material;
+  const fabrics = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (library ?? [])
+      .filter((m) => m.kind === "fabric" && m.url && (!q || [m.name, m.vendor?.name].some((x) => x?.toLowerCase().includes(q))))
+      .sort((a, b) => Number(!!b.vendor?.platform) - Number(!!a.vendor?.platform) || a.name.localeCompare(b.name));
+  }, [library, search]);
+  const catalogue = fabrics.filter((m) => m.vendor?.platform);
+  const makerFabrics = fabrics.filter((m) => !m.vendor?.platform);
+  const pickFabric = (m: PartMaterialOption) => {
+    onPick(patch({ id: m.id, kind: "fabric", name: m.name, price: m.price, unit: "m", product_url: m.product_url ?? undefined }, m));
+  };
   const woods = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (library ?? []).filter((m) => m.kind === "wood" && (!offered || offered.has(m.id)) && (!q || [m.name, m.description, t(woodType(m.wood_type)?.name ?? ""), woodType(m.wood_type)?.name].some((x) => x?.toLowerCase().includes(q))));
@@ -233,6 +246,11 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
       <span className="block px-2.5 pb-2.5 pt-2">
         <span className={`block truncate text-[13px] ${active ? "font-bold text-brand-navy" : "font-semibold text-slate-800"}`}>{t(m.name)}</span>
         <span className="mt-0.5 block truncate text-[11px] tabular-nums text-slate-500">{m.price == null ? t("Price on request") : `${formatPrice(m.price)} / ${t(UNIT_LABEL[m.unit])}`}</span>
+        {m.kind === "fabric" && shopUrl(m.product_url) && (
+          <a href={shopUrl(m.product_url)!} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-navy hover:underline">
+            <ExternalLink className="size-3" aria-hidden /> {t("View in shop")}
+          </a>
+        )}
       </span>
     </button>
   );
@@ -277,18 +295,66 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   );
 
   const Wrap = plain ? Plain : Section;
-  // Paint mode prices the paint only (a painted board's board is priced with the model's wood).
-  const estimate = !chosen || !area ? null : mode === "paint" ? (coat ? quote({ ...coat, kind: "paint" }, area) : null) : chosen.kind === mode ? quote(chosen, area) : null;
+  // Paint mode prices the paint only (a painted board's board is priced with the model's wood). Fabric need is
+  // shown in the fabric view itself (catalogue or an uploaded photo, from the selected mesh's area).
+  const estimate = !chosen || !area || mode === "fabric" ? null : mode === "paint" ? (coat ? quote({ ...coat, kind: "paint" }, area) : null) : chosen.kind === mode ? quote(chosen, area) : null;
+  const need = mode === "fabric" && area && area > 0 ? fabricQuote(area, chosen?.kind === "fabric" ? chosen.price ?? null : null) : null;
+  const fabricGroup = (title: string, list: PartMaterialOption[]) =>
+    list.length ? (
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-slate-600">{t(title)}</p>
+        <div className="grid grid-cols-2 gap-2.5">{list.map((m) => card(m, chosen?.kind === "fabric" && chosen.id === m.id, () => pickFabric(m)))}</div>
+      </div>
+    ) : null;
   return (
     <>
       {mode === "fabric" && <Wrap title={t("Upholstery fabric")}>
         {(() => {
           const picked = chosen?.kind === "fabric" ? byId(chosen.id) : undefined;
-          if (picked) return hero(picked.url, null, "Applied now", t(picked.name), [picked.vendor?.name, priceOf(picked)].filter(Boolean).join(" · "));
+          const href = shopUrl(picked?.product_url || chosen?.product_url);
+          if (picked) {
+            return (
+              <div className="space-y-2">
+                {hero(picked.url, null, "Applied now", t(picked.name), [picked.vendor?.platform ? t("Sha2ty fabrics") : picked.vendor?.name, priceOf(picked)].filter(Boolean).join(" · "))}
+                {href && (
+                  <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-navy hover:underline">
+                    <ExternalLink className="size-3.5" aria-hidden /> {t("View in shop")}
+                  </a>
+                )}
+              </div>
+            );
+          }
           if (edit?.fit && edit.mapUrl) return hero(edit.mapUrl, null, "Applied now", t("Your own texture"), edit.origin === "ai" ? t("AI approximation") : undefined);
           return hero(null, edit?.color ?? "#e5e7eb", "Applied now", t("Original fabric"));
         })()}
-        {upload}
+        {need && (
+          <div className="rounded-2xl border border-brand-amber/40 bg-gradient-to-br from-brand-amber-soft/70 to-white px-3.5 py-3 text-xs text-slate-600">
+            <p className="flex items-baseline justify-between gap-2">
+              <span className="font-semibold text-brand-navy">{t("Fabric for this part")}</span>
+              {need.total != null && <span className="text-sm font-semibold tabular-nums text-brand-navy">{formatPrice(need.total)}</span>}
+            </p>
+            <p className="mt-1 tabular-nums text-[13px] leading-snug text-slate-700">
+              {t("{area} m² of this part ≈ {metres} m of fabric", { area: need.area_m2.toFixed(2), metres: need.metres.toFixed(1) })}
+            </p>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{t("Estimate for a {width} m wide roll, with 10% for seams.", { width: ROLL_WIDTH_M })}</p>
+          </div>
+        )}
+        {library === null && <p className="text-xs text-slate-500">{t("Loading…")}</p>}
+        {(fabrics.length > 6 || search) && (
+          <label className="relative block">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search fabrics")} aria-label={t("Search fabrics")} className="h-10 w-full rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] pe-3 ps-9 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-amber focus:bg-white focus:ring-2 focus:ring-brand-amber/20" />
+          </label>
+        )}
+        {library && !fabrics.length && <p className="text-xs text-slate-500">{search ? t("No fabrics match.") : t("No upholstery fabrics yet.")}</p>}
+        {fabricGroup("Sha2ty fabrics", catalogue)}
+        {fabricGroup("Upholstery fabrics from our vendors", makerFabrics)}
+        {upload && (
+          <div className="space-y-2 border-t border-slate-100 pt-3">
+            <p className="text-xs font-semibold text-slate-600">{t("Or upload your own")}</p>
+            {upload}
+          </div>
+        )}
       </Wrap>}
 
       {mode === "paint" && <Wrap title={t(terms === "fabric" ? "Fabric colour" : "Paint")} defaultOpen={chosen?.kind === "paint"}>

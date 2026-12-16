@@ -16,3 +16,15 @@ export function fabricQuote(area_m2: number, pricePerMetre: number | null): Fabr
   const metres = Math.ceil(((area_m2 * ALLOWANCE) / ROLL_WIDTH_M) * 10 - 1e-9) / 10;
   return { area_m2, metres, total: pricePerMetre == null ? null : Math.round(metres * pricePerMetre * 100) / 100 };
 }
+
+/** A shop URL stored on a catalogue fabric (`product_url`, or `description` before that column existed). */
+export function shopUrl(raw: string | null | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
