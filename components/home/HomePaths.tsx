@@ -40,7 +40,7 @@ export function PathsHero({ pieces }: { pieces: CatalogModel[] }) {
           </div>
           <div className="relative h-[260px] overflow-hidden rounded-[22px] sm:h-[320px]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/home/customise.jpg" alt={t("Corner wardrobe with glass doors and warm lights")} loading="lazy" decoding="async" className="size-full object-cover object-[50%_40%]" />
+            <img src="/home/customise.jpg" alt={t("Ornate gold sofa set with matching chairs")} loading="lazy" decoding="async" className="size-full object-cover object-center" />
             <span className="absolute start-3.5 top-3.5 flex items-center gap-1.5 rounded-full bg-brand-navy px-3 py-[7px] text-[13px] text-white">
               <Ruler className="size-4" aria-hidden />{t("Width")} <bdi dir="ltr">180 → 200</bdi> {t("cm")}
             </span>
@@ -68,7 +68,7 @@ export function PathsHero({ pieces }: { pieces: CatalogModel[] }) {
           <div className="flex flex-col gap-[18px] sm:h-[320px] sm:flex-row sm:items-stretch">
             <div className="relative h-56 shrink-0 overflow-hidden rounded-[22px] sm:h-auto sm:basis-[46%]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/home/request.jpg" alt={t("Walk-in wardrobe with glass doors")} loading="lazy" decoding="async" className="size-full object-cover" />
+              <img src="/home/request.jpg" alt={t("Bright living room with a grey corner sofa")} loading="lazy" decoding="async" className="size-full object-cover object-center" />
               <span className="absolute bottom-3 start-3 rounded-full bg-white/95 px-2.5 py-1 text-xs text-[#1f2937]">{t("A picture of what you have in mind")}</span>
             </div>
           <ol className="flex flex-1 flex-col justify-center gap-[18px]">
