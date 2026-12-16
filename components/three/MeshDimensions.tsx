@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import { MeshBasicMaterial, Vector3, type Group, type Mesh } from "three";
 import { useT } from "@/lib/i18n";
 import { meshBox, meshCm, meshPlace, type Rest } from "@/lib/plan/meshDimensions";
+import { separateScreenLabels } from "@/lib/plan/labelOverlap";
 import type { Dimensions } from "@/lib/plan/modelNormalization";
 
 const COVER = new MeshBasicMaterial({ color: "#f2a33a", transparent: true, opacity: 0.4, depthTest: false, depthWrite: false });
@@ -99,18 +100,74 @@ export function DimensionLabels({ size, cm, fine = false, depth = true, axes, pe
       [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
     ] as P3[] : []),
   ];
-  const tag = (axis: string, value: string) => (
-    <span className={`flex flex-col items-center rounded-lg bg-white/95 font-semibold shadow-md ring-1 ring-brand-amber/50 ${cm ? "px-2 py-1" : "px-1.5 py-0.5"}`}>
+  const tags = [
+    ...(on.width ? [{ id: "width" as const, pos: [0, 0, zo + gap * 0.9] as P3, axis: t("Width"), value: say(w) }] : []),
+    ...(on.depth ? [{ id: "depth" as const, pos: [xo + gap * 0.9, 0, 0] as P3, axis: t("Depth"), value: say(d) }] : []),
+    ...(on.height ? [{ id: "height" as const, pos: [xo + gap * 1.05, h / 2, zo + gap * 1.05] as P3, axis: t("Height"), value: say(h) }] : []),
+  ];
+  return (
+    <>
+      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={2} depthTest={false} renderOrder={20} raycast={noRaycast} />}
+      <SizeTags tags={tags} tight={!cm} />
+    </>
+  );
+}
+
+type Tag = { id: string; pos: P3; axis: string; value: string };
+
+/** Keeps width / depth / height chips from covering each other: the farther one slides, then hides if it still sits on top. */
+function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
+  const { camera, size } = useThree();
+  const anchors = useRef<(Group | null)[]>([]);
+  const at = useRef(new Vector3());
+  const last = useRef("");
+  const [layout, setLayout] = useState<{ dx: number; dy: number; hide: boolean }[]>([]);
+  useFrame(() => {
+    if (tags.length < 2) {
+      if (last.current) {
+        last.current = "";
+        setLayout([]);
+      }
+      return;
+    }
+    camera.updateMatrixWorld();
+    const pts = tags.map((tag, i) => {
+      const node = anchors.current[i];
+      if (node) node.getWorldPosition(at.current);
+      else at.current.set(...tag.pos);
+      const dist = at.current.distanceTo(camera.position);
+      at.current.project(camera);
+      return { x: (at.current.x * 0.5 + 0.5) * size.width, y: (-at.current.y * 0.5 + 0.5) * size.height, dist };
+    });
+    const next = separateScreenLabels(pts);
+    const key = next.map((o) => `${o.hide ? 1 : 0}:${o.dx.toFixed(0)},${o.dy.toFixed(0)}`).join("|");
+    if (key === last.current) return;
+    last.current = key;
+    setLayout(next);
+  });
+  const chip = (axis: string, value: string) => (
+    <span className={`flex flex-col items-center rounded-lg bg-white/95 font-semibold shadow-md ring-1 ring-brand-amber/50 ${tight ? "px-1.5 py-0.5" : "px-2 py-1"}`}>
       <span className="text-[10px] font-bold uppercase tracking-wide text-brand-amber">{axis}</span>
-      <span className={`tabular-nums text-brand-navy ${cm ? "text-[13px]" : "text-[11px]"}`} dir="ltr">{value}</span>
+      <span className={`tabular-nums text-brand-navy ${tight ? "text-[11px]" : "text-[13px]"}`} dir="ltr">{value}</span>
     </span>
   );
   return (
     <>
-      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={2} depthTest={false} renderOrder={20} raycast={noRaycast} />}
-      {on.width && <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Width"), say(w))}</Html>}
-      {on.depth && <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Depth"), say(d))}</Html>}
-      {on.height && <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]} style={THROUGH}>{tag(t("Height"), say(h))}</Html>}
+      {tags.map((tag, i) => {
+        const slot = layout[i];
+        return (
+          <group key={tag.id} ref={(node) => { anchors.current[i] = node; }} position={tag.pos}>
+            <Html center zIndexRange={[20, 0]} style={THROUGH}>
+              <div
+                className={slot?.hide ? "invisible" : undefined}
+                style={slot && !slot.hide ? { transform: `translate(${slot.dx}px, ${slot.dy}px)` } : undefined}
+              >
+                {chip(tag.axis, tag.value)}
+              </div>
+            </Html>
+          </group>
+        );
+      })}
     </>
   );
 }
