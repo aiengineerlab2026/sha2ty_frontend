@@ -6,7 +6,7 @@
  *  - your own GLB files, uploaded in the room planner (placed, moved and resized there).
  * `create`: a new collection first (name, room type, room size). */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Camera, Images, Library, Loader2, X } from "lucide-react";
@@ -47,7 +47,18 @@ export function AddFurniture({ collection, onClose }: { collection: Pick<Collect
       setPlanStage(null);
     }
   });
-  const build = (jobId: string) => router.push(`/collections/${made!.id}/build?job=${jobId}`);
+  // Closed before the page is left: the page is kept, hidden, with its state, and would show the dialog again on Back.
+  // Closed while a photo was still being read: the admin stays where they are (the room's page links to the pieces).
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  const build = (jobId: string) => {
+    if (!open.current) return;
+    onClose();
+    router.push(`/collections/${made!.id}/build?job=${jobId}`);
+  };
   const roomPhoto = (f: File) => void run("room", async () => build((await analyseRoomPhoto(made!.id, f)).id));
   // A copied image (Ctrl/⌘+V anywhere in the dialog) is used as the room photo.
   const paste = (e: React.ClipboardEvent) => {
@@ -126,7 +137,7 @@ export function AddFurniture({ collection, onClose }: { collection: Pick<Collect
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) roomPhoto(f); }} />
             <div className="grid gap-3 sm:grid-cols-2">
               <Way icon={<Images className="size-5" aria-hidden />} title={t("Furniture photos")} text={t("One piece per photo.")} busy={busy === "pieces"} disabled={busy !== null} onClick={() => piecesInput.current?.click()} />
-              <Link href={made.plan_id ? `/plan?plan=${made.plan_id}&collection=${made.id}` : `/collections/${made.id}`}
+              <Link href={made.plan_id ? `/plan?plan=${made.plan_id}&collection=${made.id}` : `/collections/${made.id}`} onNavigate={onClose}
                 className="flex cursor-pointer flex-col gap-1 rounded-2xl border border-slate-200 p-3 text-start transition hover:border-slate-300">
                 <Library className="size-5 text-brand-navy" aria-hidden />
                 <span className="text-sm font-semibold text-brand-navy">{t("Your 3D files (GLB)")}</span>
@@ -136,7 +147,7 @@ export function AddFurniture({ collection, onClose }: { collection: Pick<Collect
             <input ref={piecesInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden
               onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; if (files.length) void run("pieces", async () => build((await furniturePhotos(made.id, files, files.map((f) => f.name.replace(/\.[^.]+$/, "")))).id)); }} />
             <div className="flex justify-end">
-              <Link href={`/collections/${made.id}`} className="text-sm font-semibold text-brand-navy hover:underline">{t("Done: view the collection")}</Link>
+              <Link href={`/collections/${made.id}`} onNavigate={onClose} className="text-sm font-semibold text-brand-navy hover:underline">{t("Done: view the collection")}</Link>
             </div>
           </div>
         )}

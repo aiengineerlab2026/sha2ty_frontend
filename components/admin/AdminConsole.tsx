@@ -1,45 +1,28 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import { isAdmin } from "@/lib/auth/client";
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Box, Check, Clock, Eye, LoaderCircle, Mail, MapPin, Plus, Sparkles, UserRound, Wand2, X } from "lucide-react";
+import { Box, Check, Eye, LoaderCircle, Plus, Sparkles, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReportButton } from "@/components/tasks/ReportButton";
 import { AdminTaskDetail } from "./AdminTaskDetail";
 import { CATEGORY, COMPLAINT_STATUS } from "@/components/tasks/Implementation";
 import { Logo } from "@/components/shatably/Logo";
 import { Header } from "@/components/shatably/Header";
-import { AdminWoods } from "./AdminWoods";
-import { AdminModels } from "./AdminModels";
-import { AdminPaintColors } from "./AdminPaintColors";
-import { useLocale, useT } from "@/lib/i18n";
-import type { VendorProfile } from "@/lib/vendor/types";
+import { useT } from "@/lib/i18n";
 
-type Status = NonNullable<VendorProfile["status"]>;
+export type AdminCall = (path: string, init?: RequestInit) => Promise<Record<string, unknown> | null>;
 
 /** Admins sign in on the same page as everyone else, then come back here. */
 const ADMIN_LOGIN = `/login?next=${encodeURIComponent("/admin")}`;
 
-const TABS: (Status | "all")[] = ["pending", "approved", "rejected", "all"];
-const LABEL: Record<Status | "all", string> = { pending: "Pending", approved: "Approved", rejected: "Rejected", all: "All" };
-const BADGE: Record<Status, string> = {
-  pending: "bg-amber-50 text-amber-700 ring-amber-200",
-  approved: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  rejected: "bg-red-50 text-red-700 ring-red-200",
-};
-
-/** Vendor signup requests: details of every studio, approve or reject. */
-export function AdminRequests() {
-  const t = useT();
-  const locale = useLocale();
+/** Admins only: session checked, then the page; anyone else is sent to sign-in. */
+export function AdminGate({ children }: { children: (call: AdminCall) => ReactNode }) {
   const router = useRouter();
-  const [vendors, setVendors] = useState<VendorProfile[] | null>(null);
-  const [tab, setTab] = useState<Status | "all">("all");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState<string | null>(null);
-
-  const call = async (path: string, init?: RequestInit) => {
+  const [allowed, setAllowed] = useState(false);
+  const call: AdminCall = async (path, init) => {
     const res = await apiFetch(`/api/admin${path}`, init);
     if (res.status === 401) {
       router.replace(ADMIN_LOGIN);
@@ -49,155 +32,37 @@ export function AdminRequests() {
     if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${res.status}).`);
     return body;
   };
-
-  // Admins only: the page opens once the backend confirms a valid admin session; anyone else goes to the admin sign-in.
-  const [allowed, setAllowed] = useState(false);
   useEffect(() => {
-    void apiFetch("/api/auth/admin-me", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((body) => (body?.admin ? setAllowed(true) : router.replace(ADMIN_LOGIN)))
-      .catch(() => router.replace(ADMIN_LOGIN));
+    void isAdmin(true).then((yes) => (yes ? setAllowed(true) : router.replace(ADMIN_LOGIN)));
   }, [router]);
-
-  useEffect(() => {
-    if (!allowed) return;
-    call("/vendors")
-      .then((body) => body && setVendors(body.vendors))
-      .catch((caught: Error) => setError(caught.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowed]);
-
-  const setStatus = async (id: string, status: Status) => {
-    setSaving(id);
-    setError(null);
-    try {
-      const body = await call(`/vendors/${id}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-      if (body) setVendors((list) => list?.map((v) => (v.id === id ? { ...v, ...body.vendor } : v)) ?? null);
-    } catch (caught) {
-      setError((caught as Error).message);
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  const statusOf = (v: VendorProfile): Status => v.status ?? "approved";
-  const count = (s: Status | "all") => (vendors ?? []).filter((v) => !v.platform && (s === "all" || statusOf(v) === s)).length;
-  // The Sha2ty catalogue vendor is managed above, not approved or suspended here.
-  const shown = (vendors ?? []).filter((v) => !v.platform && (tab === "all" || statusOf(v) === tab));
-  const date = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
-
-  if (!allowed) return <div className="min-h-dvh bg-slate-50" aria-busy="true" />; // checking, or on the way to sign-in
-
+  if (!allowed) return <div className="min-h-dvh bg-slate-50" aria-busy="true" />;
   return (
     <div className="min-h-dvh bg-slate-50">
       <Header />
-      <main className="mx-auto max-w-6xl px-4 py-8">
-        <PlatformCatalog call={call} />
-        <div className="mt-6"><VisionModelSetting call={call} /></div>
-        <div className="mt-6"><GeneratorSetting call={call} /></div>
-        <div className="mt-6"><MatchModelSetting call={call} /></div>
-        <div className="mt-6"><AdminWoods call={call} /></div>
-        <div className="mt-6"><AdminPaintColors call={call} /></div>
-        <div className="mt-6"><AdminModels call={call} /></div>
-        <div className="mt-6"><AdminTasks call={call} /></div>
-        <h1 className="mt-10 text-2xl font-bold text-brand-navy">{t("Vendor requests")}</h1>
-        <p className="mt-1 text-sm text-slate-500">{t("New studios sell right away; suspend or reject any of them here.")}</p>
-
-        <div role="tablist" className="mt-6 flex flex-wrap gap-2">
-          {TABS.map((s) => (
-            <button
-              key={s}
-              role="tab"
-              aria-selected={tab === s}
-              onClick={() => setTab(s)}
-              className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-sm font-medium transition ${tab === s ? "bg-brand-navy text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:text-brand-navy"}`}
-            >
-              {t(LABEL[s])}
-              <span className={`rounded-full px-1.5 text-xs ${tab === s ? "bg-white/20" : "bg-slate-100"}`}>{count(s)}</span>
-            </button>
-          ))}
-        </div>
-
-        {error && <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{t(error)}</p>}
-        {!vendors && !error && <LoaderCircle className="mx-auto mt-16 size-6 animate-spin text-slate-400" aria-label={t("Loading…")} />}
-        {vendors && shown.length === 0 && (
-          <div className="mt-6 rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center text-slate-500">
-            <Clock className="mx-auto mb-2 size-6 text-slate-300" aria-hidden />
-            {tab === "pending" ? t("No requests waiting for approval.") : t("Nothing here yet.")}
-          </div>
-        )}
-
-        <ul className="mt-6 grid gap-4 md:grid-cols-2">
-          {shown.map((v) => {
-            const status = statusOf(v);
-            const busy = saving === v.id;
-            return (
-              <li key={v.id} className="flex flex-col rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-                <div className="flex items-start gap-4">
-                  {v.logo_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={v.logo_url} alt="" className="size-14 shrink-0 rounded-full bg-white object-cover ring-1 ring-slate-200" />
-                  ) : (
-                    <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-brand-navy text-lg font-semibold text-white">{v.name.slice(0, 1).toUpperCase()}</span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="truncate text-lg font-semibold text-brand-navy">{v.name}</h2>
-                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${BADGE[status]}`}>{t(LABEL[status])}</span>
-                    </div>
-                    {v.created_at && <p className="text-xs text-slate-400">{t("Signed up {date}", { date: date.format(new Date(v.created_at)) })}</p>}
-                  </div>
-                </div>
-                <dl className="mt-4 space-y-2 text-sm text-slate-600">
-                  {v.full_name && (
-                    <div className="flex items-center gap-2">
-                      <UserRound className="size-4 shrink-0 text-slate-400" aria-label={t("Full name")} />
-                      <dd>{v.full_name}</dd>
-                    </div>
-                  )}
-                  {v.email && (
-                    <div className="flex items-center gap-2">
-                      <Mail className="size-4 shrink-0 text-slate-400" aria-label={t("Email")} />
-                      <dd>
-                        <a href={`mailto:${v.email}`} className="hover:text-brand-navy hover:underline" dir="ltr">
-                          {v.email}
-                        </a>
-                      </dd>
-                    </div>
-                  )}
-                  <div className="flex items-start gap-2">
-                    <MapPin className="mt-0.5 size-4 shrink-0 text-slate-400" aria-label={t("Location")} />
-                    <dd>
-                      {v.location || "—"}
-                      {v.lat != null && v.lng != null && (
-                        <a href={`https://www.google.com/maps?q=${v.lat},${v.lng}`} target="_blank" rel="noreferrer" className="ms-2 font-medium text-brand-navy hover:underline">
-                          {t("Open in Google Maps")}
-                        </a>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
-                  {status !== "approved" && (
-                    <Button disabled={busy} onClick={() => void setStatus(v.id, "approved")} className="flex-1 bg-emerald-600 hover:bg-emerald-700">
-                      {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Check className="size-4" aria-hidden />}
-                      {t("Approve")}
-                    </Button>
-                  )}
-                  {status !== "rejected" && (
-                    <Button disabled={busy} variant="outline" onClick={() => void setStatus(v.id, "rejected")} className="flex-1 text-red-600 hover:bg-red-50 hover:text-red-700">
-                      <X className="size-4" aria-hidden />
-                      {status === "approved" ? t("Suspend") : t("Reject")}
-                    </Button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </main>
+      <main className="mx-auto max-w-6xl px-4 py-8">{children(call)}</main>
     </div>
   );
+}
+
+/** Platform catalogue and generator settings (header: Admin). */
+export function AdminRequests() {
+  return (
+    <AdminGate>
+      {(call) => (
+        <>
+          <PlatformCatalog call={call} />
+          <div className="mt-6"><VisionModelSetting call={call} /></div>
+          <div className="mt-6"><GeneratorSetting call={call} /></div>
+          <div className="mt-6"><MatchModelSetting call={call} /></div>
+        </>
+      )}
+    </AdminGate>
+  );
+}
+
+/** Customers' implementation requests: whether a vendor applied, and who (header: Requests). */
+export function AdminCustomerRequests() {
+  return <AdminGate>{(call) => <AdminTasks call={call} />}</AdminGate>;
 }
 
 type VisionOption = { id: string; label: string; configured: boolean };
@@ -287,9 +152,10 @@ function ServerChoice({ call, path, field, icon, title, intro }: { call: (path: 
 }
 
 /** Customers' implementation requests (newest first), each with its one-page PDF report. */
-function AdminTasks({ call }: { call: (path: string, init?: RequestInit) => Promise<Record<string, unknown> | null> }) {
+function AdminTasks({ call }: { call: AdminCall }) {
   const t = useT();
-  type Row = { id: string; title: string; status: string; created_at: string; budget_max: number | null; offers: number; customer: string };
+  type Applicant = { vendor_id: string; name: string; status: string };
+  type Row = { id: string; title: string; status: string; created_at: string; budget_max: number | null; offers: number; customer: string; applicants?: Applicant[] };
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null); // the request whose details are open
@@ -325,10 +191,16 @@ function AdminTasks({ call }: { call: (path: string, init?: RequestInit) => Prom
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const applied = (r: Row) => {
+    const names = (r.applicants ?? []).map((a) => a.name || t("Vendor")).filter(Boolean);
+    if (names.length) return names.length === 1 ? t("{name} applied", { name: names[0] }) : t("{n} vendors applied: {names}", { n: names.length, names: names.join(", ") });
+    if (r.offers > 0) return t("{n} vendors applied", { n: r.offers });
+    return t("No vendor has applied");
+  };
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 className="text-lg font-semibold text-brand-navy">{t("Implementation requests")}</h2>
-      <p className="mt-1 text-sm text-slate-500">{t("Customers' requests to have a model made. Open one to see it from the customer's side and every vendor's, or download its one-page report.")}</p>
+      <h1 className="text-2xl font-bold text-brand-navy">{t("Requests")}</h1>
+      <p className="mt-1 text-sm text-slate-500">{t("Track whether a vendor applied on each customer request. Open one for the customer's brief and every vendor's offer.")}</p>
       {opened && <AdminTaskDetail id={opened} call={call} onClose={() => setOpened(null)} />}
       {(complaints.length > 0 || unread > 0) && (
         <div className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3">
@@ -365,8 +237,11 @@ function AdminTasks({ call }: { call: (path: string, init?: RequestInit) => Prom
               <button type="button" onClick={() => setOpened(r.id)} className="min-w-0 flex-1 rounded-lg text-start hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40">
                 <span className="block truncate font-medium text-brand-navy">{r.title}</span>
                 <span className="block text-xs text-slate-500">
-                  {[r.customer, new Date(r.created_at).toLocaleDateString(), t("{n} offers", { n: r.offers }), t(r.status)].filter(Boolean).join(" · ")}
+                  {[r.customer, new Date(r.created_at).toLocaleDateString(), applied(r), t(r.status)].filter(Boolean).join(" · ")}
                 </span>
+                {(r.applicants ?? []).some((a) => a.status === "accepted") && (
+                  <span className="mt-1 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{t("A vendor was hired")}</span>
+                )}
               </button>
               <button type="button" onClick={() => setOpened(r.id)} className="h-9 rounded-lg px-3 font-medium text-brand-navy ring-1 ring-slate-200 hover:bg-slate-50">
                 {t("Details")}

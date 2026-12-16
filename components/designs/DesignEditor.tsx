@@ -30,9 +30,11 @@ import { MatchButton } from "@/components/match/MatchWizard";
 import { ReplaceGlb } from "@/components/vendor/ReplaceGlb";
 import type { PartEditorApi } from "@/lib/vendor/parts";
 
+import { LoadingModel } from "@/components/three/LoadingModel";
+
 const ModelViewer = dynamic(() => import("@/components/vendor/ModelViewer").then((mod) => mod.ModelViewer), {
   ssr: false,
-  loading: () => <div className="h-[min(70vh,640px)] rounded-2xl border border-slate-200 bg-[#e4eaee]" />,
+  loading: () => <LoadingModel className="h-[min(70vh,640px)] rounded-2xl border border-slate-200 bg-[#e4eaee]" />,
 });
 
 type Shown = DesignVersion & { data: DesignData };
@@ -672,7 +674,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
         {/* The editor: floating under the top pills, so the 3D view never moves. */}
         {error && <p className={`shrink-0 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 ${item ? "absolute inset-x-4 top-20 z-40 mx-auto max-w-xl shadow-lg max-lg:top-32" : ""}`}>{error}</p>}
         {notice && <p role="status" onClick={() => setNotice(null)} className={`shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 ${item ? "absolute inset-x-4 top-20 z-40 mx-auto max-w-xl cursor-pointer shadow-lg max-lg:top-32" : ""}`}>{notice}</p>}
-        {!shown && !error && <p className="text-sm text-slate-500">{t("Loading…")}</p>}
+        {!shown && !error && <LoadingModel className="min-h-[50vh]" />}
         {shown && item && (!listingId || liveParts !== undefined) && (
           // The catalogue original plus every saved edit: reset and undo always go back to the vendor's model.
           <ModelViewer

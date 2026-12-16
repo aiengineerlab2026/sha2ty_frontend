@@ -19,5 +19,5 @@ export default function CatalogItemPage({ params }: { params: Params }) {
 async function Item({ params }: { params: Params }) {
   const { kind, id } = await params;
   if (!KINDS.includes(kind as CatalogKind)) notFound();
-  return <CatalogDetail kind={kind as CatalogKind} id={id} />;
+  return <CatalogDetail key={id} kind={kind as CatalogKind} id={id} />;
 }

@@ -2,7 +2,7 @@
 
 import { openPart } from "@/lib/vendor/animation";
 import { kindEnabled } from "@/lib/features";
-import { authSession } from "@/lib/auth/client";
+import { authSession, isAdmin } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,7 +15,6 @@ import { uploadPublicFile } from "@/lib/vendor/storage";
 import { RoomPhotos } from "@/components/collections/RoomPhotos";
 import { Header } from "@/components/shatably/Header";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
-import { apiFetch } from "@/lib/api";
 import { API, PlanValidationError, createRoomFromDimensions, createRoomFromImage, listPlans, loadPlan, rebuildFromGeometry, savePlan } from "@/lib/plan/api";
 import { downloadBlob } from "@/lib/plan/exportPlan";
 import { exportApartmentGlb } from "@/lib/plan/sceneExport";
@@ -222,7 +221,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   };
   /** A mesh clicked (in the view or the list): on its own, or with Ctrl / ⌘ held (`add`) added / taken out. */
   const pickPart = (id: string, add = false) => {
-    if (!add || !partId) return setPartId(id);
+    if (!add || !partId) return setPartId(id === partId && !alsoParts.length ? null : id); // again: deselected
     if (id === partId) {
       setPrimaryPart(alsoParts[0] ?? null);
       setAlsoParts(alsoParts.slice(1));
@@ -405,7 +404,7 @@ export function PlanLayout({ linked = false }: { linked?: boolean } = {}) {
   const overlapOk = useRef(true);
   useEffect(() => {
     const known = (is: boolean) => { overlapOk.current = is; setAdmin(is); };
-    void apiFetch("/api/auth/admin-me").then((r) => r.json()).then((body) => known(Boolean(body?.admin))).catch(() => known(false));
+    void isAdmin().then(known);
   }, []);
 
   // Every furniture change passes through here: TVs re-seat on the table under them, then warnings refresh.

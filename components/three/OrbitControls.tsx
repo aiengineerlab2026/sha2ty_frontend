@@ -122,8 +122,10 @@ class Controls extends Impl {
 /** Fingers on the screen now, and whether this gesture has had two or more (window capture: seen before any canvas). */
 const fingers = new Set<number>();
 let several = false;
+let pressed = { x: 0, y: 0 }; // where the last press began
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", (e) => {
+    pressed = { x: e.clientX, y: e.clientY };
     if (e.pointerType !== "touch") return;
     if (!fingers.size) several = false;
     fingers.add(e.pointerId);
@@ -149,6 +151,8 @@ if (typeof window !== "undefined") {
 }
 /** Two or more fingers are down: a second finger landing on a piece is part of a pinch, not a press on the piece. */
 export const multiTouch = () => fingers.size > 1;
+/** This click ended a drag of the view (over 4 px): it picks and deselects nothing. */
+export const dragged = (e: MouseEvent) => Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 4;
 
 /** The tablet gestures' hint goes for good (until the page is loaded again) after the first touch on a 3D view. */
 let hinted = false;

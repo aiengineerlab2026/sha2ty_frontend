@@ -6,7 +6,9 @@ import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
-import { OrbitControls } from "@/components/three/OrbitControls";
+import { dragged, OrbitControls } from "@/components/three/OrbitControls";
+import { LoadingModel } from "@/components/three/LoadingModel";
+import { DimensionLabels, MeshDimensions } from "@/components/three/MeshDimensions";
 import { useTablet } from "@/components/three/tablet";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
@@ -20,7 +22,7 @@ import { DEFAULT_LIGHTING, duplicateText, maxIncision, normalizeText, splitOrpha
 import { LightingPanel, NEW_TEXT, TextPanel, type TextDraft } from "@/components/designs/TextPanel";
 import { TextHandles } from "@/components/designs/TextHandles";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { alignLike, fitScale, measure, normalizeModel, refitShut, type CatalogSize, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
+import { alignLike, fitScale, measure, normalizeModel, reconcileMetres, refitShut, type CatalogSize, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { AddablePart, MaterialEdit, PartDocument, PartEditorApi, PartInfo, PartVariant } from "@/lib/vendor/parts";
 import { fitInto, loadVariant } from "@/lib/vendor/partVariant";
 import { sameShape, variantProblems } from "@/lib/vendor/variantCheck";
@@ -106,8 +108,13 @@ export function paint(mat: Material, edit: MaterialEdit) {
   if (!std) return;
   // Painted (a painted-only part, or a board with its paint coat): a flat colour, no fabric or wood pattern under it.
   if (paintOf(edit.material)) {
+    // The surface's own relief (carving, moulding: the file's normal and AO maps) stays; a pattern's weave or grain goes,
+    // and nothing of the file's old look tints the colour or breaks its one sheen.
+    if (std.map && weave.get(std.map) === std.normalMap) std.normalMap = null;
     std.map = null;
-    std.normalMap = null;
+    std.roughnessMap = null;
+    std.metalnessMap = null;
+    std.vertexColors = false;
   }
   if (edit.color) std.color.set(edit.color);
   // The file's own coat (clearcoat on lacquered legs, sheen on fabric) stays only on what it suits: a wood or paint
@@ -278,6 +285,8 @@ export function loadMap(url: string, edit: MaterialEdit) {
 // texture as a base64 image (a 24 MB bed exported at 61 MB).
 const originals = new WeakMap<Mesh, Material[]>();
 const basePose = new WeakMap<Mesh, { position: Vector3; quaternion: Quaternion; scale: Vector3 }>();
+/** A prepared mesh as it stands shut, before any opening or pose. */
+export const restOf = (mesh: Mesh) => basePose.get(mesh) ?? null;
 // Each mesh's geometry as loaded (its own copy): reset and re-projection start from it.
 const originalGeometry = new WeakMap<Mesh, BufferGeometry>();
 // The part as it is in the file, before a variant took its place (what "Original" puts back).
@@ -1241,8 +1250,11 @@ function LoadedModel({
   onSurface,
   onText,
   onMenu,
+  onMeasure,
   stretch = false,
 }: {
+  /** Viewing with sizes on: the mesh clicked; null for a click beside the model. */
+  onMeasure?: (mesh: Mesh | null) => void;
   url: string;
   /** Each axis takes the typed size (vendors entering the furniture's real size), instead of one factor for all. */
   stretch?: boolean;
@@ -1359,7 +1371,13 @@ function LoadedModel({
       onPointerOut={moves ? () => hoverHit(liveSlots?.() ?? slotsRef.current, movable, lit, null) : undefined}
       onClick={(event: Hit) => {
         if (event.delta > DRAG) return; // turning or panning the view is not a click
-        if (!edit) return; // viewing: parts open and close from their icons
+        if (!edit) {
+          // Viewing: parts open and close from their icons; with the sizes on, a click measures a part.
+          if (!onMeasure || !(event.object as Mesh).isMesh || isTextNode(event.object)) return;
+          event.stopPropagation();
+          onMeasure(event.object as Mesh);
+          return;
+        }
         event.stopPropagation();
         const textId = isTextNode(event.object) ? textIdOf(event.object) : null;
         if (textId && onText && !onSurface) {
@@ -1371,6 +1389,7 @@ function LoadedModel({
         if (hit && onSurface && at.point && !isTextNode(event.object) && onSurface({ id: hit.id, object: event.object, point: at.point, normal: at.face?.normal ?? null })) return;
         if (hit) onPick(hit.id, Boolean(event.ctrlKey || event.metaKey)); // Ctrl / ⌘ held: add or remove
       }}
+      onPointerMissed={!edit && onMeasure ? (event: MouseEvent) => { if (!dragged(event)) onMeasure(null); } : undefined}
       onContextMenu={edit && onMenu ? (event: Hit) => {
         event.stopPropagation();
         const hit = partAt(event);
@@ -1851,6 +1870,9 @@ export function ModelViewer({
       // storage blocked: the choice lasts for this page only
     }
   };
+  // Sizes on the model where it has no size editor of its own: the whole model's, or the clicked part's alone.
+  const [sizesOn, setSizesOn] = useState(false);
+  const [clicked, setClicked] = useState<Mesh | null>(null);
   const [guideUnit, setGuideUnit] = useState<"m" | "cm">(shopper ? "cm" : "m");
   // Phones: a tall, narrow canvas, so the size lines beside the model need more room to stay on screen.
   const [narrowCanvas] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches);
@@ -1979,6 +2001,29 @@ export function ModelViewer({
   }, [modelRoot, factor[0], factor[1], factor[2]]); // eslint-disable-line react-hooks/exhaustive-deps
   const size = base ? { width: base.width * factor[0], height: base.height * factor[1], depth: base.depth * factor[2] } : null;
   const slot = slots.find((item) => item.id === selected) ?? null;
+  // Sizes on the model: the customer's size editor has its own switch (guides); every other view has this one, unless
+  // its page lists the parts' sizes itself.
+  const sizable = Boolean(designSize && onDesignSize);
+  const ownSizes = !sizable && !partSizes;
+  const measuring = sizable ? guides : ownSizes && sizesOn;
+  const inModel = (mesh: Object3D | null) => { let at = mesh; while (at && at !== modelRoot) at = at.parent; return Boolean(at); };
+  // The one mesh measured: the selected part while editing (an added part has its own handles and sizes), else the
+  // clicked one, as long as it is in the model on screen (another size or file builds new meshes).
+  const measured = !measuring ? null : edit ? (slot && !partsEditor.added.some((a) => a.id === slot.id) ? slot.mesh : null) : clicked && inModel(clicked) ? clicked : null;
+  const sizedKeys = useRef(new Set<string>()); // the parts the page's size list knows
+  const measure = measuring
+    ? (mesh: Mesh | null) => setClicked((was) => (was === mesh ? null : mesh))
+    : partSizes?.show && partSizes.onLit
+      ? (mesh: Mesh | null) => partSizes.onLit?.(mesh && mesh.uuid !== partSizes.lit && sizedKeys.current.has(mesh.uuid) ? mesh.uuid : null)
+      : undefined;
+  // A catalogue size saved in centimetres builds the model 100 times too big: read back as a whole, as the size text is.
+  const longest = size ? Math.max(size.width, size.height, size.depth) : 1;
+  const per = reconcileMetres(longest) / longest;
+  const toggleSizes = () => {
+    setSizesOn(!sizesOn);
+    setClicked(null);
+    setFitKey((k) => k + 1); // the lines need room around the model
+  };
   // Every selected part, the first-picked one first (its settings are the ones shown).
   const selection = useMemo(() => (slot ? [slot, ...slots.filter((item) => item.id !== slot.id && also.has(item.id))] : []), [slot, slots, also]);
   // Walks every triangle of the parts: only when the selection or the size changes, not on every render.
@@ -2192,7 +2237,9 @@ export function ModelViewer({
       // A new size, fit, anchor or turn lays the pattern out again (its anchor depends on all of them).
       const relayout = patch.tile != null || patch.tiling != null || patch.align != null || patch.rotation !== undefined || patch.projection != null;
       const pattern = textures?.get(item.id) ?? (relayout && next[item.id].mapUrl && next[item.id].fit !== "stretch" ? current : null);
-      if (coat) dropCore(item.mesh);
+      // The part's own surface and layout, whatever pattern was on it (a mesh of several parts keeps its shared layout).
+      if (coat && slots.every((s) => s === item || s.mesh !== item.mesh)) restore(item);
+      else if (coat) dropCore(item.mesh);
       if (pattern) next[item.id] = { ...next[item.id], mapping: layPattern(item, pattern, next[item.id]) };
       else paint(slotMaterial(item), next[item.id]);
     }
@@ -2781,9 +2828,9 @@ export function ModelViewer({
         {edit && <DarkRoom dark={dark} />}
         <Suspense fallback={null}>
           {/* Room for the floating size bar above the model while editing. */}
-          <Bounds fit clip observe margin={shopper && fill ? (guides ? (narrowCanvas ? 1.8 : 1.65) : narrowCanvas ? 1.45 : 1.4) : edit && designSize ? (narrowCanvas ? 1.75 : 1.45) : 1.25}>
+          <Bounds fit clip observe margin={shopper && fill ? (guides ? (narrowCanvas ? 1.8 : 1.65) : narrowCanvas ? 1.45 : 1.4) : edit && designSize ? (narrowCanvas ? 1.75 : 1.45) : ownSizes && sizesOn ? (narrowCanvas ? 1.8 : 1.6) : 1.25}>
             <group ref={sizer} name={SIZER} scale={factor}>
-              <LoadedModel url={url} frameUrl={frameUrl} dimensions={dimensions} stretch={exactSize} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
+              <LoadedModel onMeasure={measure} url={url} frameUrl={frameUrl} dimensions={dimensions} stretch={exactSize} edit={edit} server={server} saved={saved} replay={replay} onReport={onLoaded} onSlots={onSlots} movable={anim} liveSlots={liveSlots} choose={choosePick} onSurface={placing || moving || pendingText ? placeText : undefined} onText={shopper ? (id) => { const own = textsRef.current.find((x) => x.id === id); if (own?.replaces) { pick(own.target); setRailed(false); setPartsOpen(false); openTab("properties"); setView("change-text"); setSheet("full"); return; } setTextPick(id); setLit(id); setRailed(false); setPartsOpen(false); openTab("properties"); setView("text"); setSheet("full"); } : undefined} onPick={(id, add) => {
                 // Clicking the selected part again deselects it (phones: the sheet lowers with it).
                 if (id && id === selected && !add && also.size === 0) {
                   pick(null);
@@ -2846,9 +2893,11 @@ export function ModelViewer({
               </>
             ) : null;
           })()}
-          {partSizes && <PartSizes target={sizer} names={partSizes.names} show={partSizes.show} onSizes={partSizes.onSizes} lit={partSizes.lit} onLit={partSizes.onLit} signal={`${url}|${factor}`} />}
+          {partSizes && <PartSizes target={sizer} names={partSizes.names} show={partSizes.show} onSizes={(rows) => { sizedKeys.current = new Set(rows.map((r) => r.key)); partSizes.onSizes?.(rows); }} lit={partSizes.lit} onLit={partSizes.onLit} signal={`${url}|${factor}`} />}
+          {/* One part's size, or the whole model's: never both. */}
+          {measured ? <MeshDimensions mesh={measured} rest={restOf(measured)} highlight={!edit} depth={false} per={per} /> : ownSizes && sizesOn && size && <DimensionLabels size={size} cm={t("cm")} per={per} />}
           {edit && guides && designSize && onDesignSize && base && (
-            <ResizeGizmo target={sizer} size={designSize} proportional={proportional} guides={guides} unit={guideUnit} onSize={onDesignSize} onDrag={() => undefined} draggable={!shopper} />
+            <ResizeGizmo target={sizer} size={designSize} proportional={proportional} guides={guides && !measured} unit={guideUnit} onSize={onDesignSize} onDrag={() => undefined} draggable={!shopper} />
           )}
           <NeutralRoom />
         </Suspense>
@@ -2879,6 +2928,16 @@ export function ModelViewer({
           className={`absolute end-3 z-20 flex size-11 items-center justify-center rounded-full shadow-md ring-1 transition active:scale-95 ${bar || (docked && !studio) ? "bottom-[4.5rem]" : "bottom-3"} ${spin ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200 hover:bg-white"}`}>
           <Rotate3d className={`size-5 ${spin ? "motion-safe:animate-spin [animation-duration:3s]" : ""}`} aria-hidden />
         </button>
+      )}
+      {ownSizes && loadedUrl === url && (
+        // Editing: across from the zoom buttons, clear of the page's own tools along the bottom.
+        <div className={`absolute start-3 z-20 ${edit ? "top-1/2 -translate-y-1/2" : bar || (docked && !studio) ? "bottom-[4.5rem]" : "bottom-3"}`}>
+          <button type="button" onClick={toggleSizes} aria-pressed={sizesOn} aria-label={t(sizesOn ? "Hide dimensions" : "Show dimensions")} title={t(sizesOn ? "Hide dimensions" : "Show dimensions")}
+            className={`flex size-11 shrink-0 items-center justify-center rounded-full shadow-md ring-1 transition active:scale-95 ${sizesOn ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200 hover:bg-white"}`}>
+            <Ruler className="size-5" aria-hidden />
+          </button>
+          {sizesOn && !measured && <p className="pointer-events-none absolute bottom-full start-0 mb-2 whitespace-nowrap rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
+        </div>
       )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
           so a click never turns the camera or selects a part. */}
@@ -3032,12 +3091,7 @@ export function ModelViewer({
         </>
       )}
       {loadedUrl !== url && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center" role="status" aria-live="polite">
-          <div className="flex flex-col items-center gap-2 rounded-2xl border border-white/70 bg-white/85 px-5 py-4 shadow-lg backdrop-blur">
-            <Loader2 className="size-7 animate-spin text-brand-amber" aria-hidden />
-            <span className="text-xs font-medium text-slate-600">{t("Loading 3D model…")}</span>
-          </div>
-        </div>
+        <LoadingModel />
       )}
       {/* Above the moving parts' bar when it is docked at the bottom, never under it. */}
       {/* Customers (dock): nothing over the model; the size is in the top bar, and the file's validation notes are for

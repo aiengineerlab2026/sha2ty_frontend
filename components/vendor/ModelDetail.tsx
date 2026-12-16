@@ -28,16 +28,13 @@ import { ReplaceGlb } from "./ReplaceGlb";
 import { GenerationDiagnostics } from "./GenerationDiagnostics";
 import { linkedVisual, structuralEdits, structuralParts, visualModularity } from "@/lib/designs/structural";
 
+import { LoadingModel } from "@/components/three/LoadingModel";
+
 const ModelViewer = dynamic(() => import("./ModelViewer").then((mod) => mod.ModelViewer), {
   ssr: false,
-  loading: () => <LoadingViewer />,
+  loading: () => <LoadingModel className="min-h-[50vh] flex-1 bg-[#e4eaee]" />,
 });
 
-
-function LoadingViewer() {
-  const t = useT();
-  return <div className="flex h-[min(70vh,640px)] items-center justify-center rounded-2xl bg-brand-navy text-sm text-slate-400">{t("Loading viewer…")}</div>;
-}
 
 /** The listing's main picture: the vendor's own, else the render of the 3D model. Put on the listing by Save changes. */
 function MainImageField({ value, automatic, onChange, upload }: { value: string | null; automatic: string | null; onChange: (url: string | null) => void; upload: (file: File) => Promise<string> }) {
@@ -424,6 +421,7 @@ export function ModelDetail({ id }: { id: string }) {
         </p>
       )}
 
+      {!model && !error && <LoadingModel className="min-h-[50vh] flex-1" />}
       {model && !model.glb_url && (
         <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 md:grid-cols-[minmax(18rem,24rem)_1fr]">
           {form}

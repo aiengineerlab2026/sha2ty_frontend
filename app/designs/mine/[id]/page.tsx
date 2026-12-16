@@ -14,5 +14,5 @@ export default function MyModelDesignPage({ params }: { params: Params }) {
 
 async function Open({ params }: { params: Params }) {
   const { id } = await params;
-  return <OpenUserModelDesign userModelId={id} />;
+  return <OpenUserModelDesign key={id} userModelId={id} />;
 }

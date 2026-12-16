@@ -1,6 +1,5 @@
 "use client";
 
-import { apiFetch } from "@/lib/api";
 import { CARPETS_ENABLED, WINDOWS_ENABLED } from "@/lib/features";
 import { setLocale, useLocale, useT } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -8,7 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Check, ChevronDown, LogOut, Menu, PackageCheck, Shapes } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { getUser, logout, onAuthChange, type AuthUser } from "@/lib/auth/client";
+import { getUser, isAdmin, logout, onAuthChange, type AuthUser } from "@/lib/auth/client";
 import { supabase } from "@/lib/supabase/client";
 import type { VendorProfile } from "@/lib/vendor/types";
 import { Logo, LogoMark } from "./Logo";
@@ -45,6 +44,8 @@ const VENDOR_NAV: NavItem[] = [
 /** Admins: one bar on every page (the console included), with adding a room a click away. */
 const ADMIN_NAV: NavItem[] = [
   { href: "/admin", label: "Admin" },
+  { href: "/admin/requests", label: "Requests" },
+  { href: "/admin/vendors/new", label: "Add vendor" },
   { href: "/catalog/models", label: "Models" },
   { href: "/collections", label: "Room collections" },
   { href: ADD_ROOM, label: "Add room" },
@@ -115,10 +116,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
   }, []);
   // Checked again whenever the session changes: signing out ends the admin's session too.
   useEffect(() => {
-    void apiFetch("/api/auth/admin-me")
-      .then((res) => res.json())
-      .then((body) => setAdmin(Boolean(body?.admin)))
-      .catch(() => setAdmin(false));
+    void isAdmin().then(setAdmin);
   }, [user]);
 
   const signOut = () => {

@@ -11,6 +11,8 @@ import { ROLL_WIDTH_M } from "@/lib/designs/fabric";
 import type { MaterialEdit } from "@/lib/vendor/parts";
 import { Section } from "./PartEditor";
 import { ColorPicker } from "./ColorPicker";
+import { paintedWood, PaintPalette } from "./PaintPalette";
+import { muted, shadeName, sheenOf } from "@/lib/designs/paintCatalog";
 
 type Row = {
   id: string; kind: "fabric" | "wood" | "paint"; name: string; texture_url: string | null; paint_color_id?: string | null; coverage_m2?: number | null; tile_m: number; price_per_m: number | null; price: number | null; price_unit: PartMaterialOption["unit"];
@@ -49,9 +51,9 @@ function patch(material: PartMaterial, shown: PartMaterialOption): MaterialEdit 
 
 /** From the vendors' library (supabase/fabrics.sql), with what it takes at the size shown: "fabric", upholstery for
  * the selected part; "wood", what the whole model is made of (`area`: the surface of all its wooden parts); "paint",
- * a colour from the admins' palette for the selected part, with the vendors' paints in it (supabase/model_paints.sql).
+ * a shade of the furniture paint catalogue (lib/designs/paintCatalog.ts) for the selected part, or a vendor's paint.
  * Picking calls `onPick` with the material edit. */
-/** Common furniture paint colours, offered beside the vendors' palette (any colour can be mixed to order). */
+/** Common upholstery colours: a fabric is dyed to any colour, paint comes from the catalogue. */
 const PRESETS: [string, string][] = [
   ["#FFFFFF", "White"], ["#F4F1EA", "Off-white"], ["#EFE6D2", "Cream"], ["#D9CBB0", "Beige"], ["#BDB5A6", "Greige"],
   ["#C8CCCF", "Light grey"], ["#8A8F93", "Grey"], ["#3B3F44", "Charcoal"], ["#1C1C1C", "Black"], ["#22344F", "Navy"],
@@ -163,9 +165,12 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   // Paint: the colour comes from the palette (or a vendor's wall paint); the paint (who sells it, per kg, litre or m²)
   // from the vendors in it.
   const paintsIn = (c: PaintColor) => (library ?? []).filter((m) => m.kind === "paint" && m.color?.id === c.id).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
-  // Only colours someone sells (a vendor's paint, or Sha2ty's own from its studio).
-  const sold = library === null ? null : colors?.filter((c) => paintsIn(c).length) ?? null;
+  // Only colours someone sells (a vendor's paint), none of them a raw, saturated one.
+  const sold = library === null ? null : colors?.filter((c) => muted(c.hex) && paintsIn(c).length) ?? null;
   const coat = paintOf(chosen); // painted-only, or the paint over the part's board
+  // The sheen of the paint on the part; before there is one, the sheen the next colour is put on with.
+  const [nextSheen, setNextSheen] = useState(() => sheenOf(null));
+  const sheen = coat ? sheenOf(edit?.roughness) : nextSheen;
   const paintColor = coat ? colors?.find((c) => c.hex === coat.color) : undefined;
   const pickPaint = (c: PaintColor, m?: PartMaterialOption) => {
     const product = m ?? paintsIn(c)[0];
@@ -173,17 +178,18 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
     // A wall paint is priced per m² of painted surface: one "coat" of one m² per m² (the area itself).
     const perArea = product.unit === "m2";
     const material: PartMaterial = { id: product.id, kind: "paint", name: product.name, price: product.price, unit: product.unit, color: c.hex, color_name: c.name, coverage_m2: perArea ? 1 : product.coverage_m2 ?? undefined, ...(perArea ? { coats: 1 } : {}) };
-    onPick({ color: c.hex, roughness: 0.45, metalness: 0, material });
+    onPick({ color: c.hex, roughness: sheen.roughness, metalness: 0, material });
   };
 
-  // Any colour: priced as the cheapest paint on offer (a vendor mixes it to order), or on request when none is listed.
-  const pickCustom = (hex: string) => {
+  // A colour of no vendor's own: priced as the cheapest paint on offer (a vendor mixes it to order), or on request when none is listed.
+  const pickCustom = (hex: string, label = hex.toUpperCase()) => {
     const base = (library ?? []).filter((m) => m.kind === "paint").sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0];
     const perArea = base?.unit === "m2";
+    const paintName = label === hex.toUpperCase() ? "Custom colour" : "Furniture paint"; // only the price is that product's
     const material: PartMaterial = base
-      ? { id: base.id, kind: "paint", name: base.name, price: base.price, unit: base.unit, color: hex, color_name: hex.toUpperCase(), coverage_m2: perArea ? 1 : base.coverage_m2 ?? undefined, ...(perArea ? { coats: 1 } : {}) }
-      : { id: `custom-${hex.slice(1)}`, kind: "paint", name: "Custom colour", price: null, unit: "l", color: hex, color_name: hex.toUpperCase() };
-    onPick({ color: hex, roughness: 0.45, metalness: 0, material });
+      ? { id: base.id, kind: "paint", name: paintName, price: base.price, unit: base.unit, color: hex, color_name: label, coverage_m2: perArea ? 1 : base.coverage_m2 ?? undefined, ...(perArea ? { coats: 1 } : {}) }
+      : { id: `custom-${hex.slice(1)}`, kind: "paint", name: paintName, price: null, unit: "l", color: hex, color_name: label };
+    onPick({ color: hex, roughness: terms === "fabric" ? 0.45 : sheen.roughness, metalness: 0, material });
   };
   // Paint off: the board under it (the wood the part is made of, kept current by the whole-piece wood choice) is
   // what shows again, laid out as that wood is.
@@ -232,8 +238,9 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
   );
   // What the part (or the wooden parts) has now, at the top of the view.
   const hero = (image: string | null | undefined, color: string | null | undefined, label: string, name: string, sub?: ReactNode) => (
-    <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
-      <span className="size-16 shrink-0 overflow-hidden rounded-xl ring-1 ring-black/10" style={color && !image ? { background: color } : undefined} aria-hidden>
+    // On a phone the paint's own card is left out, so the shades (the chosen one is ticked) show without scrolling.
+    <div className={`flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 ${mode === "paint" && terms !== "fabric" ? "max-lg:hidden" : ""}`}>
+      <span className="size-16 shrink-0 overflow-hidden rounded-xl ring-1 ring-black/10" style={color && !image ? (mode === "paint" && terms !== "fabric" ? paintedWood(color, coat ? sheen.id : "matte") : { background: color }) : undefined} aria-hidden>
         {/* eslint-disable-next-line @next/next/no-img-element -- the current material */}
         {image && <img src={image} alt="" className="size-full object-cover" />}
       </span>
@@ -285,17 +292,24 @@ export function MaterialPicker({ mode, edit, area, woodVendor, woodModel, onPick
       </Wrap>}
 
       {mode === "paint" && <Wrap title={t(terms === "fabric" ? "Fabric colour" : "Paint")} defaultOpen={chosen?.kind === "paint"}>
-        {hero(coat ? null : edit?.mapUrl, coat?.color ?? edit?.color ?? "#e5e7eb", terms === "fabric" ? "Fabric colour" : "Paint colour", coat ? (coat.color_name && coat.color_name.toUpperCase() !== coat.color?.toUpperCase() ? t(coat.color_name) : t("Custom colour")) : t(terms === "fabric" ? "The fabric's own colour" : "No paint"), coat?.color ? <bdi dir="ltr" className="font-mono">{coat.color.toUpperCase()}</bdi> : undefined)}
-        <div className="space-y-2.5">
-          <p className="text-xs font-semibold text-slate-600">{t("Custom colour")}</p>
-          <ColorPicker value={coat?.color ?? null} swatches={PRESETS} onInput={(c) => onLive?.(c)} onCommit={pickCustom} />
-          <p className="text-[11px] leading-snug text-slate-500">{t(terms === "fabric" ? "A colour not in the range is dyed or matched to order by the vendor." : "A colour not in the palette is mixed to order by the vendor.")}</p>
-        </div>
-        {terms !== "fabric" && (
+        {hero(coat ? null : edit?.mapUrl, coat?.color ?? edit?.color ?? "#e5e7eb", terms === "fabric" ? "Fabric colour" : "Paint colour", coat ? (coat.color_name && coat.color_name.toUpperCase() !== coat.color?.toUpperCase() ? t(coat.color_name) : t("Custom colour")) : t(terms === "fabric" ? "The fabric's own colour" : "No paint"), coat?.color ? (terms === "fabric" ? <bdi dir="ltr" className="font-mono">{coat.color.toUpperCase()}</bdi> : t(sheen.name)) : undefined)}
+        {terms === "fabric" ? (
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-slate-600">{t("Custom colour")}</p>
+            <ColorPicker value={coat?.color ?? null} swatches={PRESETS} onInput={(c) => onLive?.(c)} onCommit={(c) => pickCustom(c)} />
+            <p className="text-[11px] leading-snug text-slate-500">{t("A colour not in the range is dyed or matched to order by the vendor.")}</p>
+          </div>
+        ) : (
+          <PaintPalette value={coat?.color_name ?? null} sheen={sheen} onShade={(s) => pickCustom(s.hex, shadeName(s))}
+            onSheen={(s) => {
+              setNextSheen(s);
+              if (coat) onPick({ color: coat.color, roughness: s.roughness, metalness: 0, material: { ...coat, kind: "paint" } });
+            }} />
+        )}
+        {terms !== "fabric" && sold?.length !== 0 && (
           <div className="space-y-2.5 border-t border-slate-100 pt-3">
             <p className="text-xs font-semibold text-slate-600">{t("Vendor paints")}</p>
             {sold === null && <p className="text-xs text-slate-500">{t("Loading…")}</p>}
-            {sold?.length === 0 && <p className="text-xs text-slate-500">{t("No paints yet. Vendors add them under Furniture paints.")}</p>}
             {!!sold?.length && (
               <div role="radiogroup" aria-label={t("Paint colour")} className="grid grid-cols-2 gap-2">
                 {sold.map((c) => {

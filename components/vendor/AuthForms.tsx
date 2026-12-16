@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Building2, Check, CircleAlert, CloudUpload, LoaderCircle, Lock, Mail, MapPin, MailCheck, UserRound, X } from "lucide-react";
-import { login, recoverFromLink, requestPasswordReset, updatePassword } from "@/lib/auth/client";
+import { isAdmin, login, recoverFromLink, requestPasswordReset, updatePassword } from "@/lib/auth/client";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { AuthInput } from "./AuthInput";
@@ -51,6 +51,7 @@ export function LoginForm() {
       // One sign-in page for everyone: not a customer or vendor account, so try the same details as the admin's.
       const admin = await apiFetch("/api/auth/admin-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: email.trim(), password }) }).catch(() => null);
       if (admin?.ok) {
+        await isAdmin(true); // asked before signing in, and kept: ask again
         router.push(nextPath?.startsWith("/admin") ? nextPath : "/admin");
         return;
       }

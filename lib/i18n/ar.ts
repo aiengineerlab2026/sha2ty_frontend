@@ -1,8 +1,11 @@
+import { PAINT_AR } from "../designs/paintCatalog";
+
 /**
  * Arabic UI text, keyed by the English text in the components (`t("Save")`). Brand and file-format
  * names (sha2ty, GLB, Meshy, GPT Astra) are left out on purpose: they show as written.
  */
 export const AR: Record<string, string> = {
+  ...PAINT_AR, // the paint catalogue names its own colours
   // Brand, header, navigation
   "sha2ty home": "الصفحة الرئيسية لـ sha2ty",
   Main: "التنقل الرئيسي",
@@ -908,6 +911,24 @@ export const AR: Record<string, string> = {
   "Admin sign-in required.": "يجب تسجيل دخول المشرف.",
   "Cannot reach the server.": "تعذّر الوصول إلى الخادم.",
   "Admin": "المشرف",
+  "Add vendor": "إضافة تاجر",
+  "Add a workshop that makes furniture for sha2ty. Payment details are optional.": "أضف ورشة تصنع الأثاث لشطبلي. بيانات الدفع اختيارية.",
+  "Vendor name": "اسم التاجر",
+  "Type of rooms or models": "نوع الغرف أو الموديلات",
+  "Choose a type": "اختر نوعًا",
+  "InstaPay number": "رقم إنستاباي",
+  "Bank account": "الحساب البنكي",
+  "“{name}” was added.": "تمت إضافة «{name}».",
+  "Unknown type of rooms or models.": "نوع الغرف أو الموديلات غير معروف.",
+  "InstaPay needs an Egyptian mobile number (01…) or an address ending in @instapay.": "إنستاباي يحتاج رقم موبايل مصري (01…) أو عنوانًا ينتهي بـ ‎@instapay.",
+  "A bank account is 6 to 34 digits.": "الحساب البنكي من 6 إلى 34 رقمًا.",
+  "Could not create the vendor.": "تعذّر إنشاء التاجر.",
+  "Track whether a vendor applied on each customer request. Open one for the customer's brief and every vendor's offer.": "تابع إن كان تاجر قد تقدّم على كل طلب. افتح الطلب لرؤية موجز العميل وعروض التجار.",
+  "No vendor has applied": "لم يتقدم أي تاجر",
+  "{name} applied": "تقدّم {name}",
+  "{n} vendors applied": "تقدّم {n} تجار",
+  "{n} vendors applied: {names}": "تقدّم {n} تجار: {names}",
+  "A vendor was hired": "تم تعيين تاجر",
   "Vendor requests": "طلبات التجار",
   "New studios sell right away; suspend or reject any of them here.": "تبيع المتاجر الجديدة فورًا؛ يمكنك إيقاف أو رفض أي منها هنا.",
   "Pending": "قيد المراجعة",
@@ -1648,6 +1669,7 @@ export const AR: Record<string, string> = {
   "{n} pieces": "{n} قطعة",
   "Only for you": "لك فقط",
   "Upload a .glb file.": "ارفع ملف ‎.glb.",
+  "Upload a .glb file (binary glTF) of at most 200 MB.": "ارفع ملف ‎.glb (‏glTF ثنائي) بحجم 200 ميجابايت كحد أقصى.",
   "The model file is larger than 50 MB.": "ملف الموديل أكبر من 50 ميجابايت.",
   "Your new version is loaded. Edit it here if needed, then send it.": "تم تحميل نسختك الجديدة. عدّلها هنا إن لزم ثم أرسلها.",
   "Rework the model in your 3D tool: download it, then upload the new version.": "عدّل الموديل في برنامجك ثلاثي الأبعاد: نزّله ثم ارفع النسخة الجديدة.",
@@ -3423,4 +3445,13 @@ export const AR: Record<string, string> = {
   "Edit {title}": "تعديل {title}",
   "Delete {title}": "حذف {title}",
   "Could not delete the model.": "تعذّر حذف الموديل.",
+  "Tap a part to see its own size": "اضغط على أي جزء لعرض مقاسه",
+  "Paint finish": "لمعة الدهان",
+  "Search a colour or a code…": "ابحث عن لون أو كود…",
+  "Search paint colours": "البحث في ألوان الدهان",
+  "Colour family": "عائلة اللون",
+  "No colours match.": "لا توجد ألوان مطابقة.",
+  "Glossy": "لامع",
+  "Furniture paint": "دهان أثاث",
+  "Screens show colours approximately: the carpenter matches the code to a RAL or NCS card.": "ألوان الشاشة تقريبية: يطابق النجار الكود على كارت RAL أو NCS.",
 };
