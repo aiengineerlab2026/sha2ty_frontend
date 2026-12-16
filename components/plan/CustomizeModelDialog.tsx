@@ -9,6 +9,7 @@ import { OrbitControls } from "@/components/three/OrbitControls";
 import { LoadingModel } from "@/components/three/LoadingModel";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FurnitureObject } from "@/components/plan/FurnitureObject";
+import { ALL_AXES, type SizeAxes } from "@/components/three/MeshDimensions";
 import { GALLERY } from "@/lib/plan/roomMaterials";
 import { useT } from "@/lib/i18n";
 import type { PartInfo } from "@/lib/vendor/parts";
@@ -32,6 +33,12 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
 }) {
   const t = useT();
   const [partSizes, setPartSizes] = useState(false);
+  const [axes, setAxes] = useState<SizeAxes>(ALL_AXES);
+  const AXIS: { id: keyof SizeAxes; label: string }[] = [
+    { id: "width", label: "Width" },
+    { id: "depth", label: "Depth" },
+    { id: "height", label: "Height" },
+  ];
   if (!open) return <>{children}</>;
   const count = partId ? 1 + alsoParts.filter((id) => id !== partId).length : 0;
   // The piece at the origin, facing the camera: its own size, edits and parts, never its place in the room.
@@ -48,16 +55,34 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                 ? t("{n} parts selected: fabric and colour go to all of them.", { n: count })
                 : t("Click a part to select it. Hold Ctrl (⌘ on Mac) and click to select more than one part.")}
             </p>
-            <button
-              type="button"
-              className={`pointer-events-auto ms-auto flex size-9 items-center justify-center rounded-full shadow-sm ring-1 transition ${partSizes ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/90 text-brand-navy ring-slate-200"}`}
-              aria-pressed={partSizes}
-              aria-label={t(partSizes ? "Hide dimensions" : "Show dimensions")}
-              title={t(partSizes ? "Hide dimensions" : "Show dimensions")}
-              onClick={() => setPartSizes((on) => !on)}
-            >
-              <Ruler className="size-4" aria-hidden />
-            </button>
+            <div className="pointer-events-auto ms-auto flex items-center gap-1.5">
+              {partSizes && (
+                <div role="group" aria-label={t("Show dimensions")} className="flex gap-0.5 rounded-full bg-white/90 p-0.5 shadow-sm ring-1 ring-slate-200">
+                  {AXIS.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={axes[id]}
+                      title={t(axes[id] ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
+                      onClick={() => setAxes((now) => ({ ...now, [id]: !now[id] }))}
+                      className={`h-7 rounded-full px-2.5 text-[11px] font-semibold transition ${axes[id] ? "bg-brand-navy text-white" : "text-slate-500 hover:text-brand-navy"}`}
+                    >
+                      {t(label)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                className={`flex size-9 items-center justify-center rounded-full shadow-sm ring-1 transition ${partSizes ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/90 text-brand-navy ring-slate-200"}`}
+                aria-pressed={partSizes}
+                aria-label={t(partSizes ? "Hide dimensions" : "Show dimensions")}
+                title={t(partSizes ? "Hide dimensions" : "Show dimensions")}
+                onClick={() => setPartSizes((on) => !on)}
+              >
+                <Ruler className="size-4" aria-hidden />
+              </button>
+            </div>
           </div>
           <Suspense fallback={<LoadingModel />}>
             <Canvas flat shadows dpr={[1, 2]} camera={{ fov: 38, position: [2.6, 1.9, 2.6] }}>
@@ -72,6 +97,7 @@ export function CustomizeModelDialog({ open, item, partId, alsoParts, onPickPart
                   partId={partId}
                   alsoParts={alsoParts}
                   showPartSizes={partSizes}
+                  sizeAxes={axes}
                   onPickPart={onPickPart}
                   onParts={onParts}
                   onSelect={() => undefined}

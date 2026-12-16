@@ -13,14 +13,19 @@ const COVER = new MeshBasicMaterial({ color: "#f2a33a", transparent: true, opaci
 /** One mesh of a model, lit up with its own width, height and depth (cm) on it. Put it beside the model, in a space in
  * metres. It follows the mesh: resized, restyled or swung open, the lines stay on it; nothing of the model is touched
  * (the light is a cover drawn over it, never in the saved file). */
-export function MeshDimensions({ mesh, rest, highlight = true, depth = true, per = 1 }: {
+export type SizeAxes = { width: boolean; height: boolean; depth: boolean };
+export const ALL_AXES: SizeAxes = { width: true, height: true, depth: true };
+
+export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axes, per = 1 }: {
   mesh: Mesh;
   /** The mesh as it stands shut (a door measures the same open). */
   rest?: Rest | null;
   /** false: the viewer already outlines the part. */
   highlight?: boolean;
-  /** false: width and height only. */
+  /** false: width and height only (when `axes` is not set). */
   depth?: boolean;
+  /** Which lines to draw. Unset: width and height, and depth when `depth`. */
+  axes?: SizeAxes;
   /** Metres per unit of that space: 0.01 for a model whose catalogue size was saved in centimetres. */
   per?: number;
 }) {
@@ -55,7 +60,7 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, per
   return (
     <group ref={own} matrixAutoUpdate={false} dispose={null}>
       {highlight && <mesh ref={cover} geometry={mesh.geometry} material={COVER} matrixAutoUpdate={false} renderOrder={15} raycast={noRaycast} />}
-      {box && <group position={box.at}><DimensionLabels size={box.size} cm={t("cm")} fine depth={depth} per={per} /></group>}
+      {box && <group position={box.at}><DimensionLabels size={box.size} cm={t("cm")} fine depth={depth} axes={axes} per={per} /></group>}
     </group>
   );
 }
@@ -69,31 +74,37 @@ const THROUGH = { pointerEvents: "none" } as const;
 /** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
  * the front, depth along the right side, height up the front-right corner. Each has extension lines from the model,
  * an arrowhead at both ends and its length in the middle. Drawn over the model (no depth test), near-black. */
-export function DimensionLabels({ size, cm, fine = false, depth = true, per = 1 }: { depth?: boolean; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
+export function DimensionLabels({ size, cm, fine = false, depth = true, axes, per = 1 }: { depth?: boolean; axes?: SizeAxes; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
   const say = (m: number) => (cm ? `${fine ? meshCm(m * per) : Math.round(m * per * 100)} ${cm}` : `${(m * per).toFixed(2)} m`);
   const { width: w, height: h, depth: d } = size;
+  const on = axes ?? { width: true, height: true, depth };
+  if (!on.width && !on.height && !on.depth) return null;
   const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
   const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap;
   const segments: P3[] = [
     // width: along the front, at the floor
-    ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
-    [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
+    ...(on.width ? [
+      ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
+      [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
+    ] as P3[] : []),
     // depth: along the right side, at the floor
-    ...(depth ? [
+    ...(on.depth ? [
       ...dimension([xo, 0, z], [xo, 0, -z], [1, 0, 0], gap),
       [x, 0, -z], [xo + gap * 0.4, 0, -z], [x, 0, z], [xo + gap * 0.4, 0, z],
     ] as P3[] : []),
     // height: up the front-right corner, out from it
-    ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
-    [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
+    ...(on.height ? [
+      ...dimension([xo, 0, zo], [xo, h, zo], [1, 0, 1], gap),
+      [x, 0, z], [xo + gap * 0.3, 0, zo + gap * 0.3], [x, h, z], [xo + gap * 0.3, h, zo + gap * 0.3],
+    ] as P3[] : []),
   ];
   const tag = `whitespace-nowrap rounded-md bg-[#111827] font-semibold tabular-nums text-white shadow ${cm ? "px-2 py-1 text-[13px]" : "px-1.5 py-0.5 text-[11px]"}`;
   return (
     <>
-      <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} raycast={noRaycast} />
-      <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(w)}</span></Html>
-      {depth && <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(d)}</span></Html>}
-      <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(h)}</span></Html>
+      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={1.6} depthTest={false} renderOrder={20} raycast={noRaycast} />}
+      {on.width && <Html position={[0, 0, zo + gap * 0.9]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(w)}</span></Html>}
+      {on.depth && <Html position={[xo + gap * 0.9, 0, 0]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(d)}</span></Html>}
+      {on.height && <Html position={[xo + gap * 0.7, h / 2, zo + gap * 0.7]} center zIndexRange={[20, 0]} style={THROUGH}><span className={tag} dir="ltr">{say(h)}</span></Html>}
     </>
   );
 }

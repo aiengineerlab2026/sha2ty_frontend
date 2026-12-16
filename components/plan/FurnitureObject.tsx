@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box3, Group, Mesh, Vector3, type Object3D } from "three";
 import { choosePart } from "@/lib/vendor/parts3d";
 import { Edges, useGLTF } from "@react-three/drei";
-import { DimensionLabels, MeshDimensions } from "@/components/three/MeshDimensions";
+import { DimensionLabels, MeshDimensions, type SizeAxes } from "@/components/three/MeshDimensions";
 import { dragged } from "@/components/three/OrbitControls";
 import { meshByKey, meshKey } from "@/lib/plan/meshDimensions";
 import { alignLike, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
@@ -57,6 +57,7 @@ export function FurnitureObject({
   alsoParts,
   partId = null,
   showPartSizes = false,
+  sizeAxes,
   onPickPart,
   interactive = true,
   onMovable,
@@ -83,8 +84,10 @@ export function FurnitureObject({
   /** Meshes selected besides `partId`, outlined as well. */
   alsoParts?: string[];
   partId?: string | null;
-  /** Edit mode: width and height of the selected mesh only. Off: no size lines on the piece. */
+  /** Edit mode: size lines on the selected mesh. Off: none. */
   showPartSizes?: boolean;
+  /** Which of width, depth and height to draw (all of them when unset). */
+  sizeAxes?: SizeAxes;
   /** `add`: shift / ctrl / ⌘ held (add the mesh to the selection, or take it out). */
   onPickPart?: (id: string, add?: boolean) => void;
   /** false while another tool owns the pointer (panning, placing, drawing): clicks pass through. */
@@ -265,7 +268,7 @@ export function FurnitureObject({
         ) : null}
         {/* One mesh's size, or the whole model's: never both. */}
         {sizedMesh && (editing ? showPartSizes : true)
-          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} depth={!editing} />
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={editing ? sizeAxes : undefined} />
           : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} />}
       </group>
     </group>
