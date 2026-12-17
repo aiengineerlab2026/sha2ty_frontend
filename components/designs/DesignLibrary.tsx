@@ -118,7 +118,7 @@ export function DesignLibrary() {
               key={design.id}
               design={design}
               busy={busy === design.id}
-              onDuplicate={() => void act(design.id, () => duplicateDesign(design.id))}
+              onDuplicate={design.kind === "item" ? undefined : () => void act(design.id, () => duplicateDesign(design.id))}
               onDelete={() => window.confirm(t("Delete “{title}”? It leaves My designs.", { title: design.title || t("Untitled design") })) && void act(design.id, () => deleteDesign(design.id))}
             />
           ))}
@@ -157,7 +157,7 @@ function useProductPhoto(modelId: string | null) {
 
 /** One saved design: the product photo in a studio frame (draft / complete badge; "Open and edit" on hover), its title,
  * kind · date, then Duplicate and Delete. The picture and the title open the design. */
-function DesignCard({ design, busy, onDuplicate, onDelete }: { design: Design; busy: boolean; onDuplicate: () => void; onDelete: () => void }) {
+function DesignCard({ design, busy, onDuplicate, onDelete }: { design: Design; busy: boolean; onDuplicate?: () => void; onDelete: () => void }) {
   const t = useT();
   const Icon = KIND_ICON[design.kind];
   const title = design.title || t("Untitled design");
@@ -195,9 +195,11 @@ function DesignCard({ design, busy, onDuplicate, onDelete }: { design: Design; b
           <time dateTime={design.updated_at} className="tabular-nums"><bdi>{new Date(design.updated_at).toLocaleDateString("en-GB")}</bdi></time>
         </p>
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-gray-100 pt-3">
+          {onDuplicate ? (
           <button type="button" disabled={busy} onClick={onDuplicate} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-gray-600 transition hover:bg-amber-50 hover:text-amber-800 focus-visible:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 active:scale-[0.97] disabled:opacity-50">
             <Copy className="size-3.5" aria-hidden /> {t("Duplicate")}
           </button>
+          ) : <span />}
           <button type="button" disabled={busy} onClick={onDelete} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-gray-500 transition hover:bg-rose-50 hover:text-rose-600 focus-visible:bg-rose-50 focus-visible:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200 active:scale-[0.97] disabled:opacity-50">
             {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Trash2 className="size-3.5" aria-hidden />} {t("Delete")}
           </button>

@@ -10,6 +10,7 @@ import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import type { CatalogModel, VendorProfile } from "@/lib/vendor/types";
 import { Clock, XCircle } from "lucide-react";
 import { VendorRequestsPanel } from "@/components/tasks/VendorRequestsPanel";
+import { uniqueByTitle } from "@/lib/models/unique";
 
 export function Dashboard() {
   const t = useT();
@@ -72,7 +73,7 @@ export function Dashboard() {
   };
 
   // Sha2ty's finished models without any picture are kept out of the list (Admin → All models → No image manages them).
-  const shown = models.filter((m) => !vendor?.platform || m.status !== "ready" || m.main_image_url || m.thumbnail_url || m.model_variants[0]?.image_url || m.source_image_url);
+  const shown = uniqueByTitle(models.filter((m) => !vendor?.platform || m.status !== "ready" || m.main_image_url || m.thumbnail_url || m.model_variants[0]?.image_url || m.source_image_url));
 
   if (vendor?.status && vendor.status !== "approved") return <AwaitingApproval vendor={vendor} />;
 

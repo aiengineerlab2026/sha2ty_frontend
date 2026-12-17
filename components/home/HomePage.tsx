@@ -38,6 +38,7 @@ import { shopperReady } from "@/lib/plan/categories";
 import { formatPrice } from "@/lib/plan/pricing";
 import type { CatalogModel } from "@/lib/plan/types";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
+import { uniqueByTitle } from "@/lib/models/unique";
 import type {
   Carpet,
   VendorProfile,
@@ -235,9 +236,6 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
                       className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-medium hover:bg-white/15"
                     >
                       <Plus className="size-4" aria-hidden /> {t("Add my model")}
-                    </Link>
-                    <Link href="/tasks" className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-medium hover:bg-white/15">
-                      {t("My requests")}
                     </Link>
                   </>
                 )}
@@ -556,7 +554,7 @@ function MyUploadedRow({ grid }: { grid: boolean }) {
       .eq("status", "ready")
       .not("glb_url", "is", null)
       .order("created_at", { ascending: false })
-      .then(({ data }) => setRows((data ?? []) as UploadedModel[])); // before user_models.sql: none
+      .then(({ data }) => setRows(uniqueByTitle((data ?? []) as UploadedModel[]))); // before user_models.sql: none
   }, []);
   if (!rows?.length) return null;
   return (

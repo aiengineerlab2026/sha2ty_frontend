@@ -20,14 +20,13 @@ import { glbSize } from "@/lib/vendor/glbSize";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import type { ModelProvider, ModelSource, VendorProfile } from "@/lib/vendor/types";
 import { Dimensions, numberOrNull } from "./Dimensions";
-import { PriceField, priceOrNull } from "./PriceField";
 import { ImagePicker } from "./ImagePicker";
 import { VariantsEditor } from "./VariantsEditor";
 import { CategoryPicker } from "./CategoryPicker";
 import { WoodsField } from "./WoodsField";
 import { ShapeField, type ModelShape } from "./ShapeField";
 import { categoryLabel, categoryOf, type ModelCategory } from "@/lib/plan/categories";
-import type { ModelStateName, ModelStates, PriceUnit } from "@/lib/vendor/types";
+import type { ModelStateName, ModelStates } from "@/lib/vendor/types";
 import { StateToggle } from "./StateToggle";
 import { RichText } from "./RichText";
 import { ModelViewer } from "./ModelViewer";
@@ -57,8 +56,6 @@ function ModelFormBody() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [width, setWidth] = useState("");
-  const [price, setPrice] = useState("");
-  const [priceUnit, setPriceUnit] = useState<PriceUnit>("item");
   const [category, setCategory] = useState<ModelCategory>("furniture");
   const [woods, setWoods] = useState<string[] | null>(null); // null: all the vendor works with
   // Furniture: what exactly it is ("corner sofa"), sent to the vision model and Meshy / Astra.
@@ -234,8 +231,6 @@ function ModelFormBody() {
       };
       const fields = {
         ...base,
-        price: priceOrNull(price),
-        price_unit: priceUnit,
         shape,
         length2_m: shape === "straight" ? null : numberOrNull(length2),
         // Only a chosen few are stored ("All woods" is the column's null default).
@@ -243,6 +238,15 @@ function ModelFormBody() {
         source,
         provider: source === "photo" ? provider : null,
       };
+      const name = String(base.title).trim();
+      const twins = await supabase()
+        .from(table)
+        .select("id,status")
+        .eq(mine ? "owner_id" : "vendor_id", ownerId)
+        .ilike("title", name)
+        .neq("status", "failed")
+        .limit(1);
+      if (twins.data?.[0]) throw new Error(t("You already have a model named “{title}”. Open it from My models.", { title: name }));
       const insert = (values: Record<string, unknown>) => supabase().from(table).insert(values).select("id").single();
       let row = await insert(mine ? fields : { vendor_id: ownerId, ...fields });
       // PGRST204: a column the database does not have yet (supabase/user_models.sql not run): the private model is
@@ -526,7 +530,6 @@ function ModelFormBody() {
               <Input id="kind" value={kind} onChange={(event) => setKind(event.target.value)} placeholder={t("e.g. corner sofa, bunk bed, armchair")} maxLength={60} required />
             </div>
           )}
-          <PriceField price={price} unit={priceUnit} onPrice={setPrice} onUnit={setPriceUnit} />
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">{t("Source")}</legend>
             <label className="flex items-center gap-2 text-sm">

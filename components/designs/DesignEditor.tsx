@@ -9,13 +9,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Box, Camera, ChevronDown, CloudCheck, Hammer, Loader2, Save, Tag, Trash2 } from "lucide-react";
+import { ArrowLeft, Box, Camera, ChevronDown, CloudCheck, Loader2, Save, Trash2 } from "lucide-react";
 import { AccountMenu, Header } from "@/components/shatably/Header";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { appView, useInApp } from "@/lib/app";
 import { authSession } from "@/lib/auth/client";
 import { deleteDesign, guideWithOptions, priceGuide, type PriceGuide, designFromModel, designFromUserModel, getDesign, renameDesign, saveItemVersion, savePlanVersion } from "@/lib/designs/api";
-import { requestImplementation, requestTarget, updateRequestViews, type RequestTarget, type RequestViews } from "@/lib/tasks";
+import { requestTarget, updateRequestViews, type RequestTarget, type RequestViews } from "@/lib/tasks";
 import { makeRequestViews } from "@/lib/designs/requestViews";
 import { resized, sizeCm, stretch } from "@/lib/designs/resize";
 import { draftName, hasUnsavedChanges } from "@/lib/designs/unsaved";
@@ -27,6 +27,7 @@ import type { MaterialEdit, PartDocument } from "@/lib/vendor/parts";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { Section } from "@/components/vendor/PartEditor";
 import { MatchButton } from "@/components/match/MatchWizard";
+import { DesignReportButton } from "@/components/tasks/ReportButton";
 import { ReplaceGlb } from "@/components/vendor/ReplaceGlb";
 import type { PartEditorApi } from "@/lib/vendor/parts";
 
@@ -121,8 +122,6 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   // What a long save or request is doing now (big 3D files on a slow connection take a while): shown beside it.
   const [stage, setStage] = useState<string | null>(null);
   const [title, setTitle] = useState("");
-  const [requesting, setRequesting] = useState(false);
-  const [shownParts, setShownParts] = useState<string[] | null>(null); // the parts shown when the request was opened
   // Who a request goes to (the model's original vendor only, or every vendor for Sha2ty's own models).
   const [target, setTarget] = useState<RequestTarget | null>(null);
   useEffect(() => {
@@ -136,8 +135,6 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
       live = false;
     };
   }, [designId, design?.kind]);
-  const exclusive = target?.audience === "vendor_exclusive";
-  const requestLabel = exclusive ? t("Request from {vendor}", { vendor: target?.vendor?.name || t("the vendor") }) : t("Get bids from vendors");
   const [dims, setDims] = useState<Dimensions | null>(null);
   // The listing's part list as it is now: its part variants (added by the vendor after this design was made too).
   // undefined while loading; the editor waits for it, so variants are there from the first frame.
@@ -204,15 +201,16 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     });
   }, [id, model, refresh, router, show, t]);
 
-  const run = async (work: () => Promise<string | void>) => {
-    if (saving.current) return;
+  const run = async <T,>(work: () => Promise<T>): Promise<T | undefined> => {
+    while (saving.current) await new Promise((r) => setTimeout(r, 40));
     saving.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const message = await work();
-      if (message) setNotice(message);
+      if (typeof message === "string" && message) setNotice(message);
+      return message;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -283,15 +281,79 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     return { glbUrl, thumbnailUrl };
   };
 
+  type SavedItem = { id: string; glbUrl: string | null; item: ItemDesign; notice: string };
+
+  /** Write the item as it is now. Used by Save and by Generate report (save first, then the PDF). */
+  const persistItem = async (name?: string, draft = false): Promise<SavedItem | null> => {
+    const source = shown?.data.item?.source;
+    if (!source) return null;
+    const prev = shown?.data.item;
+    if (!designId) {
+      const api = editor.current;
+      if (!api?.snapshot) throw new Error(t("The model is still loading."));
+      const required = Boolean(base || api.dirty() || !shown?.glb_url);
+      setStage(t("Preparing the 3D model…"));
+      const snap = await api.snapshot(required);
+      const item = itemEdits(snap);
+      const { glbUrl, thumbnailUrl } = await files(`designs/new-${token.current}`, snap.glb, required);
+      const title = name ?? draftName(source.title ?? "", t);
+      const made = source.source_type === "user"
+        ? await designFromUserModel(source.model_id, title).then(async (d) => (await saveItemVersion(d.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current }), d))
+        : await designFromModel(source.model_id, title, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current, draft });
+      token.current = crypto.randomUUID();
+      editor.current?.markClean?.();
+      if (base) setViewKey((k) => k + 1);
+      setBase(null);
+      setDesignId(made.id);
+      window.history.replaceState(null, "", `/designs/${made.id}`);
+      if (made.current) setShown(made.current);
+      const next = (await refresh(made.id)).current;
+      const saved = next?.data.item ?? { ...prev!, ...item };
+      return { id: made.id, glbUrl: next?.glb_url ?? glbUrl, item: saved, notice: draft ? t("Saved as a draft. Give it a name above, or when you request bids.") : t("“{title}” saved.", { title: made.title }) };
+    }
+    if (!design) return null;
+    const api = editor.current;
+    if (!api?.snapshot) throw new Error(t("The model is still loading."));
+    const probe = itemEdits();
+    const same = prev && stable({ ...probe, components: undefined }) === stable({ ...prev, source: undefined, scale: undefined, components: undefined });
+    if (same && !api.dirty()) {
+      return { id: design.id, glbUrl: shown?.glb_url ?? prev.source.glb_url, item: prev, notice: t("No changes to save.") };
+    }
+    const required = Boolean(base || api.dirty() || !shown?.glb_url || (lamp && stable(lamp) !== stable(prev?.lamp ?? null)));
+    setStage(required ? t("Preparing the 3D model…") : null);
+    const snap = await api.snapshot(required);
+    const item = itemEdits(snap);
+    const { glbUrl, thumbnailUrl } = await files(`designs/${design.id}`, snap.glb, required);
+    const v = await saveItemVersion(design.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current });
+    token.current = crypto.randomUUID();
+    if ((v as { unchanged?: boolean }).unchanged) {
+      return { id: design.id, glbUrl: shown?.glb_url ?? glbUrl, item: prev!, notice: t("No changes to save.") };
+    }
+    editor.current?.markClean?.();
+    let viewsError: string | null = null;
+    if ((v as { requests?: number }).requests) {
+      try {
+        await updateRequestViews(design.id, await requestViews(design.id, v.glb_url ?? glbUrl, v.data?.item ?? { ...prev!, ...item }));
+      } catch (caught) {
+        viewsError = caught instanceof Error ? caught.message : String(caught);
+      }
+    }
+    if (base) setViewKey((k) => k + 1);
+    setBase(null);
+    const nextItem = v.data?.item ?? { ...prev!, ...item };
+    setShown({ ...(v as Shown), data: v.data ?? { ...shown!.data, item: nextItem } });
+    await refresh(design.id);
+    if (viewsError) throw new Error(t("Saved, but the pictures in your open request could not be updated: {error}", { error: viewsError }));
+    return { id: design.id, glbUrl: v.glb_url ?? glbUrl, item: nextItem, notice: t("Saved.") };
+  };
+
   /** The single Save: names and creates the design the first time, then adds versions. */
   const save = () => {
-    if (saving.current) return;
-    if (!designId) {
-      // The first save needs no name: a draft with a temporary one (named later, e.g. when publishing a request).
-      void createNamed(draftName(shown?.data.item?.source.title ?? "", t), true);
-      return;
-    }
     void run(async () => {
+      if (!designId) {
+        const saved = await persistItem(draftName(shown?.data.item?.source.title ?? "", t), true);
+        return saved?.notice;
+      }
       if (!design) return;
       if (design.kind !== "item") {
         const v = await savePlanVersion(design.id, "", token.current);
@@ -300,65 +362,10 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
         await refresh(design.id);
         return t("Saved.");
       }
-      const api = editor.current;
-      if (!api?.snapshot) throw new Error(t("The model is still loading."));
-      const prev = shown?.data.item;
-      const probe = itemEdits();
-      const same = prev && stable({ ...probe, components: undefined }) === stable({ ...prev, source: undefined, scale: undefined, components: undefined });
-      if (same && !api.dirty()) return t("No changes to save.");
-      const required = Boolean(base || api.dirty() || !shown?.glb_url || (lamp && stable(lamp) !== stable(prev?.lamp ?? null)));
-      setStage(required ? t("Preparing the 3D model…") : null);
-      const snap = await api.snapshot(required);
-      const item = itemEdits(snap);
-      const { glbUrl, thumbnailUrl } = await files(`designs/${design.id}`, snap.glb, required);
-      const v = await saveItemVersion(design.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current });
-      token.current = crypto.randomUUID();
-      if ((v as { unchanged?: boolean }).unchanged) return t("No changes to save.");
-      editor.current?.markClean?.();
-      // Its open requests now show this version: their report pictures are made again from it.
-      let viewsError: string | null = null;
-      if ((v as { requests?: number }).requests) {
-        try {
-          await updateRequestViews(design.id, await requestViews(design.id, v.glb_url ?? glbUrl, v.data?.item ?? { ...prev!, ...item }));
-        } catch (caught) {
-          viewsError = caught instanceof Error ? caught.message : String(caught);
-        }
-      }
-      if (base) setViewKey((k) => k + 1); // the saved part list of the new file from now on
-      setBase(null);
-      setShown({ ...(v as Shown), data: v.data ?? { ...shown!.data, item: { ...prev!, ...item } } });
-      await refresh(design.id);
-      if (viewsError) throw new Error(t("Saved, but the pictures in your open request could not be updated: {error}", { error: viewsError }));
-      return t("Saved.");
+      const saved = await persistItem();
+      return saved?.notice;
     });
   };
-
-  const createNamed = (name: string, draft = false) =>
-    run(async () => {
-      const source = shown?.data.item?.source;
-      if (!source) return;
-      const api = editor.current;
-      if (!api?.snapshot) throw new Error(t("The model is still loading."));
-      const required = Boolean(base || api.dirty() || !shown?.glb_url);
-      setStage(t("Preparing the 3D model…"));
-      const snap = await api.snapshot(required);
-      const item = itemEdits(snap);
-      const { glbUrl, thumbnailUrl } = await files(`designs/new-${token.current}`, snap.glb, required);
-      // The customer's own model: a new design of it, then this save as its first version.
-      const made = source.source_type === "user"
-        ? await designFromUserModel(source.model_id, name).then(async (d) => (await saveItemVersion(d.id, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current }), d))
-        : await designFromModel(source.model_id, name, { item, glb_url: glbUrl, thumbnail_url: thumbnailUrl, note: "", clientToken: token.current, draft });
-      token.current = crypto.randomUUID();
-      editor.current?.markClean?.();
-      if (base) setViewKey((k) => k + 1);
-      setBase(null);
-      setDesignId(made.id);
-      // The page now is this design (a refresh reopens it), without reloading the editor or its undo history.
-      window.history.replaceState(null, "", `/designs/${made.id}`);
-      if (made.current) setShown(made.current);
-      await refresh(made.id);
-      return draft ? t("Saved as a draft. Give it a name above, or when you request bids.") : t("“{title}” saved.", { title: made.title });
-    });
 
   /** Changes on screen that are not in the saved version (a request uses the saved version). */
   const unsaved = () =>
@@ -496,31 +503,19 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
   const roomCount = Array.isArray(plan?.geometry.rooms) ? plan.geometry.rooms.length : 0;
   const original = lamp ? { width: lamp.width, height: lamp.height, depth: lamp.depth } : item ? physicalDimensions(sourceSize(item.source)) : null;
 
-  const askBids = () =>
-    unsaved()
-      ? setNotice(t("Save your changes first, so vendors see the model as it is now."))
-      : editor.current?.visibleParts?.().length === 0
-        ? setNotice(t("Show at least one part: the parts shown are the ones requested."))
-        : (setShownParts(editor.current?.visibleParts?.() ?? null), setRequesting(true));
-  // Where the customer is in the made-to-order flow (shown above the editor until a request exists).
-  // What happens after "Request offers" (the button itself is in the top bar, and at the bottom on phones).
-  const requestCard = design?.kind === "item" && (
-    <div className="rounded-2xl bg-slate-50 p-4 text-xs leading-relaxed text-slate-600">
-      <p className="text-sm font-semibold text-brand-navy">{t("After you request offers")}</p>
-      {exclusive ? (
-        <p className="mt-1">{t("This model is {vendor}'s design, so only {vendor} can make it: they see the saved model with its size and materials, send an offer and can chat with you.", { vendor: target?.vendor?.name || t("the vendor") })}</p>
-      ) : (
-        <ol className="mt-1.5 list-decimal space-y-0.5 ps-4">
-          <li>{t("Vendors see your saved design: size, parts and materials.")}</li>
-          <li>{t("They send a price and a timeline, or ask questions in the chat.")}</li>
-          <li>{t("You compare offers and choose one. Free, with no commitment.")}</li>
-        </ol>
-      )}
-      {exclusive && target && !target.available && (
-        <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-amber-800 ring-1 ring-amber-200">{t("{vendor} is not taking requests right now. Try again later.", { vendor: target.vendor?.name || t("the vendor") })}</p>
-      )}
-    </div>
-  );
+  const carpenterReport = (compact: boolean) =>
+    kind === "item" && shown?.data.item ? (
+      <DesignReportButton
+        compact={compact}
+        disabled={busy}
+        ensureSaved={async () => {
+          const saved = await run(async () => persistItem(designId ? undefined : draftName(shown.data.item?.source.title ?? "", t), !designId));
+          if (!saved) return null;
+          const glb = saved.glbUrl || saved.item.source.glb_url;
+          return glb ? { designId: saved.id, glbUrl: glb, item: saved.item } : null;
+        }}
+      />
+    ) : null;
 
   // "See how it looks with other items": a picture of the model as it is now, at its current size, so it works
   // before the first save and with unsaved edits.
@@ -582,6 +577,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
           <span className="max-w-56 truncate lg:max-xl:sr-only">{busy && stage ? stage : design ? t("Saved") : t("Not saved yet")}</span>
         </span>
         {inApp && match && <MatchButton {...match.props} compact />}
+        {inApp && carpenterReport(true)}
       </>
   ) : null;
 
@@ -590,7 +586,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
     // panel scrolls on its own, on phones the panels are a bottom sheet over the 3D view (ModelViewer `fill`).
     // In the app the native screen has its own header, so the site's is left out.
     // An item: a full-screen studio (ModelViewer `shopper` + `fill`) with one top bar of its own: the title, the view
-    // tools, Save / Get offers and a compact account menu (no site header above it).
+    // tools, Save, and a compact account menu (no site header above it).
     <div className={`min-h-full overflow-x-hidden bg-slate-50 ${item ? "flex h-dvh flex-col overflow-hidden" : ""}`}>
       {!inApp && !item && <Header />}
       <main className={item ? "relative flex min-h-0 w-full flex-1 flex-col" : "mx-auto w-full max-w-[1600px] space-y-4 px-3 py-4 sm:px-6"}>
@@ -622,6 +618,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
               </span>
               {/* Mobile app: the image matching shortcut beside View in camera. */}
               {inApp && match && <MatchButton {...match.props} compact />}
+              {inApp && carpenterReport(true)}
               {inApp && shown?.data.item && (
                 // Mobile app only: AR shows the model as it is now. Saved: the design itself. Unsaved edits (or a new model):
                 // the editor's model is exported and uploaded as a preview, opened at its current size.
@@ -657,17 +654,7 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
               >
                 {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} {design || kind !== "item" ? t("Save") : t("Save draft")}
               </button>
-              {design?.kind === "item" && !item && (
-                // After saving, the next step: publish the saved design as a request for bids.
-                <button
-                  type="button"
-                  disabled={busy || (exclusive && target?.available === false)}
-                  onClick={askBids}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold max-lg:hidden transition disabled:opacity-60 ${!design ? "border border-slate-200 bg-white text-brand-navy" : "bg-brand-amber text-brand-navy shadow-sm shadow-brand-amber/30 hover:-translate-y-px hover:bg-[#e8952a] hover:shadow-md"}`}
-                >
-                  <Hammer className="size-4" aria-hidden /> <span className="max-sm:sr-only">{exclusive ? requestLabel : t("Request vendor bids")}</span>
-                </button>
-              )}
+              {design?.kind === "item" && !item && carpenterReport(false)}
             </>
           )}
         </div>
@@ -693,22 +680,22 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             proportional={proportional}
             onProportional={setProportional}
             priceGuide={listingId ? guide : null}
-            // The top bar's end: Save (secondary), Get offers (primary), then the account menu.
+            // The top bar's end: Save, then the account menu.
             phoneAction={
               <div className="flex items-center gap-2">
                 <button type="button" disabled={busy} onClick={save} title={design ? t("Saves your changes to this design.") : t("Saves a draft in My designs. You can name it later.")} className="inline-flex h-10 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-sm font-semibold text-brand-navy transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60 max-sm:w-10 max-sm:justify-center max-sm:px-0">
                   {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} <span className="max-sm:sr-only">{design ? t("Save") : t("Save draft")}</span>
                 </button>
-                {design && (
-                  <button type="button" disabled={busy || (exclusive && target?.available === false)} onClick={askBids} title={t("Send this design to vendors for quotes. Free, with no commitment.")} className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-amber px-4 text-sm font-bold text-brand-navy shadow-[0_4px_14px_rgba(242,163,58,0.35)] transition hover:bg-[#e8952a] disabled:opacity-60">
-                    <Tag className="size-4 shrink-0 max-sm:hidden" aria-hidden /> <span className="truncate max-sm:hidden">{exclusive ? requestLabel : t("Get offers")}</span><span className="sm:hidden">{t("Offers")}</span>
-                  </button>
-                )}
                 {!inApp && <AccountMenu />}
               </div>
             }
-            // "See how it looks with other items": floating under the model (the app has it in the title pill).
-            dockAside={inApp ? undefined : match}
+            // Under the model: match and the carpenter report, the same navy pill.
+            dockAside={inApp ? undefined : (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {match}
+                {carpenterReport(false)}
+              </div>
+            )}
             dockTitle={titleBar}
             removedParts={base ? [] : item.removed_parts ?? []}
             texts={item.text_elements ?? []}
@@ -716,7 +703,6 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
             lightingTool={Boolean(lamp || listingLight?.lighting)}
             removal="yours"
             onApi={(api) => { editor.current = api; }}
-            partsFooter={requestCard}
             woodVendor={target?.audience === "vendor_exclusive" ? target.vendor?.id ?? null : null}
             woodModel={item.source.source_type === "user" ? null : item.source.model_id}
             actionsLabel="Dimensions & more"
@@ -782,50 +768,6 @@ export function DesignEditor({ id, model }: { id: string; model?: string }) {
           </div>
         )}
       </main>
-      {requesting && design && (
-        <RequestDialog
-          busy={busy}
-          stage={stage}
-          title={requestLabel}
-          intro={exclusive ? t("Sent only to {vendor}, who made the original model. Later edits to the design do not change this request.", { vendor: target?.vendor?.name || t("the vendor") }) : undefined}
-          // The guide with the saved options' prices on top (variants, added parts), as in the editor.
-          estimate={(() => {
-            const it = shown?.data.item;
-            const comps = parts?.components ?? [];
-            const extras = [
-              ...Object.entries(it?.part_variants ?? {}).map(([id, v]) => comps.find((c) => c.id === id)?.variants?.find((x) => x.id === v)?.price_delta),
-              ...(it?.components?.added ?? []).map((a) => parts?.addable?.find((x) => x.type === a.type)?.price_delta),
-            ];
-            const range = guideWithOptions(guide, extras);
-            return range && guide ? { ...guide, low: range.low, high: range.high } : guide;
-          })()}
-          draftTitle={design.draft ? shown?.data.item?.source.title ?? "" : null}
-          summary={shown?.data.item ? designSummary(shown.data.item, parts, shownParts, t) : []}
-          onClose={() => setRequesting(false)}
-          onSubmit={(body) =>
-            void run(async () => {
-              // The parts shown in the editor are the ones to make (all shown: the whole model).
-              const total = shown?.data.item?.components?.components.length ?? 0;
-              const visible = editor.current?.visibleParts?.() ?? null;
-              // The request is made from the saved model: its report pictures too.
-              if (editor.current?.dirty?.()) throw new Error(t("Save your changes first: the request is made from the saved design."));
-              if (!shown || shown.id !== design.current_version_id) throw new Error(t("Open the latest saved version to request it."));
-              // A draft is named now: the request (and the vendors) see this name.
-              if (design.draft && body.name) {
-                const named = await renameDesign(design.id, body.name);
-                setDesign(named);
-                setTitle(named.title);
-              }
-              const views = await requestViews(design.id, shown.glb_url ?? shown.data.item?.source.glb_url ?? null, shown.data.item);
-              setStage(t("Publishing the request…"));
-              const { name: _name, ...request } = body; // eslint-disable-line @typescript-eslint/no-unused-vars
-              const task = await requestImplementation(design.id, { ...request, part_ids: visible && total && visible.length < total ? visible : null, views });
-              setRequesting(false);
-              router.push(`/tasks/${task.id}`);
-            })
-          }
-        />
-      )}
     </div>
   );
 }

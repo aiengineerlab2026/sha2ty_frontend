@@ -8,16 +8,16 @@ export interface MatchVariation {
   description: string;
 }
 
-export type Step = "type" | "dimensions" | "image" | "position" | "variations";
+export type Step = "dimensions" | "image" | "position" | "variations";
 
 /** Wizard steps per match type: carpets always go under the model, so they skip the position. The
  * model's footprint, the floor perspective and the wall are estimated by the backend (no clicks). */
 export function stepsFor(type: MatchType | null, picked?: { modelSizeMissing: boolean }): Step[] {
   // An item from the cart / purchases brings its own photo and size: only furniture asks where it goes
   // (sizes are asked only when the catalogue model itself has none).
-  if (picked) return ["type", ...(picked.modelSizeMissing ? (["dimensions"] as const) : []), ...(type === "furniture" ? (["position"] as const) : []), "variations"];
-  if (type === "carpet") return ["type", "dimensions", "image", "variations"];
-  return ["type", "dimensions", "image", "position", "variations"];
+  if (picked) return ["dimensions", ...(type === "furniture" ? (["position"] as const) : []), "variations"];
+  if (type === "carpet") return ["dimensions", "image", "variations"];
+  return ["dimensions", "image", "position", "variations"];
 }
 
 export function toCm(value: number, unit: Unit) {

@@ -1,28 +1,26 @@
 "use client";
 
-import { CARPETS_ENABLED } from "@/lib/features";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Armchair, ArrowLeft, ArrowRight, Images, ImagePlus, LoaderCircle, Minus, PackageCheck, PaintRoller, Plus, RectangleHorizontal, Search, ShoppingCart, Wand2 } from "lucide-react";
+import { Armchair, ArrowLeft, ArrowRight, Images, ImagePlus, LoaderCircle, Minus, PackageCheck, Plus, Search, ShoppingCart, Wand2 } from "lucide-react";
 import { useCart } from "@/lib/cart";
 import { customisedModels } from "@/lib/designs/api";
 import { fetchCatalog } from "@/lib/plan/api";
 import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import { fetchOrders } from "@/lib/orders";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useT } from "@/lib/i18n";
+import { authSession } from "@/lib/auth/client";
+import { useLocale, useT } from "@/lib/i18n";
 import { requestMatch } from "@/lib/match/api";
 import { stepsFor, type MatchPosition, type MatchType, type MatchVariation, type Unit } from "@/lib/match/match";
 import type { CatalogModel } from "@/lib/plan/types";
+import { fetchGenerationQuota, generateFromPhoto, type GenerateProgress } from "@/lib/vendor/generate";
+import { uploadPublicFile } from "@/lib/vendor/storage";
 import { MatchResults } from "./MatchResults";
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const ACCEPT = ["image/jpeg", "image/png", "image/webp"];
 
-const TYPES: { id: MatchType; label: string; hint: string; icon: typeof Armchair }[] = [
-  { id: "furniture", label: "Furniture", hint: "Place another piece next to this one", icon: Armchair },
-  { id: "wall_paint", label: "Wall paint", hint: "Paint or texture a wall behind it", icon: PaintRoller },
-  { id: "carpet", label: "Carpet", hint: "Lay a carpet underneath it", icon: RectangleHorizontal },
-];
+const TYPES: { id: MatchType; icon: typeof Armchair }[] = [{ id: "furniture", icon: Armchair }];
 
 /** Cart / bought line kinds that can be matched, and the match type each becomes. */
 const PICKABLE = { model: "furniture", design: "furniture", user_model: "furniture", carpet: "carpet", wall: "wall_paint" } as const;
@@ -106,7 +104,7 @@ export function MatchButton({ model, canOpen, compact = false }: { model: MatchI
 
 function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onOpenChange: (v: boolean) => void; model: MatchItem; onDone: (r: { variations: MatchVariation[]; warnings: string[]; type: MatchType }) => void }) {
   const t = useT();
-  const [type, setType] = useState<MatchType | null>(null);
+  const [type, setType] = useState<MatchType>("furniture");
   const [step, setStep] = useState(0);
   const [unit, setUnit] = useState<Unit>("cm");
   const [width, setWidth] = useState("");
@@ -133,7 +131,6 @@ function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onO
   const positive = (v: string) => Number.isFinite(num(v)) && num(v) > 0;
 
   const valid: Record<string, boolean> = {
-    type: Boolean(type),
     dimensions: (picked !== null || (positive(width) && positive(height) && (!depth || positive(depth)))) && (!missing.w || positive(modelDims.w)) && (!missing.d || positive(modelDims.d)) && (!missing.h || positive(modelDims.h)),
     image: type === "wall_paint" && useColor ? /^#[0-9a-f]{6}$/i.test(color) : Boolean(file) && (type !== "wall_paint" || positive(tile)),
     position: Boolean(position),
@@ -148,7 +145,6 @@ function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onO
   };
 
   const generate = async () => {
-    if (!type) return;
     setBusy(true);
     setPercent(0);
     setError(null);
@@ -213,38 +209,16 @@ function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onO
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-          {current === "type" && (
-            <Question title={t("What would you like to match?")}>
-              <div role="radiogroup" className="grid gap-3 sm:grid-cols-3">
-                {TYPES.filter(({ id }) => CARPETS_ENABLED || id !== "carpet").map(({ id, label, hint, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={!picked && type === id}
-                    onClick={() => {
-                      setType(id);
-                      setPicked(null);
-                      setPosition(null);
-                    }}
-                    className={`flex flex-col items-start gap-2 rounded-2xl border p-4 text-start transition ${!picked && type === id ? "border-brand-amber bg-brand-amber-soft/50 shadow-sm" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"}`}
-                  >
-                    <span className={`flex size-10 items-center justify-center rounded-xl ${!picked && type === id ? "bg-brand-amber text-white" : "bg-slate-100 text-slate-600"}`}>
-                      <Icon className="size-5" aria-hidden />
-                    </span>
-                    <span className="text-sm font-semibold text-brand-navy">{t(label)}</span>
-                    <span className="text-xs leading-relaxed text-slate-500">{t(hint)}</span>
-                  </button>
-                ))}
-              </div>
+          {current === "dimensions" && (
+            <Question title={t("Choose another piece")} hint={t("Pick a model, or upload a photo to turn into 3D. Depth is optional if you type the size instead.")}>
               {picks.length > 0 && (
-                <div className="mt-6">
+                <div className="mb-6">
                   <h4 className="text-sm font-semibold text-brand-navy">{t("Or pick something from your cart or bought items")}</h4>
                   <p className="mt-0.5 text-xs text-slate-500">{t("Its photo and size are already known, so there's nothing to measure or upload.")}</p>
                   <div role="radiogroup" className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {picks.map((p) => {
+                    {picks.filter((p) => PICKABLE[p.kind] === "furniture").map((p) => {
                       const on = picked?.kind === p.kind && picked.id === p.id;
-                      const Icon = TYPES.find((x) => x.id === PICKABLE[p.kind])!.icon;
+                      const Icon = TYPES[0].icon;
                       return (
                         <button
                           key={`${p.kind}:${p.id}`}
@@ -253,7 +227,7 @@ function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onO
                           aria-checked={on}
                           onClick={() => {
                             setPicked(p);
-                            setType(PICKABLE[p.kind]);
+                            setType("furniture");
                             setPosition(null);
                           }}
                           className={`flex items-center gap-3 rounded-xl border p-3 text-start transition ${on ? "border-brand-amber bg-brand-amber-soft/50 shadow-sm" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"}`}
@@ -283,11 +257,6 @@ function MatchWizard({ open, onOpenChange, model, onDone }: { open: boolean; onO
                   setPosition(null);
                 }}
               />
-            </Question>
-          )}
-
-          {current === "dimensions" && (
-            <Question title={t("How big is it in real life?")} hint={t(type === "carpet" ? "The carpet's size on the floor." : type === "wall_paint" ? "The real size of the wall to paint." : "Depth is optional but makes the placement more accurate.")}>
               <UnitToggle unit={unit} onUnit={setUnit} />
               {!picked && (
                 <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -520,73 +489,126 @@ function usePicks(modelId: string): Pick[] {
   }, [cart, bought, modelId]);
 }
 
-type Source = "model" | "design" | "user_model";
-const SOURCES: { id: Source; label: string }[] = [
-  { id: "model", label: "Catalogue" },
-  { id: "design", label: "My customised models" },
-  { id: "user_model", label: "My uploaded models" },
-];
+type Pane = "all" | "upload";
 
-/** Instead of uploading a photo: a catalogue model, or one of the shopper's customised or uploaded models. Its photo
- * and real size are read by the backend (only items with both are listed). */
+/** Catalogue + the shopper's own models in one list, or a photo turned into 3D and then matched. */
 function ModelChooser({ modelId, picked, onPick }: { modelId: string; picked: Pick | null; onPick: (p: Pick) => void }) {
   const t = useT();
-  const [source, setSource] = useState<Source>("model");
+  const locale = useLocale();
+  const [pane, setPane] = useState<Pane>("all");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Pick[] | null>(null);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [converting, setConverting] = useState(false);
+  const [progress, setProgress] = useState<GenerateProgress | null>(null);
+  const [convertError, setConvertError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (pane !== "all") return;
     let live = true;
-    const done = (list: Pick[]) => live && setItems(list.filter((p) => p.image));
-    const fail = () => live && setItems([]); // signed out / table missing: nothing to choose
+    const fail = () => live && setItems([]);
     const timer = setTimeout(() => {
-      if (source === "model") {
-        fetchCatalog(query.trim(), 0, false).then(
-          (r) => done(r.companies.flatMap((c) => c.models).filter((m) => m.id !== modelId && m.width_m && m.height_m).map((m) => ({ kind: "model", id: m.id, name: m.title, bought: false, image: m.thumbnail }))),
-          fail,
-        );
-      } else if (source === "design") {
-        customisedModels().then(
-          (list) => done(list.filter((d) => d.current?.data.item).map((d) => ({ kind: "design", id: d.id, name: d.title || d.current!.data.item!.source.title, bought: false, image: d.current?.thumbnail_url || d.thumbnail_url }))),
-          fail,
-        );
-      } else if (supabaseConfigured()) {
-        void supabase()
-          .from("user_models")
-          .select("*") // thumbnail_url only exists once user_models.sql has been rerun
-          .eq("status", "ready")
-          .not("width_m", "is", null)
-          .order("created_at", { ascending: false })
-          .then(({ data }) => done(((data ?? []) as { id: string; title: string; thumbnail_url?: string | null; source_image_url: string | null }[]).map((m) => ({ kind: "user_model", id: m.id, name: m.title, bought: false, image: m.thumbnail_url || m.source_image_url }))), fail);
-      } else fail();
-    }, source === "model" && query ? 300 : 0);
+      const q = query.trim().toLowerCase();
+      const catalog = fetchCatalog(query.trim(), 0, false).then(
+        (r) => r.companies.flatMap((c) => c.models).filter((m) => m.id !== modelId && m.width_m && m.height_m).map((m) => ({ kind: "model" as const, id: m.id, name: m.title, bought: false, image: m.thumbnail })),
+        () => [] as Pick[],
+      );
+      const designs = customisedModels().then(
+        (list) => list.filter((d) => d.current?.data.item).map((d) => ({ kind: "design" as const, id: d.id, name: d.title || d.current!.data.item!.source.title, bought: false, image: d.current?.thumbnail_url || d.thumbnail_url })),
+        () => [] as Pick[],
+      );
+      const mine = supabaseConfigured()
+        ? supabase()
+            .from("user_models")
+            .select("*")
+            .eq("status", "ready")
+            .not("width_m", "is", null)
+            .order("created_at", { ascending: false })
+            .then(({ data }) => ((data ?? []) as { id: string; title: string; thumbnail_url?: string | null; source_image_url: string | null }[]).map((m) => ({ kind: "user_model" as const, id: m.id, name: m.title, bought: false, image: m.thumbnail_url || m.source_image_url })))
+        : Promise.resolve([] as Pick[]);
+      void Promise.all([catalog, designs, mine]).then(
+        ([a, b, c]) => {
+          if (!live) return;
+          const all = [...b, ...c, ...a].filter((p) => p.image && (!q || p.name.toLowerCase().includes(q)));
+          const seen = new Set<string>();
+          setItems(all.filter((p) => {
+            const key = `${p.kind}:${p.id}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }));
+        },
+        fail,
+      );
+    }, query ? 300 : 0);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [source, query, modelId]);
+  }, [pane, query, modelId]);
+
+  const convert = async () => {
+    if (!photo || converting) return;
+    setConverting(true);
+    setConvertError(null);
+    setProgress({ percent: 2, status: t("Uploading photo…") });
+    let createdId: string | null = null;
+    try {
+      const { data } = await authSession();
+      const userId = data.session?.user.id;
+      if (!userId || !supabaseConfigured()) throw new Error(t("Sign in to convert a photo to 3D."));
+      const quota = await fetchGenerationQuota();
+      const provider = quota?.provider ?? "meshy";
+      if (quota && quota.remaining[provider] <= 0) throw new Error(t("No 3D generations left on this account."));
+      const draftName = `${t("From photo")} · ${Date.now()}`;
+      const insert = await supabase().from("user_models").insert({ title: draftName, status: "generating", category: "furniture", source: "photo", provider }).select("id").single();
+      if (insert.error?.code === "PGRST204") {
+        const retry = await supabase().from("user_models").insert({ title: draftName, status: "generating", category: "furniture" }).select("id").single();
+        if (retry.error || !retry.data) throw new Error(retry.error?.message ?? t("Could not save the model."));
+        createdId = retry.data.id as string;
+      } else if (insert.error || !insert.data) {
+        throw new Error(insert.error?.message ?? t("Could not save the model."));
+      } else {
+        createdId = insert.data.id as string;
+      }
+      const photoUrl = await uploadPublicFile(userId, photo, `${createdId}/photo`);
+      const gen = await generateFromPhoto(photo, provider, createdId, (p) => setProgress(p), photoUrl, {
+        category: "furniture", title: draftName, lang: locale === "ar" ? "ar" : "en",
+      });
+      const name = gen.reading?.name.trim() || t("From photo");
+      const { error } = await supabase().from("user_models").update({
+        status: "ready", glb_url: gen.glbUrl, source_glb_url: gen.sourceGlbUrl, components: gen.components,
+        source_image_url: photoUrl, thumbnail_url: photoUrl, title: name, error: null,
+        width_m: gen.reading?.width_m || 1, height_m: gen.reading?.height_m || 0.8, depth_m: gen.reading?.depth_m || 0.8,
+      }).eq("id", createdId);
+      if (error) throw new Error(error.message);
+      onPick({ kind: "user_model", id: createdId, name, bought: false, image: photoUrl });
+      setPane("all");
+      setItems(null);
+    } catch (caught) {
+      if (createdId) void supabase().from("user_models").update({ status: "failed", error: caught instanceof Error ? caught.message : String(caught) }).eq("id", createdId);
+      setConvertError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setConverting(false);
+    }
+  };
 
   return (
-    <div className="mt-6">
-      <h4 className="text-sm font-semibold text-brand-navy">{t("Or choose a model instead of uploading a photo")}</h4>
-      <p className="mt-0.5 text-xs text-slate-500">{t("Its photo and size are already known, so there's nothing to measure or upload.")}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-1.5" role="tablist">
-        {SOURCES.map((s) => (
+    <div className="mb-6">
+      <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+        {(["all", "upload"] as const).map((id) => (
           <button
-            key={s.id}
+            key={id}
             type="button"
             role="tab"
-            aria-selected={source === s.id}
-            onClick={() => {
-              setSource(s.id);
-              setItems(null);
-            }}
-            className={`rounded-full px-3 py-1 text-xs font-medium ${source === s.id ? "bg-brand-navy text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+            aria-selected={pane === id}
+            onClick={() => setPane(id)}
+            className={`rounded-full px-3 py-1 text-xs font-medium ${pane === id ? "bg-brand-navy text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
           >
-            {t(s.label)}
+            {t(id === "all" ? "All models" : "Upload a 2D photo")}
           </button>
         ))}
-        {source === "model" && (
+        {pane === "all" && (
           <label className="relative ms-auto w-full sm:w-48">
             <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden />
             <input
@@ -602,16 +624,35 @@ function ModelChooser({ modelId, picked, onPick }: { modelId: string; picked: Pi
           </label>
         )}
       </div>
-      {items === null ? (
+      {pane === "upload" ? (
+        <div className="mt-3">
+          <p className="mb-3 text-xs text-slate-500">{t("Upload a photo of a piece. It is converted to 3D, then shown with this model.")}</p>
+          <Upload file={photo} onFile={(f) => { setPhoto(f); setConvertError(null); }} />
+          <button
+            type="button"
+            disabled={!photo || converting}
+            onClick={() => void convert()}
+            className="mt-3 inline-flex h-10 items-center gap-2 rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white transition hover:bg-brand-navy-hover disabled:opacity-40"
+          >
+            {converting ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Wand2 className="size-4 text-brand-amber" aria-hidden />}
+            {converting ? t("Converting photo to 3D… {n}%", { n: progress?.percent ?? 0 }) : t("Convert photo to 3D")}
+          </button>
+          {converting && progress?.status && <p className="mt-2 text-xs text-slate-500">{t(progress.status)}</p>}
+          {picked?.kind === "user_model" && pane === "upload" && !converting && (
+            <p className="mt-2 text-xs font-medium text-emerald-700">{t("Ready: “{title}”. Continue to place it.", { title: picked.name })}</p>
+          )}
+          {convertError && <p className="mt-2 text-xs text-red-700">{convertError}</p>}
+        </div>
+      ) : items === null ? (
         <LoaderCircle className="mt-3 size-5 animate-spin text-slate-400" aria-label={t("Loading…")} />
       ) : !items.length ? (
-        <p className="mt-3 text-xs text-slate-500">{t(source === "model" ? "No models match." : "No models with a photo and size yet.")}</p>
+        <p className="mt-3 text-xs text-slate-500">{t("No models match.")}</p>
       ) : (
         <div role="radiogroup" className="mt-3 grid max-h-64 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
           {items.map((p) => {
             const on = picked?.kind === p.kind && picked.id === p.id;
             return (
-              <button key={p.id} type="button" role="radio" aria-checked={on} onClick={() => onPick(p)} className={`overflow-hidden rounded-xl border text-start transition ${on ? "border-brand-amber ring-2 ring-brand-amber/30" : "border-slate-200 hover:border-slate-300"}`}>
+              <button key={`${p.kind}:${p.id}`} type="button" role="radio" aria-checked={on} onClick={() => onPick(p)} className={`overflow-hidden rounded-xl border text-start transition ${on ? "border-brand-amber ring-2 ring-brand-amber/30" : "border-slate-200 hover:border-slate-300"}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p.image!} alt="" loading="lazy" className="aspect-square w-full bg-slate-50 object-cover" />
                 <span className="block truncate px-2 py-1.5 text-xs font-medium text-brand-navy">{p.name || t("Model")}</span>

@@ -182,10 +182,13 @@ export function FurnitureGenerator() {
       const { data } = await authSession();
       const owner = data.session?.user.id;
       if (!owner) throw new Error(t("Sign in again."));
+      const name = title.trim() || spec.title;
+      const twins = await supabase().from("models").select("id").eq("vendor_id", owner).ilike("title", name).neq("status", "failed").limit(1);
+      if (twins.data?.[0]) throw new Error(t("You already have a model named “{title}”. Open it from My models.", { title: name }));
       const row = await supabase()
         .from("models")
         .insert({
-          vendor_id: owner, title: title.trim() || spec.title, description: `<p>${escapeHtml(description.trim())}</p>`,
+          vendor_id: owner, title: name, description: `<p>${escapeHtml(description.trim())}</p>`,
           width_m: spec.width_m, height_m: spec.height_m, depth_m: spec.depth_m,
           category: spec.kind === "dining_table" ? "table" : "furniture", source: "upload", provider: "sol", status: "generating",
         })

@@ -11,9 +11,9 @@ test("carpets skip the position step; furniture and wall paint ask for it", () =
 });
 
 test("a picked cart / bought item skips size and photo; only furniture asks for the position", () => {
-  assert.deepEqual(stepsFor("furniture", { modelSizeMissing: false }), ["type", "position", "variations"]);
-  assert.deepEqual(stepsFor("carpet", { modelSizeMissing: false }), ["type", "variations"]);
-  assert.deepEqual(stepsFor("wall_paint", { modelSizeMissing: true }), ["type", "dimensions", "variations"]);
+  assert.deepEqual(stepsFor("furniture", { modelSizeMissing: false }), ["dimensions", "position", "variations"]);
+  assert.deepEqual(stepsFor("carpet", { modelSizeMissing: false }), ["dimensions", "variations"]);
+  assert.deepEqual(stepsFor("wall_paint", { modelSizeMissing: true }), ["dimensions", "variations"]);
 });
 
 test("dimensions convert to centimetres", () => {

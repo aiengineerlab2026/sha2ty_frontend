@@ -5,6 +5,7 @@ import { Box, Loader2, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { uploadPublicFile } from "@/lib/vendor/storage";
 import { useLocale, useT } from "@/lib/i18n";
+import { uniqueByOwnerTitle } from "@/lib/models/unique";
 
 type Kind = "vendor" | "platform" | "customer";
 type Row = {
@@ -102,7 +103,7 @@ export function AdminModels({ call }: { call: Call }) {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (rows ?? []).filter((r) => (kind === "bare" ? !pictureOf(r) : Boolean(pictureOf(r)) && (kind === "all" || r.kind === kind)) && (!q || [r.title, r.owner.name, r.owner.email, r.category].some((x) => x?.toLowerCase().includes(q))));
+    return uniqueByOwnerTitle((rows ?? []).filter((r) => (kind === "bare" ? !pictureOf(r) : Boolean(pictureOf(r)) && (kind === "all" || r.kind === kind)) && (!q || [r.title, r.owner.name, r.owner.email, r.category].some((x) => x?.toLowerCase().includes(q)))));
   }, [rows, kind, query]);
   const count = (k: Kind | "all" | "bare") => (rows ?? []).filter((r) => (k === "bare" ? !pictureOf(r) : Boolean(pictureOf(r)) && (k === "all" || r.kind === k))).length;
   const date = new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", { dateStyle: "medium" });

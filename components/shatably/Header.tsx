@@ -5,15 +5,13 @@ import { setLocale, useLocale, useT } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Check, ChevronDown, LogOut, Menu, PackageCheck, Shapes } from "lucide-react";
+import { Box, Check, ChevronDown, LogOut, Menu, PackageCheck, Settings, Shapes, ShoppingCart } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { getUser, isAdmin, logout, onAuthChange, type AuthUser } from "@/lib/auth/client";
 import { supabase } from "@/lib/supabase/client";
 import type { VendorProfile } from "@/lib/vendor/types";
 import { Logo, LogoMark } from "./Logo";
 import { AppDownloadDialog } from "@/components/home/AppDownload";
-import { CartMenu } from "./CartMenu";
-import { NotificationBell } from "@/components/tasks/NotificationBell";
 
 type NavItem = { href: string; label: string };
 
@@ -22,20 +20,17 @@ const GET_APP = "#get-app";
 /** Opens the Add room collection dialog on the collections page. */
 export const ADD_ROOM = "/collections?add=1";
 
-/** Guests and customers: the catalogue, the plan builder and their requests. */
+/** Guests and customers: the catalogue and the plan builder. */
 const CATALOG_NAV: NavItem[] = [
   { href: "/catalog/models", label: "Models" },
   { href: "/collections", label: "Room collections" },
   ...(CARPETS_ENABLED ? [{ href: "/catalog/carpets", label: "Carpets" }] : []),
   ...(WINDOWS_ENABLED ? [{ href: "/catalog/windows", label: "Windows" }] : []),
-  { href: "/tasks", label: "Requests" },
   { href: GET_APP, label: "Get the app" },
 ];
 
-/** Vendors: the requests they bid on and their own studio, with the catalogue to browse. */
+/** Vendors: the catalogue to browse (My models and Settings live under the account name). */
 const VENDOR_NAV: NavItem[] = [
-  { href: "/vendor/tasks", label: "Customer requests" },
-  { href: "/vendor", label: "My models" },
   { href: "/catalog/models", label: "Catalogue" },
   { href: "/collections", label: "Room collections" },
   { href: GET_APP, label: "Get the app" },
@@ -44,7 +39,6 @@ const VENDOR_NAV: NavItem[] = [
 /** Admins: one bar on every page (the console included), with adding a room a click away. */
 const ADMIN_NAV: NavItem[] = [
   { href: "/admin", label: "Admin" },
-  { href: "/admin/requests", label: "Requests" },
   { href: "/admin/complaints", label: "Complains" },
   { href: "/admin/vendors/new", label: "Add vendor" },
   { href: "/admin/fabrics", label: "Fabrics" },
@@ -79,9 +73,8 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
     };
   }, [user]);
   const isVendor = Boolean(user && vendorOf === user.id);
-  // Requests are a signed-in feature: guests do not see the link (the page itself asks them to log in).
   const [admin, setAdmin] = useState(false);
-  const nav = admin ? ADMIN_NAV : isVendor ? VENDOR_NAV : CATALOG_NAV.filter((item) => user || item.href !== "/tasks");
+  const nav = admin ? ADMIN_NAV : isVendor ? VENDOR_NAV : CATALOG_NAV;
   // Log in / sign up come back to this page afterwards (the listing or design the visitor was on).
   const here = pathname && !pathname.startsWith("/vendor/") && pathname !== "/" ? `?next=${encodeURIComponent(pathname)}` : "";
   const current = activeHref(pathname, nav);
@@ -148,7 +141,7 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
         {/* overflow-x-clip: the hidden copy of the links that is measured never widens the page (right-to-left it stuck
             out past the left edge, so phones could scroll sideways). */}
         <nav ref={navRef} className="relative flex h-full min-w-9 flex-1 items-center gap-4 overflow-x-clip xl:gap-6" aria-label={t("Main")}>
-          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user || admin)} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} who={user ? { name: accountName(user), email: user.email } : null} account={isVendor || admin ? [] : [{ href: "/designs", label: "My designs" }, { href: "/orders", label: "Bought items" }]} onSignOut={() => void signOut()} />}
+          {(actions || !fits || narrow) && <MobileNav nav={nav} current={current} signedIn={Boolean(user || admin)} wideOnly={Boolean(actions)} onGetApp={() => setGetApp(true)} who={user ? { name: accountName(user), email: user.email } : null} account={[]} onSignOut={() => void signOut()} />}
           {/* Kept laid out when hidden (invisible): its natural width is what is measured. */}
           <ul ref={linksRef} aria-hidden={!actions && !fits ? true : undefined} className={`h-full shrink-0 items-center gap-1 whitespace-nowrap ${showLinks}`}>
             {nav.map((item) => {
@@ -181,38 +174,9 @@ export function Header({ actions }: { vendor?: VendorProfile | null; actions?: R
 
         <div className="flex shrink-0 items-center gap-1 text-sm sm:gap-2">
           <LanguageSwitch />
-          {user && <NotificationBell me={user.id} />}
-          {user && !isVendor && !admin && (
-            <Link
-              href="/designs"
-              title={t("My designs")}
-              className={`max-sm:hidden inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy`}
-            >
-              <Shapes className="size-4" aria-hidden />
-              <span className="sr-only 2xl:not-sr-only">{t("My designs")}</span>
-            </Link>
-          )}
-          {!isVendor && !admin && <CartMenu />}
           {user || admin ? (
             <>
-              {!isVendor && !admin && <Link
-                href="/orders"
-                title={t("Bought items")}
-                className="max-sm:hidden inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-brand-navy"
-              >
-                <PackageCheck className="size-4" aria-hidden />
-                <span className="sr-only 2xl:not-sr-only">{t("Bought items")}</span>
-              </Link>}
-              {user && <SignedIn who={{ name: accountName(user), email: user.email }} />}
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                title={user?.email}
-                className="max-sm:hidden inline-flex h-9 items-center gap-1.5 rounded-lg px-3 font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-red-600"
-              >
-                <LogOut className="size-4" aria-hidden />
-                <span className="hidden sm:inline">{t("Sign out")}</span>
-              </button>
+              {user && <SignedIn who={{ name: accountName(user), email: user.email }} shopper={!isVendor && !admin} modelsHref={isVendor || admin ? "/vendor" : "/designs"} onSignOut={() => void signOut()} />}
             </>
           ) : (
             <>
@@ -257,20 +221,43 @@ function accountName(user: AuthUser): string {
   return full || name || user.email?.split("@")[0] || "";
 }
 
-/** Name and email beside Sign out. Hidden on phones, where the menu carries the same lines. */
-function SignedIn({ who }: { who: { name: string; email?: string } }) {
+/** Name and email: opens My models, Settings and sign out. Hidden on phones, where the menu carries the same lines. */
+function SignedIn({ who, modelsHref, shopper, onSignOut }: { who: { name: string; email?: string }; modelsHref: string; shopper?: boolean; onSignOut: () => void }) {
+  const t = useT();
+  const rtl = useLocale() === "ar";
   if (!who.name && !who.email) return null;
   const initial = (who.name || who.email || "·").slice(0, 1).toUpperCase();
+  const item = "cursor-pointer gap-2.5 rounded-md px-2 py-2";
   return (
-    <span className="hidden min-w-0 items-center gap-2 sm:flex" title={who.email}>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-navy text-xs font-semibold text-white" aria-hidden>
-        {initial}
-      </span>
-      <span className="flex min-w-0 max-w-36 flex-col leading-tight">
-        {who.name && <span className="truncate text-sm font-semibold text-brand-navy">{who.name}</span>}
-        {who.email && <span className="truncate text-[11px] font-normal text-slate-500">{who.email}</span>}
-      </span>
-    </span>
+    <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" title={who.email} className="hidden min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 sm:flex transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-amber/40 data-[state=open]:bg-slate-50">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-navy text-xs font-semibold text-white" aria-hidden>
+            {initial}
+          </span>
+          <span className="flex min-w-0 max-w-36 flex-col text-start leading-tight">
+            {who.name && <span className="truncate text-sm font-semibold text-brand-navy">{who.name}</span>}
+            {who.email && <span className="truncate text-[11px] font-normal text-slate-500">{who.email}</span>}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 text-slate-400" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} collisionPadding={8} className="w-60 p-1.5">
+        <DropdownMenuItem asChild className={item}><Link href={modelsHref}><Box className="size-4 text-slate-500" aria-hidden />{t("My models")}</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild className={item}><Link href="/vendor/settings"><Settings className="size-4 text-slate-500" aria-hidden />{t("Settings")}</Link></DropdownMenuItem>
+        {shopper && (
+          <>
+            <DropdownMenuItem asChild className={item}><Link href="/designs"><Shapes className="size-4 text-slate-500" aria-hidden />{t("My designs")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={item}><Link href="/cart"><ShoppingCart className="size-4 text-slate-500" aria-hidden />{t("Cart")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={item}><Link href="/orders"><PackageCheck className="size-4 text-slate-500" aria-hidden />{t("Bought items")}</Link></DropdownMenuItem>
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className={`${item} text-red-600`} onSelect={onSignOut}>
+          <LogOut className="size-4" aria-hidden />{t("Sign out")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -457,13 +444,14 @@ export function AccountMenu() {
               {user.email && <span className="block truncate text-xs text-slate-500">{user.email}</span>}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild className={item}><Link href="/designs"><Box className="size-4 text-slate-500" aria-hidden />{t("My models")}</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild className={item}><Link href="/vendor/settings"><Settings className="size-4 text-slate-500" aria-hidden />{t("Settings")}</Link></DropdownMenuItem>
             <DropdownMenuItem asChild className={item}><Link href="/designs"><Shapes className="size-4 text-slate-500" aria-hidden />{t("My designs")}</Link></DropdownMenuItem>
             <DropdownMenuItem asChild className={item}><Link href="/orders"><PackageCheck className="size-4 text-slate-500" aria-hidden />{t("Bought items")}</Link></DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         )}
         <DropdownMenuItem asChild className={item}><Link href="/catalog/models">{t("Models")}</Link></DropdownMenuItem>
-        {user && <DropdownMenuItem asChild className={item}><Link href="/tasks">{t("Requests")}</Link></DropdownMenuItem>}
         <DropdownMenuSeparator />
         {user ? (
           <DropdownMenuItem

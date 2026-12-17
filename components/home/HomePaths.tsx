@@ -7,7 +7,6 @@ import { useT } from "@/lib/i18n";
 import { BROWSE_TYPES, filterRows, pieceFacts, type Piece } from "@/lib/collections/browse";
 import { furnitureType } from "@/lib/plan/categories";
 import type { CatalogModel } from "@/lib/plan/types";
-import { RequestCustomLink } from "@/components/tasks/CustomRequest";
 
 const forward = "size-[18px] shrink-0 ltr:rotate-180"; // an arrow pointing the way the page reads
 
@@ -129,10 +128,10 @@ export function CategorySidebar({ pieces, type, onType }: { pieces: Piece[]; typ
       </nav>
       <div className="hidden flex-col gap-2.5 rounded-[18px] border border-dashed border-[#d8dce3] bg-white p-[18px] lg:flex">
         <span className="text-[15px] font-semibold">{t("Can’t find what you want?")}</span>
-        <span className="text-sm leading-relaxed text-slate-500">{t("Describe the piece and let makers send their offers.")}</span>
-        <RequestCustomLink type={type?.startsWith("rooms") ? null : type} className="flex items-center gap-1.5 text-sm font-semibold text-[#B45309] hover:underline">
-          {t("Request it custom-made")}
-        </RequestCustomLink>
+        <span className="text-sm leading-relaxed text-slate-500">{t("Upload a photo of your piece to see it in 3D.")}</span>
+        <Link href="/vendor/new" className="flex items-center gap-1.5 text-sm font-semibold text-[#B45309] hover:underline">
+          {t("Upload your custom item")}
+        </Link>
       </div>
       </div>
     </aside>
