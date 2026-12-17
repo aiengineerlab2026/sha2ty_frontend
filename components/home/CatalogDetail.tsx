@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Box, Check, Images, Info, Paintbrush, PencilRuler, Share, ShoppingCart } from "lucide-react";
+import { ArrowLeft, Box, Check, Images, Info, Paintbrush, Share, ShoppingCart } from "lucide-react";
 import { addToCart, type CartLine } from "@/lib/cart";
 import { Header } from "@/components/shatably/Header";
 import { safeHtml } from "@/components/plan/ModelDetails";
@@ -23,8 +23,6 @@ import { ImageCarousel } from "@/components/shatably/ImageCarousel";
 import { Reviews } from "@/components/shatably/Reviews";
 import { useVariantUrls } from "@/lib/catalog/variants";
 import { MatchButton } from "@/components/match/MatchWizard";
-import { RequestCustomLink } from "@/components/tasks/CustomRequest";
-import { furnitureType } from "@/lib/plan/categories";
 import { cm } from "@/lib/designs/resize";
 
 export type CatalogKind = "models" | "paints" | "carpets" | "windows";
@@ -149,7 +147,6 @@ function ModelView({ model, signedIn, reviews }: { model: CatalogModel; signedIn
       tagHref={model.company_id && model.company_id !== "unknown" ? `/vendors/${model.company_id}` : undefined}
       tagPlace={model.company_location}
       note={model.glb_url ? t("Customising lets you change the size, the wood and fabric of each part, and the parts this vendor allows. Nothing is ordered: your request goes to vendors, they send offers, and you choose one.") : undefined}
-      custom={<RequestCustomLink type={furnitureType(model)} size={model} className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-brand-navy hover:underline" />}
       price={model.price == null ? null : formatPrice(model.price, model.price_unit ?? "item")}
       title={model.title}
       cart={line("model", model.id, model.title, model.price, model.price_unit ?? "item", model.width_m && model.depth_m ? model.width_m * model.depth_m : null)}
@@ -256,7 +253,7 @@ function CutoutMedia({ kind, id, image, name }: { kind: "carpet" | "window"; id:
   return <ImageCarousel images={[image, ...variants]} alt={name} className="aspect-4/3" checker />;
 }
 
-/** The product page's layout (models, finishes, room collections): picture and details, then how it works and reviews. */
+/** The product page's layout (models, finishes, room collections): picture and details, then reviews. */
 export function Layout({
   media,
   tag,
@@ -270,7 +267,6 @@ export function Layout({
   primary,
   secondaryCart,
   note,
-  custom,
   reviews,
   children,
 }: {
@@ -281,8 +277,6 @@ export function Layout({
   tagPlace?: string;
   /** Under the main action: what customising changes. */
   note?: string;
-  /** "Need something different?": the custom request link. */
-  custom?: ReactNode;
   /** Kept for callers; the plan builder link is the same for guests and members. */
   signedIn?: boolean;
   media: ReactNode;
@@ -304,7 +298,7 @@ export function Layout({
   const t = useT();
   return (
     // Two rows of equal-height cards on wide screens: the picture beside the details (the main action at the bottom of
-    // its column), then how it works beside the reviews. Narrow screens: one column, the page scrolls.
+    // its column), then reviews. Narrow screens: one column, the page scrolls.
     <>
     <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-stretch">
       <div className="min-w-0">{media}</div>
@@ -347,54 +341,13 @@ export function Layout({
       </section>
     </div>
 
-    <div className="mt-6 grid gap-6 lg:grid-cols-2 lg:items-stretch">
-      {primary && (
-        <section className="flex flex-col gap-[18px] rounded-[22px] border border-[#e8eaee] bg-white p-6" aria-labelledby="how-it-works">
-          <h2 id="how-it-works" className="text-[22px] font-bold text-[#111827]">{t("How it works")}</h2>
-          <StepsGrid />
-          {custom && (
-            <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-2xl border border-dashed border-[#d8dce3] bg-white px-[18px] py-3.5">
-              <span className="flex items-center gap-2.5 text-[15px] text-gray-700">
-                <PencilRuler className="size-5 text-[#B45309]" aria-hidden />
-                {t("Need something different?")}
-              </span>
-              {custom}
-            </div>
-          )}
-        </section>
-      )}
-      <div className={primary ? "" : "lg:col-span-2"}>{reviews}</div>
-    </div>
+    {reviews ? <div className="mt-6">{reviews}</div> : null}
     </>
   );
 }
 
 export const OVER_TAB = (on: boolean) =>
   `flex h-10 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[13px] font-medium transition ${on ? "bg-brand-navy text-white" : "text-[#111827] hover:bg-slate-100"}`;
-
-/** How made-to-order works: four tiles, the first (where the customer starts) in amber. */
-function StepsGrid() {
-  const t = useT();
-  const steps: [string, string][] = [
-    ["Customise", "Change size, wood and fabric in 3D"],
-    ["Publish a request", "Your design goes to vendors"],
-    ["Receive bids", "Vendors send price and timing"],
-    ["Choose a vendor", "Nothing is ordered until you pick"],
-  ];
-  return (
-    <ol className="grid gap-3 sm:grid-cols-2">
-      {steps.map(([title, text], i) => (
-        <li key={title} className={`flex items-start gap-3 rounded-2xl p-4 ${i === 0 ? "bg-[#FFF9EF]" : "bg-[#f7f8fa]"}`}>
-          <span className={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${i === 0 ? "bg-brand-amber text-brand-navy" : "border border-[#d8dce3] bg-white text-gray-700"}`}>{i + 1}</span>
-          <span className="flex flex-col gap-0.5">
-            <span className="text-base font-semibold text-[#111827]">{t(title)}</span>
-            <span className="text-sm text-gray-500">{t(text)}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 /** Share the piece: the phone's share sheet, or the link copied where there is none. */
 export function ShareButton({ title }: { title: string }) {

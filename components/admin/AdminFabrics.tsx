@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ImagePicker } from "@/components/vendor/ImagePicker";
 import { CURRENCY, formatPrice } from "@/lib/plan/pricing";
-import type { AdminCall } from "@/components/admin/AdminConsole";
+import { AdminGate, type AdminCall } from "@/components/admin/AdminConsole";
 import { shopUrl } from "@/lib/designs/fabric";
 
 type Fabric = {
@@ -19,6 +19,10 @@ type Fabric = {
   description: string | null;
   product_url?: string | null;
 };
+
+export function AdminFabricsPage() {
+  return <AdminGate>{(call) => <AdminFabrics call={call} />}</AdminGate>;
+}
 
 /** Admin catalogue fabrics customers pick before uploading their own (backend/app/api/admin_fabrics.py). */
 export function AdminFabrics({ call }: { call: AdminCall }) {

@@ -59,7 +59,7 @@ export function PathsHero({ pieces }: { pieces: CatalogModel[] }) {
         <div className="flex flex-col gap-[18px] rounded-[28px] bg-brand-navy p-6 sm:p-7">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-2xl font-bold text-white sm:text-[28px]">{t("Order custom-made furniture")}</h2>
+              <h2 className="text-2xl font-bold text-white sm:text-[28px]">{t("Design custom-made furniture")}</h2>
               <p className="mt-2 text-[15px] leading-relaxed text-slate-300">{t("Describe the piece you want; makers send offers and you choose one.")}</p>
             </div>
             <span className="flex size-[52px] shrink-0 items-center justify-center rounded-2xl bg-white/10 text-brand-amber"><PencilRuler className="size-5" aria-hidden /></span>

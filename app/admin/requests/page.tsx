@@ -1,5 +1,5 @@
-import { AdminCustomerRequests } from "@/components/admin/AdminConsole";
+import { redirect } from "next/navigation";
 
 export default function AdminRequestsPage() {
-  return <AdminCustomerRequests />;
+  redirect("/admin");
 }

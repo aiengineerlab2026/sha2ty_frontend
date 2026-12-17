@@ -261,7 +261,7 @@ export function HomePage({ only }: { only?: CatalogKind } = {}) {
 
         {
           <>
-            {!only && vendor && <div className="mt-6"><VendorRequestsPanel /></div>}
+            {!only && vendor && !admin && <div className="mt-6"><VendorRequestsPanel /></div>}
             {!only && signedIn && <MyCustomisedRow grid={grid} />}
             {!only && signedIn && <MyUploadedRow grid={grid} />}
             {!only && (

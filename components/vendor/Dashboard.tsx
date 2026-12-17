@@ -1,6 +1,6 @@
 "use client";
 
-import { authSession } from "@/lib/auth/client";
+import { authSession, isAdmin } from "@/lib/auth/client";
 import { useT } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -18,6 +18,10 @@ export function Dashboard() {
   const [models, setModels] = useState<CatalogModel[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    void isAdmin().then(setAdmin);
+  }, []);
 
   const load = async () => {
     if (!supabaseConfigured()) {
@@ -102,7 +106,7 @@ export function Dashboard() {
             <Link href="/vendor/new">{t("Add model")}</Link>
           </Button>
         </div>
-        <div className="mb-6"><VendorRequestsPanel /></div>
+        {!admin && <div className="mb-6"><VendorRequestsPanel /></div>}
         {error && <p className="mb-4 text-sm text-red-700">{error}</p>}
         {loading ? (
           <p className="text-sm text-slate-500">{t("Loading…")}</p>
