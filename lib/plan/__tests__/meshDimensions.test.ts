@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BoxGeometry, Group, Matrix4, Mesh, Vector3 } from "three";
-import { meshBox, meshByKey, meshCm, meshKey, meshPlace, sizeAsFurniture } from "../meshDimensions";
+import { meshBox, meshByKey, meshCm, meshKey, meshPlace, sizeAsFurniture, sizeText } from "../meshDimensions";
 
 const cm = (mesh: Mesh, frame: Matrix4, rest?: Parameters<typeof meshPlace>[2]) =>
   meshBox(mesh, meshPlace(mesh, frame, rest).still).getSize(new Vector3()).toArray().map(meshCm);
@@ -63,4 +63,10 @@ test("the selected mesh is found again in a rebuilt copy, also among meshes of o
   assert.equal(meshByKey(copy, key), copy.children[0].children[1]);
   assert.equal(meshByKey(copy, "gone#0"), null);
   assert.equal(meshKey(copy, other), null);
+});
+
+test("a size reads in centimetres or inches", () => {
+  assert.equal(sizeText(2.24, "cm"), "224");
+  assert.equal(sizeText(0.018, "cm", true), "1.8");
+  assert.equal(sizeText(2.24, "in"), "88.2");
 });

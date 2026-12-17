@@ -10,6 +10,7 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { Box } from "lucide-react";
 import { FurnitureObject } from "@/components/plan/FurnitureObject";
 import { ALL_AXES, type SizeAxes } from "@/components/three/MeshDimensions";
+import { SizeBar } from "@/components/three/SizeBar";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
@@ -20,7 +21,8 @@ import { GALLERY, galleryFloorTexture } from "@/lib/plan/roomMaterials";
 import { assetUrl } from "@/lib/api";
 import { Rug } from "@/components/plan/FloorPlanViewer";
 import type { PlacedRug } from "@/lib/plan/types";
-import { normalizeModel } from "@/lib/plan/modelNormalization";
+import { sizeText, type SizeUnit } from "@/lib/plan/meshDimensions";
+import { normalizeModel, type Dimensions } from "@/lib/plan/modelNormalization";
 import { applyPoses, assembliesOf, prepare, replayEdits } from "@/components/vendor/ModelViewer";
 import type { PlacedItem } from "@/lib/plan/types";
 import type { SceneItem } from "@/lib/collections/scene";
@@ -103,21 +105,16 @@ function View({ from, top = false }: { from: [number, number, number]; top?: boo
   return null;
 }
 
-const AXIS: { id: keyof SizeAxes; label: string }[] = [
-  { id: "width", label: "Width" },
-  { id: "depth", label: "Depth" },
-  { id: "height", label: "Height" },
-];
-
 /** One piece alone, at the origin, its sizes on it (cm). */
-function Alone({ item, unit, axes, onPart }: { item: SceneItem; unit?: string; axes?: SizeAxes; onPart: (on: boolean) => void }) {
+function Alone({ item, sizes, unit, axes, onPart, onWhole }: { item: SceneItem; sizes: boolean; unit: SizeUnit; axes: SizeAxes; onPart: (size: Dimensions | null) => void; onWhole: (size: Dimensions) => void }) {
   const placed = useMemo(() => ({ ...item, title: item.title ?? "", company: "", x: 0, y: 0, z: 0, rotation_y: 0, warnings: [] }) as unknown as PlacedItem, [item]);
+  const t = useT();
   return (
     <>
       <ZoomLimit>
         <Bounds fit clip observe margin={2}>
           <View from={[2.6, 1.9, 2.6]} />
-          <FurnitureObject item={placed} selected={false} sizesIn={unit} measure={Boolean(unit)} measureTint="#e11d48" sizeAxes={axes} onMeasuredMesh={onPart} onSelect={none} />
+          <FurnitureObject item={placed} selected={false} sizesIn={sizes ? t("cm") : undefined} measure={sizes} measureTint="#e11d48" sizeAxes={axes} sizeUnit={unit} onMeasuredMesh={onPart} onNormalized={(report) => onWhole(report.finalSize)} onSelect={none} />
         </Bounds>
       </ZoomLimit>
       <ContactShadows position={[0, 0.002, 0]} scale={6} blur={2.2} far={2} opacity={0.4} color="#2D2014" />
@@ -138,7 +135,10 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
   const [top, setTop] = useState(false);
   const [sizes, setSizes] = useState(false); // the piece alone: its width, depth and height on it, when ticked
   const [axes, setAxes] = useState<SizeAxes>(ALL_AXES);
-  const [part, setPart] = useState(false); // ... or one of its parts', when one was clicked
+  const [unit, setUnit] = useState<SizeUnit>("cm");
+  const [part, setPart] = useState<Dimensions | null>(null); // ... or one of its parts', when one was clicked
+  const [real, setReal] = useState<{ id: string; size: Dimensions } | null>(null); // the piece as drawn, once loaded
+  const whole = !alone ? null : real?.id === alone.instanceId ? real.size : { width: alone.width_m, height: alone.height_m, depth: alone.depth_m };
   const floors = useMemo(() => (geometry.rooms ?? []).filter((r) => (r.polygon?.length ?? 0) >= 3).map((r) => new Shape(r.polygon!.map(([x, z]) => ({ x, y: z }) as never))), [geometry]);
   // The plan's centre and size: which side each wall faces, and where the furniture's shadows fall.
   const { center, size } = useMemo(() => {
@@ -153,31 +153,13 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
       <div className="relative min-h-0 flex-1">
       {alone ? (
         <p className="pointer-events-none absolute bottom-3 start-3 max-w-[calc(100%-11rem)] truncate rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
-          <span dir="auto">{alone.title}</span>{sizes && !part && <> · {t("Width")} {Math.round(alone.width_m * 100)} × {t("Depth")} {Math.round(alone.depth_m * 100)} × {t("Height")} {Math.round(alone.height_m * 100)} {t("cm")}</>}
+          <span dir="auto">{alone.title}</span>{whole && !part && <> · {t("Width")} {sizeText(whole.width, unit)} × {t("Depth")} {sizeText(whole.depth, unit)} × {t("Height")} {sizeText(whole.height, unit)} {t(unit)}</>}
         </p>
       ) : null}
       {alone && (
-        <div className={`absolute end-3 z-10 flex max-w-[min(100%-1.5rem,22rem)] flex-col items-end gap-1.5 ${compact ? "top-3" : "top-[4.5rem] sm:top-3"}`}>
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {sizes && (
-              <div role="group" aria-label={t("Show dimensions")} className="flex gap-0.5 rounded-full bg-white/95 p-0.5 shadow-sm ring-1 ring-slate-200">
-                {AXIS.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={axes[id]}
-                    title={t(axes[id] ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
-                    onClick={() => setAxes((now) => ({ ...now, [id]: !now[id] }))}
-                    className={`h-8 rounded-full px-2.5 text-[11px] font-semibold transition ${axes[id] ? "bg-brand-navy text-white" : "text-slate-500 hover:text-brand-navy"}`}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            )}
-            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white/95 px-3 text-sm font-semibold text-brand-navy shadow-sm ring-1 ring-slate-200">
-              <input type="checkbox" checked={sizes} onChange={(e) => setSizes(e.target.checked)} className="size-4 accent-brand-navy" /> {t("Show dimensions")}
-            </label>
+        <div className={`pointer-events-none absolute inset-x-3 z-10 flex flex-col items-center gap-1.5 ${compact ? "top-3" : "top-[4.5rem]"}`}>
+          <div className="pointer-events-auto max-w-full">
+            <SizeBar on={sizes} onToggle={() => setSizes((on) => !on)} axes={axes} onAxes={setAxes} unit={unit} onUnit={setUnit} size={part ?? whole} fine={Boolean(part)} />
           </div>
           {sizes && (
             <p className="rounded-full bg-white/90 px-3 py-1.5 text-xs font-medium leading-snug text-slate-600 shadow-sm ring-1 ring-slate-200">
@@ -193,7 +175,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         <directionalLight position={alone ? [4, 6, 3] : [center[0] + 6, 10, center[1] + 4]} intensity={(alone ? 0.8 : 0.75) * Math.PI} castShadow />
         {alone ? (
           <Suspense key={alone.instanceId} fallback={<Placeholder item={{ ...alone, x: 0, y: 0, z: 0, rotation_y: 0 }} />}>
-            <Alone item={alone} unit={sizes ? t("cm") : undefined} axes={axes} onPart={setPart} />
+            <Alone item={alone} sizes={sizes} unit={unit} axes={axes} onPart={setPart} onWhole={(size) => setReal({ id: alone.instanceId, size })} />
           </Suspense>
         ) : (
         <ZoomLimit key="room">

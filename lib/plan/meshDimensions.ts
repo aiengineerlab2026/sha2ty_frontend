@@ -49,6 +49,12 @@ export function meshBox(mesh: Mesh, still: Matrix4): Box3 {
 /** Metres as centimetres, to the millimetre: 0.018 → "1.8", 0.4 → "40". */
 export const meshCm = (metres: number) => String(Math.round(metres * 1000) / 10);
 
+export type SizeUnit = "cm" | "in";
+
+/** Metres as a number in `unit`: centimetres whole (`fine`: to the millimetre), inches to a tenth. */
+export const sizeText = (metres: number, unit: SizeUnit, fine = false) =>
+  unit === "in" ? (metres / 0.0254).toFixed(1) : fine ? meshCm(metres) : String(Math.round(metres * 100));
+
 /** Width along X, height along Y (up), depth along Z. Y is never depth: that line would sit on height. */
 export function sizeAsFurniture(size: { x: number; y: number; z: number }): Dimensions {
   return { width: Math.abs(size.x), height: Math.abs(size.y), depth: Math.abs(size.z) };

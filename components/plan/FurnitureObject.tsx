@@ -8,7 +8,7 @@ import { choosePart } from "@/lib/vendor/parts3d";
 import { Edges, useGLTF } from "@react-three/drei";
 import { DimensionLabels, MeshDimensions, type SizeAxes } from "@/components/three/MeshDimensions";
 import { dragged } from "@/components/three/OrbitControls";
-import { meshByKey, meshKey } from "@/lib/plan/meshDimensions";
+import { meshByKey, meshKey, type SizeUnit } from "@/lib/plan/meshDimensions";
 import { alignLike, normalizeModel, type Dimensions, type NormalizationReport } from "@/lib/plan/modelNormalization";
 import type { PlacedItem } from "@/lib/plan/types";
 import type { PartInfo } from "@/lib/vendor/parts";
@@ -49,6 +49,7 @@ export function FurnitureObject({
   sizesIn,
   measure = false,
   onMeasuredMesh,
+  sizeUnit,
   onSelect,
   onNormalized,
   onParts,
@@ -74,8 +75,10 @@ export function FurnitureObject({
   /** A click on one mesh of the model lights it and shows its own size instead; on it again, or off it, the whole
    * model's size is back. (In edit mode the selected part's size shows without it.) */
   measure?: boolean;
-  /** Whether one mesh's size is shown now. */
-  onMeasuredMesh?: (on: boolean) => void;
+  /** The size (metres) of the one mesh measured now; null: none, the whole model's is shown. */
+  onMeasuredMesh?: (size: Dimensions | null) => void;
+  /** The sizes' unit (cm when unset). */
+  sizeUnit?: SizeUnit;
   onSelect: () => void;
   onNormalized?: (report: NormalizationReport) => void;
   onParts?: (id: string, parts: PartInfo[], separated: boolean) => void;
@@ -203,10 +206,6 @@ export function FurnitureObject({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- slotRev: preparing the model may add meshes to it
   const clicked = useMemo(() => (measure && !editing && meshAt ? meshByKey(object, meshAt) : null), [measure, editing, meshAt, object, slotRev]);
   const sizedMesh = editing ? picked : clicked;
-  useEffect(() => {
-    onMeasuredMesh?.(Boolean(clicked));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- told when it changes, not when the callback does
-  }, [Boolean(clicked)]);
 
   const size = report.finalSize;
   return (
@@ -271,8 +270,8 @@ export function FurnitureObject({
         ) : null}
         {/* One mesh's size, or the whole model's: never both. */}
         {sizedMesh && (editing ? showPartSizes : true)
-          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={sizeAxes} tint={measureTint} />
-          : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} axes={sizeAxes} />}
+          ? <MeshDimensions mesh={sizedMesh} rest={restOf(sizedMesh)} highlight={!editing} axes={sizeAxes} unit={sizeUnit} onSize={onMeasuredMesh} tint={measureTint} />
+          : !editing && (sizesIn || (DEV && showDimensions)) && <DimensionLabels size={item.size ?? size} cm={sizesIn} axes={sizeAxes} unit={sizeUnit} />}
       </group>
     </group>
   );

@@ -687,6 +687,7 @@ export const AR: Record<string, string> = {
   "Real height one image tile covers, in centimetres": "الارتفاع الحقيقي الذي تغطيه بلاطة الصورة، بالسنتيمتر",
   "Choose a texture image and a tile width and height above 0 cm.": "اختر صورة خامة وعرضًا وارتفاعًا للبلاطة أكبر من 0 سم.",
   cm: "سم",
+  in: "بوصة",
   Piece: "قطعة",
   Preview: "معاينة",
   "Add to catalogue": "أضف إلى الكتالوج",

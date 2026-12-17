@@ -5,7 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import { MeshBasicMaterial, Vector3, type Group, type Mesh } from "three";
 import { useT } from "@/lib/i18n";
-import { meshBox, meshCm, meshPlace, sizeAsFurniture, type Rest } from "@/lib/plan/meshDimensions";
+import { meshBox, meshPlace, sizeAsFurniture, sizeText, type Rest, type SizeUnit } from "@/lib/plan/meshDimensions";
 import { separateScreenLabels } from "@/lib/plan/labelOverlap";
 import type { Dimensions } from "@/lib/plan/modelNormalization";
 
@@ -15,7 +15,15 @@ import type { Dimensions } from "@/lib/plan/modelNormalization";
 export type SizeAxes = { width: boolean; height: boolean; depth: boolean };
 export const ALL_AXES: SizeAxes = { width: true, height: true, depth: true };
 
-export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axes, per = 1, tint = "#f2a33a" }: {
+/** Width, depth and height, each in its own colour: its line and label on the model, and its place in the SizeBar.
+ * `tag`: the label's ground, dark enough for white text. */
+export const AXES: { id: keyof SizeAxes; label: string; ink: string; tag: string }[] = [
+  { id: "width", label: "Width", ink: "#C2700A", tag: "#A35E07" },
+  { id: "depth", label: "Depth", ink: "#2F6FDB", tag: "#2F6FDB" },
+  { id: "height", label: "Height", ink: "#0E8A6A", tag: "#0B7A5D" },
+];
+
+export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axes, per = 1, unit, onSize, tint = "#f2a33a" }: {
   mesh: Mesh;
   /** The mesh as it stands shut (a door measures the same open). */
   rest?: Rest | null;
@@ -27,6 +35,9 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
   axes?: SizeAxes;
   /** Metres per unit of that space: 0.01 for a model whose catalogue size was saved in centimetres. */
   per?: number;
+  unit?: SizeUnit;
+  /** The mesh's size in metres, each time it is measured; null once it is measured no more. */
+  onSize?: (size: Dimensions | null) => void;
   /** Overlay colour on the measured mesh (transparent). */
   tint?: string;
 }) {
@@ -40,6 +51,12 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
     [tint],
   );
   useEffect(() => () => paint.dispose(), [paint]);
+  useEffect(() => {
+    if (!box) return;
+    onSize?.({ width: box.size.width * per, height: box.size.height * per, depth: box.size.depth * per });
+    return () => onSize?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- told when the size changes, not when the callback does
+  }, [box, per]);
   useFrame(() => {
     const group = own.current;
     if (!group?.parent) return;
@@ -66,61 +83,64 @@ export function MeshDimensions({ mesh, rest, highlight = true, depth = true, axe
   return (
     <group ref={own} matrixAutoUpdate={false} dispose={null}>
       {highlight && <mesh ref={cover} geometry={mesh.geometry} material={paint} matrixAutoUpdate={false} renderOrder={15} raycast={noRaycast} />}
-      {box && <group position={box.at}><DimensionLabels size={box.size} cm={t("cm")} fine depth={depth} axes={axes} per={per} /></group>}
+      {box && <group position={box.at}><DimensionLabels size={box.size} cm={t("cm")} fine depth={depth} axes={axes} per={per} unit={unit} /></group>}
     </group>
   );
 }
 
-const INK = "#f2a33a";
 type P3 = [number, number, number];
 const noRaycast = () => undefined;
-/** Labels never take a click or a drag from the view under them. */
-const THROUGH = { pointerEvents: "none" } as const;
+/** Labels never take a click or a drag from the view under them. `left`: centred on their point in Arabic too (right to
+ * left, a box with no side set hangs from its right edge). */
+const THROUGH = { pointerEvents: "none", left: 0 } as const;
 
 /** Dimension lines on the measured box (from the rendered model, not the catalogue), as on a drawing: width along
  * the front, depth along the right side on the floor, height up the **left**-front corner. Height stays on Y; depth
  * stays on the floor (Z) so the two never share a vertical edge (from a ¾ view that looked like depth on Y). */
-export function DimensionLabels({ size, cm, fine = false, depth = true, axes, per = 1 }: { depth?: boolean; axes?: SizeAxes; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
+export function DimensionLabels({ size, cm, fine = false, depth = true, axes, per = 1, unit = "cm" }: { unit?: SizeUnit; depth?: boolean; axes?: SizeAxes; per?: number; size: Dimensions; cm?: string; /** To the millimetre (one part: a board is 1.8 cm, not 2). */ fine?: boolean }) {
   const t = useT();
-  const say = (m: number) => (cm ? `${fine ? meshCm(m * per) : Math.round(m * per * 100)} ${cm}` : `${(m * per).toFixed(2)} m`);
+  const say = (m: number) => (cm ? `${sizeText(m * per, unit, fine)} ${unit === "in" ? t("in") : cm}` : `${(m * per).toFixed(2)} m`);
   const { width: w, height: h, depth: d } = size;
   const on = axes ?? { width: true, height: true, depth };
   if (!on.width && !on.height && !on.depth) return null;
   const gap = Math.max(0.05, Math.max(w, d, h) * 0.06); // how far the lines stand off the model
   const x = w / 2, z = d / 2, xo = x + gap, zo = z + gap, xl = -x - gap;
-  const segments: P3[] = [
-    // width: along the front, at the floor
-    ...(on.width ? [
-      ...dimension([-x, 0, zo], [x, 0, zo], [0, 0, 1], gap),
-      [-x, 0, z], [-x, 0, zo + gap * 0.4], [x, 0, z], [x, 0, zo + gap * 0.4],
-    ] as P3[] : []),
-    // depth: along the right side, at the floor (never up Y)
-    ...(on.depth ? [
-      ...dimension([xo, 0, z], [xo, 0, -z], [1, 0, 0], gap),
-      [x, 0, -z], [xo + gap * 0.4, 0, -z], [x, 0, z], [xo + gap * 0.4, 0, z],
-    ] as P3[] : []),
-    // height: up the front-left corner, opposite depth's right side
-    ...(on.height ? [
-      ...dimension([xl, 0, zo], [xl, h, zo], [-1, 0, 1], gap),
-      [-x, 0, z], [xl - gap * 0.3, 0, zo + gap * 0.3], [-x, h, z], [xl - gap * 0.3, h, zo + gap * 0.3],
-    ] as P3[] : []),
-  ];
-  const tags = [
-    ...(on.width ? [{ id: "width" as const, pos: [0, 0, zo + gap * 0.9] as P3, axis: t("Width"), value: say(w) }] : []),
-    ...(on.depth ? [{ id: "depth" as const, pos: [xo + gap * 0.9, 0, 0] as P3, axis: t("Depth"), value: say(d) }] : []),
-    ...(on.height ? [{ id: "height" as const, pos: [xl - gap * 0.4, h / 2, zo + gap * 0.4] as P3, axis: t("Height"), value: say(h) }] : []),
-  ];
+  // Each line with the thin ones that tie it to the model, and where its label sits.
+  const lines: Record<keyof SizeAxes, { ends: [P3, P3]; ties: P3[]; at: P3; value: number }> = {
+    // along the front, at the floor
+    width: { ends: [[-x, 0, zo], [x, 0, zo]], ties: [[-x, 0, z], [-x, 0, zo], [x, 0, z], [x, 0, zo]], at: [0, 0, zo], value: w },
+    // along the right side, at the floor (never up Y)
+    depth: { ends: [[xo, 0, z], [xo, 0, -z]], ties: [[x, 0, -z], [xo, 0, -z], [x, 0, z], [xo, 0, z]], at: [xo, 0, 0], value: d },
+    // up the front-left corner, opposite depth's right side
+    height: { ends: [[xl, 0, zo], [xl, h, zo]], ties: [[-x, 0, z], [xl, 0, zo], [-x, h, z], [xl, h, zo]], at: [xl, h / 2, zo], value: h },
+  };
+  const drawn = AXES.filter(({ id }) => on[id]);
   return (
     <>
-      {segments.length >= 2 && <Line points={segments} segments color={INK} lineWidth={2} depthTest={false} renderOrder={20} raycast={noRaycast} />}
-      <SizeTags tags={tags} tight={!cm} />
+      {drawn.map(({ id, ink }) => (
+        <group key={id}>
+          <Line points={lines[id].ends} color={ink} lineWidth={2} depthTest={false} renderOrder={20} raycast={noRaycast} />
+          <Line points={lines[id].ties} segments color={ink} lineWidth={1} dashed dashSize={gap * 0.12} gapSize={gap * 0.12} depthTest={false} renderOrder={20} raycast={noRaycast} />
+          {lines[id].ends.map((at, i) => (
+            <mesh key={i} position={at} renderOrder={21} raycast={noRaycast}>
+              <sphereGeometry args={[gap * 0.13, 16, 12]} />
+              <meshBasicMaterial color={ink} depthTest={false} transparent toneMapped={false} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+      <SizeTags tags={drawn.map(({ id, label, tag }) => ({ id, pos: lines[id].at, word: t(label), ground: tag, value: say(lines[id].value) }))} tight={!cm} />
     </>
   );
 }
 
-type Tag = { id: string; pos: P3; axis: string; value: string };
+type Tag = { id: string; pos: P3; word: string; ground: string; value: string };
 
-/** Keeps width / depth / height chips from covering each other: the farther one slides, then hides if it still sits on top. */
+/** A label's width on screen (px), at its longest. */
+const TAG_W = 130;
+
+/** Keeps width / depth / height chips from covering each other: the farther one slides, then hides if it still sits on top. None is cut off at
+ * the view's sides (phones). */
 function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
   const { camera, size } = useThree();
   const anchors = useRef<(Group | null)[]>([]);
@@ -128,13 +148,6 @@ function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
   const last = useRef("");
   const [layout, setLayout] = useState<{ dx: number; dy: number; hide: boolean }[]>([]);
   useFrame(() => {
-    if (tags.length < 2) {
-      if (last.current) {
-        last.current = "";
-        setLayout([]);
-      }
-      return;
-    }
     camera.updateMatrixWorld();
     const pts = tags.map((tag, i) => {
       const node = anchors.current[i];
@@ -144,16 +157,21 @@ function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
       at.current.project(camera);
       return { x: (at.current.x * 0.5 + 0.5) * size.width, y: (-at.current.y * 0.5 + 0.5) * size.height, dist };
     });
-    const next = separateScreenLabels(pts);
+    const half = TAG_W / 2 + 4;
+    const next = separateScreenLabels(pts, TAG_W, 32).map((o, i) => {
+      const { x } = pts[i];
+      if (x < 0 || x > size.width) return o; // its line is out of view: so is the label
+      return { ...o, dx: Math.min(Math.max(x + o.dx, half), size.width - half) - x }; // never cut off at the side
+    });
     const key = next.map((o) => `${o.hide ? 1 : 0}:${o.dx.toFixed(0)},${o.dy.toFixed(0)}`).join("|");
     if (key === last.current) return;
     last.current = key;
     setLayout(next);
   });
-  const chip = (axis: string, value: string) => (
-    <span className={`flex flex-col items-center rounded-lg bg-white/95 font-semibold shadow-md ring-1 ring-brand-amber/50 ${tight ? "px-1.5 py-0.5" : "px-2 py-1"}`}>
-      <span className="text-[10px] font-bold uppercase tracking-wide text-brand-amber">{axis}</span>
-      <span className={`tabular-nums text-brand-navy ${tight ? "text-[11px]" : "text-[13px]"}`} dir="ltr">{value}</span>
+  const chip = ({ word, ground, value }: Tag) => (
+    <span className={`flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold text-white shadow-md ${tight ? "px-2 py-0.5 text-[11px]" : "px-3 py-1 text-sm"}`} style={{ background: ground }}>
+      <span className={tight ? "text-[9px]" : "text-[11px]"}>{word}</span>
+      <bdi className="tabular-nums">{value}</bdi>
     </span>
   );
   return (
@@ -167,7 +185,7 @@ function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
                 className={slot?.hide ? "invisible" : undefined}
                 style={slot && !slot.hide ? { transform: `translate(${slot.dx}px, ${slot.dy}px)` } : undefined}
               >
-                {chip(tag.axis, tag.value)}
+                {chip(tag)}
               </div>
             </Html>
           </group>
@@ -175,20 +193,4 @@ function SizeTags({ tags, tight }: { tags: Tag[]; tight: boolean }) {
       })}
     </>
   );
-}
-
-/** A dimension line from `a` to `b` with an arrowhead at each end, as segment pairs; `side` is the direction the
- * arrowheads open towards (away from the model). */
-function dimension(a: P3, b: P3, side: P3, gap: number): P3[] {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
-  const dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len, (b[2] - a[2]) / len];
-  const sl = Math.hypot(...side) || 1;
-  const n = side.map((v) => v / sl);
-  const head = Math.min(gap * 0.7, len / 4);
-  const wing = (p: P3, back: number, out: number): P3 => [p[0] + dir[0] * back + n[0] * out, p[1] + dir[1] * back + n[1] * out, p[2] + dir[2] * back + n[2] * out];
-  return [
-    a, b,
-    a, wing(a, head, head * 0.35), a, wing(a, head, -head * 0.35),
-    b, wing(b, -head, head * 0.35), b, wing(b, -head, -head * 0.35),
-  ];
 }

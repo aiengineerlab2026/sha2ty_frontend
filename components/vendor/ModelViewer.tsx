@@ -9,6 +9,8 @@ import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
 import { dragged, OrbitControls } from "@/components/three/OrbitControls";
 import { LoadingModel } from "@/components/three/LoadingModel";
 import { ALL_AXES, DimensionLabels, MeshDimensions, type SizeAxes } from "@/components/three/MeshDimensions";
+import { SizeBar } from "@/components/three/SizeBar";
+import type { SizeUnit } from "@/lib/plan/meshDimensions";
 import { useTablet } from "@/components/three/tablet";
 import { assetUrl } from "@/lib/api";
 import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
@@ -1884,6 +1886,8 @@ export function ModelViewer({
   // Sizes on the model where it has no size editor of its own: the whole model's, or the clicked part's alone.
   const [sizesOn, setSizesOn] = useState(false);
   const [sizeAxes, setSizeAxes] = useState<SizeAxes>(ALL_AXES);
+  const [sizeUnit, setSizeUnit] = useState<SizeUnit>("cm");
+  const [partSize, setPartSize] = useState<Dimensions | null>(null); // the one mesh measured, in metres
   const [clicked, setClicked] = useState<Mesh | null>(null);
   const [guideUnit, setGuideUnit] = useState<"m" | "cm">(shopper ? "cm" : "m");
   // Phones: a tall, narrow canvas, so the size lines beside the model need more room to stay on screen.
@@ -2907,7 +2911,7 @@ export function ModelViewer({
           })()}
           {partSizes && <PartSizes target={sizer} names={partSizes.names} show={partSizes.show} onSizes={(rows) => { sizedKeys.current = new Set(rows.map((r) => r.key)); partSizes.onSizes?.(rows); }} lit={partSizes.lit} onLit={partSizes.onLit} signal={`${url}|${factor}`} />}
           {/* One part's size, or the whole model's: never both. */}
-          {measured ? <MeshDimensions mesh={measured} rest={restOf(measured)} highlight={!edit} axes={sizeAxes} tint={!edit ? "#e11d48" : "#f2a33a"} per={per} /> : ownSizes && sizesOn && size && <DimensionLabels size={size} cm={t("cm")} axes={sizeAxes} per={per} />}
+          {measured ? <MeshDimensions mesh={measured} rest={restOf(measured)} highlight={!edit} axes={sizeAxes} tint={!edit ? "#e11d48" : "#f2a33a"} per={per} unit={ownSizes ? sizeUnit : "cm"} onSize={setPartSize} /> : ownSizes && sizesOn && size && <DimensionLabels size={size} cm={t("cm")} axes={sizeAxes} per={per} unit={sizeUnit} />}
           {edit && guides && designSize && onDesignSize && base && (
             <ResizeGizmo target={sizer} size={designSize} proportional={proportional} guides={guides && !measured} unit={guideUnit} onSize={onDesignSize} onDrag={() => undefined} draggable={!shopper} />
           )}
@@ -2942,29 +2946,13 @@ export function ModelViewer({
         </button>
       )}
       {ownSizes && loadedUrl === url && (
-        // Editing: across from the zoom buttons, clear of the page's own tools along the bottom.
-        <div className={`absolute start-3 z-20 ${edit ? "top-1/2 -translate-y-1/2" : bar || (docked && !studio) ? "bottom-[4.5rem]" : "bottom-3"}`}>
-          <button type="button" onClick={toggleSizes} aria-pressed={sizesOn} aria-label={t(sizesOn ? "Hide dimensions" : "Show dimensions")} title={t(sizesOn ? "Hide dimensions" : "Show dimensions")}
-            className={`flex size-11 shrink-0 items-center justify-center rounded-full shadow-md ring-1 transition active:scale-95 ${sizesOn ? "bg-brand-navy text-white ring-brand-navy" : "bg-white/95 text-brand-navy ring-slate-200 hover:bg-white"}`}>
-            <Ruler className="size-5" aria-hidden />
-          </button>
-          {sizesOn && (
-            <div role="group" aria-label={t("Show dimensions")} className="mt-1.5 flex gap-0.5 rounded-full bg-white/95 p-0.5 shadow-md ring-1 ring-slate-200">
-              {([{ id: "width" as const, label: "Width" }, { id: "depth" as const, label: "Depth" }, { id: "height" as const, label: "Height" }]).map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={sizeAxes[id]}
-                  title={t(sizeAxes[id] ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
-                  onClick={() => setSizeAxes((now) => ({ ...now, [id]: !now[id] }))}
-                  className={`h-8 rounded-full px-2.5 text-[11px] font-semibold transition ${sizeAxes[id] ? "bg-brand-navy text-white" : "text-slate-500"}`}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
-          )}
-          {sizesOn && !measured && <p className="pointer-events-none absolute bottom-full start-0 mb-2 whitespace-nowrap rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
+        // Centred at the top; below a product page's own share button, and below the turn buttons of a phone's editor.
+        <div className={`pointer-events-none absolute inset-x-3 z-20 flex flex-col items-center gap-1.5 ${studio ? "top-[4.5rem]" : icons.length > 0 && !dock && !bar ? "top-14" : edit && fill ? "top-3 max-lg:top-16" : "top-3"}`}>
+          <div className="pointer-events-auto max-w-full">
+            <SizeBar on={sizesOn} onToggle={toggleSizes} axes={sizeAxes} onAxes={setSizeAxes} unit={sizeUnit} onUnit={setSizeUnit}
+              size={partSize ?? (size && { width: size.width * per, height: size.height * per, depth: size.depth * per })} fine={Boolean(partSize)} />
+          </div>
+          {sizesOn && !measured && <p className="rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
         </div>
       )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
