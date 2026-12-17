@@ -9,7 +9,7 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useFrame, useThree, type ThreeElement } from "@react-three/fiber";
-import { TOUCH } from "three";
+import { TOUCH, type Vector3 } from "three";
 import { OrbitControls as Impl } from "three/examples/jsm/controls/OrbitControls.js";
 import { useT } from "@/lib/i18n";
 import { moveTwoFingers, SLOP, twoFingers, type Finger, type TwoFingers } from "@/lib/plan/twoFingers";
@@ -17,6 +17,9 @@ import { isTablet, useTablet } from "./tablet";
 import { ViewOverlay } from "./ViewOverlay";
 
 const FINGERS = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
+/** The mobile app's viewers, phones and tablets: one finger only turns, two only zoom, at the point between them, which
+ * stays under the fingers as they move (`touches={TURN_AND_PINCH}`). */
+export const TURN_AND_PINCH = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
 /** Two fingers turn this much slower than three's default (a full turn per screen height is twitchy on a tablet). */
 const TOUCH_TURN = 0.6;
 /** Two fingers zoom only once their spread changes by this much (8%): turning with two fingers never zooms by accident. */
@@ -29,11 +32,14 @@ type Touch = {
   _handleTouchMoveDolly(e: Pointer): void;
   _handleTouchMoveRotate(e: Pointer): void;
   _handleTouchMovePan(e: Pointer): void;
+  _handleTouchStartPan(e: Pointer): void;
   _handleTouchStartDollyRotate(e: Pointer): void;
   _handleTouchMoveDollyRotate(e: Pointer): void;
   _removePointer(e: Pointer): void;
   _onTouchStart(e: Pointer): void;
   _pan(x: number, y: number): void;
+  _panOffset: Vector3;
+  _updateZoomParameters(x: number, y: number): void;
   _rotateLeft(angle: number): void;
   _pointers: number[];
   _pointerPositions: Record<number, Finger>;
@@ -110,6 +116,22 @@ class Controls extends Impl {
       return;
     }
     base._handleTouchMoveDolly.call(this, e);
+    // three reads the middle of the fingers in page coordinates: on a scrolled page it zoomed somewhere else.
+    const other = this.own._getSecondPointerPosition(e);
+    this.own._updateZoomParameters((e.pageX + other.x) / 2 - window.scrollX, (e.pageY + other.y) / 2 - window.scrollY);
+  }
+  /** TURN_AND_PINCH: nothing moves before the fingers pinch; from then on the view also follows their middle. */
+  _handleTouchMoveDollyPan(e: Pointer) {
+    const was = this.pinching;
+    if (this.enableZoom) this._handleTouchMoveDolly(e);
+    if (!this.pinching || !this.enablePan) return;
+    if (!was) return this.own._handleTouchStartPan(e); // from here on, no jump
+    base._handleTouchMovePan.call(this, e);
+    // At once, not eased in: the point zoomed at stays between the fingers.
+    const { _panOffset: by } = this.own;
+    this.target.add(by);
+    this.object.position.add(by);
+    by.set(0, 0, 0);
   }
   _handleTouchMoveRotate(e: Pointer) {
     const speed = this.rotateSpeed;
@@ -200,8 +222,8 @@ export const OrbitControls = forwardRef<Controls, Props>(function OrbitControls(
     };
   }, [over, controls, element]);
   useEffect(() => {
-    overlay.current?.render(<ViewOverlay t={t} hint={tablet && hint} at={zoomButtons} onZoom={(closer) => (closer ? controls.dollyOut(1.25) : controls.dollyIn(1.25))} />);
-  }, [over, tablet, controls, element, t, hint, zoomButtons]);
+    overlay.current?.render(<ViewOverlay t={t} hint={tablet && hint && touches === FINGERS} at={zoomButtons} onZoom={(closer) => (closer ? controls.dollyOut(1.25) : controls.dollyIn(1.25))} />);
+  }, [over, tablet, controls, element, t, hint, zoomButtons, touches]);
 
   useFrame(() => {
     if (controls.enabled) controls.update();

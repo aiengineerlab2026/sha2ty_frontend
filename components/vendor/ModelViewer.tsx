@@ -6,7 +6,7 @@ import { Check, ChevronDown, Paintbrush, Shapes, SquarePlus, SwatchBook, Trees, 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
-import { dragged, OrbitControls } from "@/components/three/OrbitControls";
+import { dragged, OrbitControls, TURN_AND_PINCH } from "@/components/three/OrbitControls";
 import { LoadingModel } from "@/components/three/LoadingModel";
 import { ALL_AXES, DimensionLabels, MeshDimensions, type SizeAxes } from "@/components/three/MeshDimensions";
 import { SizeBar } from "@/components/three/SizeBar";
@@ -1430,6 +1430,7 @@ export function ModelViewer({
   stretch = false,
   bar = false,
   studio = false,
+  compact = false,
   details,
   overlay,
   resetView,
@@ -1515,6 +1516,8 @@ export function ModelViewer({
   bar?: boolean;
   /** Product page: a 4:3 light studio frame like its photos, with the size and the moving parts in a row under it. */
   studio?: boolean;
+  /** With `studio`, the mobile app's short 3D pane: no tabs over it, so the size bar sits at the very top. */
+  compact?: boolean;
   /** Studio layout (desktop: details | canvas | parts and materials; tablets: drawers; phones: tabs). The page's form
    * for the left column. Use with `fill`. */
   details?: ReactNode;
@@ -2929,7 +2932,7 @@ export function ModelViewer({
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <ZoomLimit of={sizer} />
-        <OrbitControls ref={orbit} makeDefault enableDamping zoomButtons={dock ? false : edit || onAutoRotateStop ? undefined : bar || (docked && !studio) ? "bottom-[4.5rem] end-16" : "bottom-3 end-16"} autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
+        <OrbitControls ref={orbit} makeDefault enableDamping zoomButtons={dock ? false : edit || onAutoRotateStop ? undefined : bar || (docked && !studio) ? "bottom-[4.5rem] end-16" : "bottom-3 end-16"} touches={compact ? TURN_AND_PINCH : undefined} autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
           onStart={() => { setTurned(true); setSpin(false); onAutoRotateStop?.(); }} />
       </Canvas>
       {(placing || moving) && placeTip && (
@@ -2947,12 +2950,12 @@ export function ModelViewer({
       )}
       {ownSizes && loadedUrl === url && (
         // Centred at the top; below a product page's own share button, and below the turn buttons of a phone's editor.
-        <div className={`pointer-events-none absolute inset-x-3 z-20 flex flex-col items-center gap-1.5 ${studio ? "top-[4.5rem]" : icons.length > 0 && !dock && !bar ? "top-14" : edit && fill ? "top-3 max-lg:top-16" : "top-3"}`}>
+        <div className={`pointer-events-none absolute inset-x-3 z-20 flex flex-col items-center gap-1.5 ${compact ? "top-3" : studio ? "top-[4.5rem]" : icons.length > 0 && !dock && !bar ? "top-14" : edit && fill ? "top-3 max-lg:top-16" : "top-3"}`}>
           <div className="pointer-events-auto max-w-full">
             <SizeBar on={sizesOn} onToggle={toggleSizes} axes={sizeAxes} onAxes={setSizeAxes} unit={sizeUnit} onUnit={setSizeUnit}
               size={partSize ?? (size && { width: size.width * per, height: size.height * per, depth: size.depth * per })} fine={Boolean(partSize)} />
           </div>
-          {sizesOn && !measured && <p className="rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
+          {sizesOn && !measured && !compact && <p className="rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">{t("Tap a part to see its own size")}</p>}
         </div>
       )}
       {/* The hand icons, one per movable part, on its handle (moved there every frame by IconTracker): above the canvas,
@@ -3009,7 +3012,7 @@ export function ModelViewer({
       )}
       {icons.length > 0 && loadedUrl === url && !dock && !bar && (
         // Hide or show the hand icons.
-        <label className={`absolute start-3 top-3 z-20 flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium text-slate-600 backdrop-blur ${studio ? "border-gray-200/80 bg-white/95 shadow-xs" : "border-white/70 bg-white/90 shadow-sm"}`}>
+        <label className={`absolute start-3 ${compact ? "bottom-3" : "top-3"} z-20 flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium text-slate-600 backdrop-blur ${studio ? "border-gray-200/80 bg-white/95 shadow-xs" : "border-white/70 bg-white/90 shadow-sm"}`}>
           <input type="checkbox" checked={hands} onChange={(e) => showHands(e.target.checked)} className="size-3.5 accent-brand-amber" />
           <TurnIcon className="size-3.5" /> {t("Show hand icons")}
         </label>

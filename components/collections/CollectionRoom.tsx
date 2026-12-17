@@ -14,7 +14,7 @@ import { SizeBar } from "@/components/three/SizeBar";
 import { ZoomLimit } from "@/components/three/ZoomLimit";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Bounds, ContactShadows, useBounds, useGLTF } from "@react-three/drei";
-import { OrbitControls } from "@/components/three/OrbitControls";
+import { OrbitControls, TURN_AND_PINCH } from "@/components/three/OrbitControls";
 import { BESIDE_SPIN, SpinButton } from "@/components/three/SpinButton";
 import { Shape, type Vector3 } from "three";
 import { GALLERY, galleryFloorTexture } from "@/lib/plan/roomMaterials";
@@ -203,7 +203,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         </Bounds>
         </ZoomLimit>
         )}
-        <OrbitControls makeDefault enableDamping maxPolarAngle={alone ? Math.PI / 2 - 0.05 : top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} onStart={stop} />
+        <OrbitControls makeDefault enableDamping maxPolarAngle={alone ? Math.PI / 2 - 0.05 : top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} touches={compact ? TURN_AND_PINCH : undefined} onStart={stop} />
       </Canvas>
       <SpinButton on={spin} onToggle={() => setSpin((on) => !on)} className="bottom-3 end-3" />
       </div>

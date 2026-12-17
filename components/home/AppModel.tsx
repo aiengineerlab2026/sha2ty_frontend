@@ -20,5 +20,5 @@ export function AppModel({ id }: { id: string }) {
   if (error) return <p className="p-6 text-center text-sm text-red-700">{t(error)}</p>;
   if (!model) return <Loader2 className="mx-auto mt-24 size-6 animate-spin text-slate-400" aria-label={t("Loading…")} />;
   const dims = model.width_m && model.height_m ? { width: model.width_m, height: model.height_m, ...(model.depth_m ? { depth: model.depth_m } : {}) } : null;
-  return <ModelViewer url={model.glb_url} dimensions={dims} parts={model.components ?? null} pose={null} studio />;
+  return <ModelViewer url={model.glb_url} dimensions={dims} parts={model.components ?? null} pose={null} studio compact />;
 }
