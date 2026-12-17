@@ -2,9 +2,11 @@
 
 /** drei's <OrbitControls>, on three's own OrbitControls instead of three-stdlib's: a pinch zooms towards the point
  * between the two fingers (zoomToCursor, on by default here); three-stdlib's zooms towards a stale mouse point.
- * Touch by default: one finger pans, two fingers turn and pinch to zoom. Tablets: two fingers pan together or turn the view
- * by twisting, a pinch does nothing, and zoom buttons over the view do it instead (`zoomButtons`). Damping 0.08 (three's 0.05 drifts long). Mouse buttons stay three's (left turns,
- * right pans, wheel zooms). Same props as drei's (a subset). */
+ * Touch by default: one finger pans, two fingers turn and pinch to zoom. Collection and model viewers pass
+ * `TURN_AND_PINCH`: one finger turns, two fingers (including two hands far apart) pinch-zoom at the point between them
+ * and the view follows that point. Tablets on the default map: two fingers pan together or turn the view by twisting,
+ * a pinch does nothing, and zoom buttons over the view do it instead (`zoomButtons`). Damping 0.08 (three's 0.05 drifts
+ * long). Mouse buttons stay three's (left turns, right pans, wheel zooms). Same props as drei's (a subset). */
 
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,8 +24,9 @@ const FINGERS = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
 export const TURN_AND_PINCH = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
 /** Two fingers turn this much slower than three's default (a full turn per screen height is twitchy on a tablet). */
 const TOUCH_TURN = 0.6;
-/** Two fingers zoom only once their spread changes by this much (8%): turning with two fingers never zooms by accident. */
+/** Two fingers zoom once their spread changes by this much (8%), but never more than 24 px so two hands far apart still pinch. */
 const PINCH = 0.08;
+const PINCH_PX = 24;
 
 type Pointer = { pageX: number; pageY: number; pointerId: number };
 /** three's touch handlers (underscored, not in its types). */
@@ -110,7 +113,7 @@ class Controls extends Impl {
     if (!this.pinching) {
       const other = (this as unknown as Touch)._getSecondPointerPosition(e);
       const spread = Math.hypot(e.pageX - other.x, e.pageY - other.y);
-      if (!this.spreadFrom || Math.abs(spread / this.spreadFrom - 1) < PINCH) return;
+      if (!this.spreadFrom || Math.abs(spread - this.spreadFrom) < Math.min(this.spreadFrom * PINCH, PINCH_PX)) return;
       this.pinching = true;
       (this as unknown as Touch)._dollyStart.set(0, spread); // zoom from here on, no jump by the dead zone
       return;
@@ -135,7 +138,8 @@ class Controls extends Impl {
   }
   _handleTouchMoveRotate(e: Pointer) {
     const speed = this.rotateSpeed;
-    this.rotateSpeed = speed * TOUCH_TURN;
+    // One finger (TURN_AND_PINCH) keeps full speed; two-finger twist on the default map stays gentle.
+    if (this.own._pointers.length > 1) this.rotateSpeed = speed * TOUCH_TURN;
     base._handleTouchMoveRotate.call(this, e);
     this.rotateSpeed = speed;
   }

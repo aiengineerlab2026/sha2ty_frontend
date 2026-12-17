@@ -2932,7 +2932,7 @@ export function ModelViewer({
             onClick={() => setLit((now) => (now === pickedText.id ? null : pickedText.id))} />
         )}
         <ZoomLimit of={sizer} />
-        <OrbitControls ref={orbit} makeDefault enableDamping zoomButtons={dock ? false : edit || onAutoRotateStop ? undefined : bar || (docked && !studio) ? "bottom-[4.5rem] end-16" : "bottom-3 end-16"} touches={compact ? TURN_AND_PINCH : undefined} autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
+        <OrbitControls ref={orbit} makeDefault enableDamping zoomButtons={dock ? false : edit || onAutoRotateStop ? undefined : bar || (docked && !studio) ? "bottom-[4.5rem] end-16" : "bottom-3 end-16"} touches={TURN_AND_PINCH} autoRotate={autoRotate || spin} autoRotateSpeed={1.2} minPolarAngle={0.1} maxPolarAngle={Math.PI / 2 - 0.02}
           onStart={() => { setTurned(true); setSpin(false); onAutoRotateStop?.(); }} />
       </Canvas>
       {(placing || moving) && placeTip && (

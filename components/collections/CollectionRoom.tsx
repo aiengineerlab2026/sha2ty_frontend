@@ -203,7 +203,7 @@ export function CollectionRoom({ geometry, items, selected: shown, onSelect: pic
         </Bounds>
         </ZoomLimit>
         )}
-        <OrbitControls makeDefault enableDamping maxPolarAngle={alone ? Math.PI / 2 - 0.05 : top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} touches={compact ? TURN_AND_PINCH : undefined} onStart={stop} />
+        <OrbitControls makeDefault enableDamping maxPolarAngle={alone ? Math.PI / 2 - 0.05 : top ? 0.01 : Math.PI / 2.05} autoRotate={spin} autoRotateSpeed={1.2} zoomButtons={BESIDE_SPIN} touches={TURN_AND_PINCH} onStart={stop} />
       </Canvas>
       <SpinButton on={spin} onToggle={() => setSpin((on) => !on)} className="bottom-3 end-3" />
       </div>
